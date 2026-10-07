@@ -19,7 +19,7 @@
     X(bool,  save_g92,                  "save_g92",                  false) \
     X(bool,  save_g54,                  "save_g54",                  true) \
     X(floats, set_g92,                  "set_g92",                   "", 3) \
-    X(float, acceleration,              "acceleration",              150.0f) \
+    X(float, acceleration,              "acceleration",              500.0f) \
     X(float, z_acceleration,            "z_acceleration",            NAN) \
     X(bool,  home_on_boot,              "home_on_boot",              true) \
     X(float, laser_module_maximum_s_value, "laser_module_maximum_s_value", 1.0f) \

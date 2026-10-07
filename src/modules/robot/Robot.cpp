@@ -56,7 +56,8 @@ static const ConfigTable::Override keepout_2_ov[] = {
     CFG_SET(RobotKeepoutConfigT, z_max, -117.0f),
 };
 
-// X, Y and Z have no acceleration of their own and follow the global one (M204 S).
+// X, Y, Z: 70% of what the machine took cleanly at low speed (2026-10-06, no load): X 2500,
+// Y 1500, Z 3000.
 #define ACTUATOR(step, dir, en, spm, rate) \
     CFG_SET(RobotActuatorConfigT, step_pin, step), \
     CFG_SET(RobotActuatorConfigT, dir_pin, dir), \
@@ -70,14 +71,17 @@ static const ConfigTable::Override keepout_2_ov[] = {
     CFG_SET(RobotActuatorConfigT, torque_floor, floor)
 static const ConfigTable::Override alpha_ov[] = {
     ACTUATOR("1.28", "1.29", "nc", 200.0f, 4000.0f),
+    CFG_SET(RobotActuatorConfigT, acceleration, 1750.0f),
     TORQUE(6000.0f, 10000.0f, 200.0f),
 };
 static const ConfigTable::Override beta_ov[] = {
     ACTUATOR("1.26", "1.27", "nc", 200.0f, 4000.0f),
+    CFG_SET(RobotActuatorConfigT, acceleration, 1050.0f),
     TORQUE(6000.0f, 10000.0f, 200.0f),
 };
 static const ConfigTable::Override gamma_ov[] = {
     ACTUATOR("1.24", "1.25", "nc", 200.0f, 4000.0f),
+    CFG_SET(RobotActuatorConfigT, acceleration, 2100.0f),
     TORQUE(3000.0f, 8000.0f, 300.0f),
 };
 static const ConfigTable::Override delta_ov[] = {
