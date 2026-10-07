@@ -30,6 +30,7 @@ using namespace std;
     X(float, junction_deviation,   "junction_deviation",   0.01f) \
     X(float, z_junction_deviation, "z_junction_deviation", NAN) \
     X(float, minimum_planner_speed,"minimum_planner_speed",0.0f) \
+    X(float, minimum_cruise_ratio, "minimum_cruise_ratio", 0.5f) \
     X(float, path_tolerance,       "path_tolerance",       0.0f)
 CONFIG_STRUCT(PlannerConfig, PLANNER_CONFIG);
 CONFIG_KEYS(planner_config_keys, PlannerConfig, PLANNER_CONFIG);
@@ -54,6 +55,8 @@ void Planner::config_load(const void *cfg)
     this->junction_deviation = c.junction_deviation;
     this->z_junction_deviation = c.z_junction_deviation; // NAN disables it.
     this->minimum_planner_speed = c.minimum_planner_speed;
+    this->minimum_cruise_ratio = c.minimum_cruise_ratio;
+    THEROBOT.accel_stamp++;   // the plan memo keys on it
     this->default_tolerance = c.path_tolerance;
     this->tolerance = this->default_tolerance;
 }

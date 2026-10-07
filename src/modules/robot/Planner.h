@@ -17,6 +17,8 @@ public:
     void init();
 
     float rest_speed() const { return minimum_planner_speed; }
+    // the share of a block a speed hump has to cruise
+    float cruise_ratio() const { return minimum_cruise_ratio; }
     void config_load(const void *cfg);
 
     friend class Robot; // for acceleration, junction deviation, minimum_planner_speed
@@ -33,6 +35,7 @@ private:
     float junction_deviation;    // Setting
     float z_junction_deviation;  // Setting
     float minimum_planner_speed; // Setting
+    float minimum_cruise_ratio;  // Setting
 };
 
 

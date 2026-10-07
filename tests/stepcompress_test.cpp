@@ -14,7 +14,7 @@
 //   - a chain of short blocks that accelerate together is one leg: one peak, no dip between
 //     the blocks, whatever their step lengths
 //   - a leg whose end moves while it is being written stays continuous in speed and acceleration
-//   - a junction without slack ends the leg there
+//   - a leg never passes a junction faster than its limit
 //
 // c++ -std=c++11 -I ../src/libs stepcompress_test.cpp ../src/libs/StepCompress.cpp
 #include "StepCompress.h"
@@ -260,23 +260,26 @@ int main()
         CHECK(peak > 1.875 * a_mean * 0.85);
     }
 
-    // 5. a junction without slack ends the leg: the same chain with one tight corner
+    // 5. a leg across a tight junction stays below its limit: the same chain with one corner
+    //    whose limit sits 5 % above the plan
     {
         Plan p;
-        float v = 0;
+        float v = 0, limit = 0;
         for (int i = 0; i < 30; i++) {
             float vn = sqrtf(v * v + 2.0F * 15.0F * 1.0F);
             Span s = ramp_span(ds, 200, v, vn, 15.0F);
-            if (i == 15) s.v_max_entry = v * 1.05F;   // the corner: the plan sits on its limit
+            if (i == 15)
+                s.v_max_entry = limit = v * 1.05F;
             p.spans.push_back(s);
             v = vn;
         }
-        Span s = p.spans[0];
-        Target t = StepCompress::target(StepCompress::ACCEL, 0, s,
-                                        [&](uint8_t j, Span &o) { return p.next_from(0, j, o); });
-        CHECK(fabs(t.d - 15.0F) < 1e-3F);
-        CHECK(fabs(t.v1 - p.spans[14].v_exit) < 1e-3F);
-        printf("tight corner: leg ends at %.1f mm, %.2f mm/s\n", t.d, t.v1);
+        StepCompress::rewind();
+        p.run();
+        size_t corner = p.block_end[14];
+        double at = ds / p.dt[corner];
+        printf("tight corner: passed at %.2f mm/s, limit %.2f\n", at, limit);
+        CHECK(p.dt.size() == 30 * 200);
+        CHECK(at <= limit * 1.005);
     }
 
     // 6. the end moves while the leg is being written: the plan grows. Speed and acceleration

@@ -216,6 +216,12 @@ static void solve(const Block *b, float entry2, float &exit2, StepCompress::Span
         peak2= nominal2;
         dp= c.dist(peak2);
     }
+    // up and down leave the cruise ratio of the block to the plateau
+    float dp_most= 0.5F * (de + dx + (1.0F - THEKERNEL->planner.cruise_ratio()) * d);
+    if(dp > dp_most) {
+        dp= dp_most;
+        peak2= c.speed2(dp);
+    }
     if(dp < de) {
         dp= de;
         peak2= entry2;

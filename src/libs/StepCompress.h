@@ -38,7 +38,14 @@ public:
         float dist(uint32_t a, uint32_t b) const { return (float)(b - a) * ds; }
     };
     enum Kind { ACCEL, DECEL };
-    struct Target { float v1; float d; };
+    // the junctions inside a chain that can bind: where, the limit, the planned speed there
+    static const uint8_t k_junctions= 12;
+    static constexpr float k_lead= 1.35F;   // the quintic runs at most 1.3x ahead of the plan
+    struct Target {
+        float v1, d;
+        uint8_t n{0};
+        float at[k_junctions], limit[k_junctions], v[k_junctions];
+    };
 
     // next(j, s) fills the j-th block after `first`, false where the plan ends
     template<class F>
@@ -58,6 +65,15 @@ public:
             if(!next(j, s) || !mergeable(accel, s))
                 return t;
 
+            if(s.v_entry * k_lead > s.v_max_entry) {
+                if(t.n == k_junctions)
+                    return t;
+
+                t.at[t.n]= t.d;
+                t.limit[t.n]= s.v_max_entry;
+                t.v[t.n]= t.v1;
+                t.n++;
+            }
             if(kind == ACCEL) {
                 if(s.up == 0) return t;
                 t.d+= s.dist(0, s.up);
@@ -80,12 +96,11 @@ public:
     static float profile_a();
 
 private:
-    // The quintic runs up to 1.3x faster than the planner's constant-acceleration ramp through
-    // the second half of a leg, so a junction inside a leg needs that slack below its limit;
-    // and a leg has one acceleration, so the blocks in it have to agree on theirs where they meet
+    // a leg has one acceleration, so the blocks in it have to agree on theirs where they meet;
+    // ramp() holds the leg below each junction's limit
     static bool mergeable(float accel, const Span &b)
     {
-        return b.v_entry * 1.35F <= b.v_max_entry && fabsf(b.accel_in - accel) <= 0.1F * accel;
+        return fabsf(b.accel_in - accel) <= 0.1F * accel;
     }
 
     static float timer_hz_;

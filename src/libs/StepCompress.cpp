@@ -267,15 +267,51 @@ uint32_t StepCompress::plateau(StepStream &out, float v, const Span &s, uint32_t
     return steps;
 }
 
-uint32_t StepCompress::ramp(StepStream &out, const Target &t, const Span &s, uint32_t steps,
+// the chain, ended at the first junction a leg from `from` would pass above its limit
+static const StepCompress::Target &cut_at_junction(const StepCompress::Target &in,
+                                                    const Point &from, float step)
+{
+    static StepCompress::Target t;
+    static Leg trial;
+    t= in;
+    uint8_t k= 0;
+    while(k < t.n) {
+        if(k == 0) {
+            trial.derive(from, t);
+            trial.locate();
+        }
+        float speed;
+        trial.time_to(t.at[k], step, 0.0F, speed);
+        if(speed <= t.limit[k]) {
+            k++;
+            continue;
+        }
+        t.v1= t.v[k];
+        t.d= t.at[k];
+        t.n= k;
+        k= 0;
+    }
+    return t;
+}
+
+// the running leg ends at v1 after d more mm
+static bool runs_to(float v1, float d, float step)
+{
+    return leg.valid && fabsf(leg.v1 - v1) <= 1e-3F * (v1 + 1.0F)
+           && fabs((leg.D - leg.s) - d) <= 0.5 * step + 1e-4;
+}
+
+uint32_t StepCompress::ramp(StepStream &out, const Target &chain, const Span &s, uint32_t steps,
                             uint32_t done)
 {
-    // a new leg starts from where the profile stands, so speed and acceleration stay continuous
-    bool same= leg.valid && fabsf(leg.v1 - t.v1) <= 1e-3F * (t.v1 + 1.0F)
-               && fabs((leg.D - leg.s) - t.d) <= 0.5 * s.ds + 1e-4;
+    // the running leg goes on if it ends where the chain does or at one of its junctions.
+    // A new leg starts from where the profile stands, so speed and acceleration stay continuous
+    bool same= runs_to(chain.v1, chain.d, s.ds);
+    for (uint8_t k = 0; k < chain.n && !same; k++)
+        same= runs_to(chain.v[k], chain.at[k], s.ds);
     if(!same) {
         if(leg.valid) point= leg.point();
-        leg.derive(point, t);
+        leg.derive(point, cut_at_junction(chain, point, s.ds));
     }
     const float hz= timer_hz_;
 
