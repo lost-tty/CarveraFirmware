@@ -53,6 +53,13 @@ class StepTicker{
         void set_watch(Watch *w)   // the first step checks it
         {
             watch= w;
+            gate_pins= 0;
+            if(w != nullptr && !w->observe && w->hysteresis == 0) {
+                LPC_GPIO_TypeDef *p;
+                w->inputs.first(p, gate_pins, gate_idle);
+                if(p != nullptr)
+                    gate_port= p;
+            }
             poll_left= 0;
             if(w != nullptr) latch_.arm();
         }
@@ -100,7 +107,8 @@ class StepTicker{
         __attribute__((always_inline)) inline uint32_t run_tick(void);
         __attribute__((always_inline)) inline bool poll(uint32_t ticks, Motion &motion);
         __attribute__((always_inline)) inline uint32_t after_step(uint32_t ticks, Motion motion);
-        __attribute__((always_inline)) inline void pulse();
+        __attribute__((always_inline)) inline void plan_step();
+        __attribute__((always_inline)) inline void send(uint32_t fire);
         void end_block(Motion motion);
         bool played_out() const
         {
@@ -120,6 +128,12 @@ class StepTicker{
         uint32_t unstep;
 
         Watch *watch{nullptr};
+        // a watch that stops on contact holds its first port's step back; no pins, no hold
+        LPC_GPIO_TypeDef *gate_port{LPC_GPIO0};
+        uint32_t gate_pins{0}, gate_idle{0};
+        volatile uint32_t step_sink{0};
+        volatile uint32_t *step_out{&step_sink};   // FIOSET, or FIOCLR for inverted pins
+        uint32_t due{0}, due_last{0};         // the next step's pins, and its motors' last steps
         ProbeLatch latch_;
         Limit    limits[k_max_actuators * 2];
         uint8_t  n_limits{0};

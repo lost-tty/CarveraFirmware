@@ -33,6 +33,14 @@ public:
 
     bool empty() const { return n == 0; }
 
+    // the first port's pins: asserted where (FIOPIN ^ idle) & pins is not 0
+    void first(LPC_GPIO_TypeDef *&port, uint32_t &pins, uint32_t &idle) const
+    {
+        port= ports[0];
+        pins= n != 0 ? mask[0] : 0;
+        idle= expected[0];
+    }
+
     bool holds(const Pin &p) const
     {
         for (uint8_t i = 0; i < n; ++i) {

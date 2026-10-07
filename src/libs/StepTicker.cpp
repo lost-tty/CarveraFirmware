@@ -125,6 +125,9 @@ void StepTicker::start()
             step_bit[m]= 0;
         }
     }
+    step_out= &step_sink;
+    if(step_port != nullptr)
+        step_out= step_inv ? &step_port->FIOCLR : &step_port->FIOSET;
 }
 
 void StepTicker::arm(uint32_t ticks)
@@ -364,6 +367,18 @@ StepTicker::Motion StepTicker::check_watch()
 
 void StepTicker::step_tick (void)
 {
+    // the step worked out at the last tick goes out first, on one path without branches: the
+    // store happens with no step due too, writing no pins
+    uint32_t fire= due;
+    due= 0;
+    uint32_t closed= (gate_port->FIOPIN ^ gate_idle) & gate_pins;
+    fire&= ~(uint32_t)((int32_t)(closed | (0U - closed)) >> 31);
+    *step_out= fire;
+    LPC_TIM1->TCR = 3;
+    LPC_TIM1->TCR = 1;
+    if(fire != 0)
+        send(fire);
+
 #if defined(__arm__)
     IsrClock clock(*this);
 #endif
@@ -430,14 +445,13 @@ inline uint32_t StepTicker::run_tick (void)
         state_= MOVING;
     }
 
-    // Send the step first and work out the time to the next one afterwards, so that work never
-    // delays the step. Not while braking: there the next interval decides whether this step
-    // is sent at all.
+    // the step is worked out first and the time to the next one afterwards; while braking the
+    // next interval decides whether this step happens at all
     if(!(motion == BRAKING && braking_written) && stream.ready()) {
         if(!poll(last_interval, motion)) {
             return 0;
         }
-        pulse();
+        plan_step();
         uint32_t ticks= stream.take();
         if(dir_lead != 0) {
             if(ticks > dir_lead + 1)
@@ -491,32 +505,40 @@ inline uint32_t StepTicker::run_tick (void)
     if(!poll(ticks, motion)) {
         return 0;
     }
-    pulse();
+    plan_step();
     return after_step(ticks, motion);
 }
 
-inline void StepTicker::pulse()
+// the motors that step at the next tick, sent by step_tick in one write
+inline void StepTicker::plan_step()
 {
     if(!player.tick())
         return;
 
-    uint32_t fire= 0;
+    uint32_t fire= 0, last= 0;
     for (uint8_t m = 0; m < num_motors; m++) {
         if(!player.motor(m))
             continue;
 
         fire|= step_bit[m];
-        motor[m]->count_step();
         if(player.left[m] == 0)
-            motor[m]->stop_moving();
+            last|= step_bit[m];
     }
+    due= fire;
+    due_last= last;
+}
 
-    // every motor due steps in the one write; TIMER1 takes the pins down again after the pulse
-    if(fire != 0) {
-        if(step_inv) step_port->FIOCLR= fire; else step_port->FIOSET= fire;
-        unstep|= fire;
-        LPC_TIM1->TCR = 3;
-        LPC_TIM1->TCR = 1;
+// TIMER1 takes the pins down again after the pulse
+inline void StepTicker::send(uint32_t fire)
+{
+    unstep|= fire;
+    for (uint8_t m = 0; m < num_motors; m++) {
+        if(!(fire & step_bit[m]))
+            continue;
+
+        motor[m]->count_step();
+        if(due_last & step_bit[m])
+            motor[m]->stop_moving();
     }
 }
 
@@ -568,7 +590,8 @@ inline uint32_t StepTicker::after_step(uint32_t ticks, Motion motion)
 
     if(played_out()) end_block(motion);
 
-    return stream.empty() ? 0 : ticks;
+    // the last step still needs the tick that sends it
+    return stream.empty() && due == 0 ? 0 : ticks;
 }
 
 // only called from the step tick ISR (single consumer)
