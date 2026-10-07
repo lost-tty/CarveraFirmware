@@ -98,7 +98,8 @@ class StepTicker{
         bool start_next_block();
         void arm(uint32_t ticks);
         __attribute__((always_inline)) inline uint32_t run_tick(void);
-        __attribute__((always_inline)) inline uint32_t issue_step(uint32_t ticks, Motion motion);
+        __attribute__((always_inline)) inline bool poll(uint32_t ticks, Motion &motion);
+        __attribute__((always_inline)) inline uint32_t after_step(uint32_t ticks, Motion motion);
         __attribute__((always_inline)) inline void pulse();
         void end_block(Motion motion);
         bool played_out() const

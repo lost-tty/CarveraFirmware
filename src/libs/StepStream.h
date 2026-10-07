@@ -43,6 +43,7 @@ public:
         return true;
     }
 
+    bool ready() const { return left != 0 || (!empty() && ring[tail].count != k_mark); }
     bool at_mark() const { return !empty() && left == 0 && ring[tail].count == k_mark; }
     uint32_t mark() const { return ring[tail].interval; }
     int32_t slope() const { return add; }
@@ -53,16 +54,8 @@ public:
 
     uint32_t take()
     {
-        while(left == 0) {
-            if(empty() || ring[tail].count == k_mark) {
-                return 0;
-            }
-            const Entry &e= ring[tail];
-            scaled= (int64_t)e.interval << k_add_shift;
-            add= e.add;
-            left= e.count;
-            run_end+= span(e);
-            tail= next(tail);
+        if(left == 0 && !load()) {
+            return 0;
         }
 
         uint32_t ticks= (uint32_t)((scaled + (1 << (k_add_shift - 1))) >> k_add_shift);
@@ -72,7 +65,27 @@ public:
         // at the end of a run, use the total it was pushed with, so both counters stay in step
         played_ticks= left != 0 ? played_ticks + ticks : run_end;
         played_steps++;
+        // after the step, not before the next one
+        if(left == 0) {
+            load();
+        }
         return ticks;
+    }
+
+    bool load()
+    {
+        while(left == 0) {
+            if(empty() || ring[tail].count == k_mark) {
+                return false;
+            }
+            const Entry &e= ring[tail];
+            scaled= (int64_t)e.interval << k_add_shift;
+            add= e.add;
+            left= e.count;
+            run_end+= span(e);
+            tail= next(tail);
+        }
+        return true;
     }
 
     void clear()

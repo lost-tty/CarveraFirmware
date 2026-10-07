@@ -430,6 +430,24 @@ inline uint32_t StepTicker::run_tick (void)
         state_= MOVING;
     }
 
+    // Send the step first and work out the time to the next one afterwards, so that work never
+    // delays the step. Not while braking: there the next interval decides whether this step
+    // is sent at all.
+    if(!(motion == BRAKING && braking_written) && stream.ready()) {
+        if(!poll(last_interval, motion)) {
+            return 0;
+        }
+        pulse();
+        uint32_t ticks= stream.take();
+        if(dir_lead != 0) {
+            if(ticks > dir_lead + 1)
+                ticks-= dir_lead;
+            dir_lead= 0;
+        }
+        last_interval= ticks;
+        return after_step(ticks, motion);
+    }
+
     // 0 is the stream saying it has nothing: a real interval is never 0, take() floors it at
     // 1. The mark case was handled above, so this is the ring having run dry.
     uint32_t ticks= stream.take();
@@ -470,7 +488,11 @@ inline uint32_t StepTicker::run_tick (void)
         }
     }
     last_interval= ticks;
-    return issue_step(ticks, motion);
+    if(!poll(ticks, motion)) {
+        return 0;
+    }
+    pulse();
+    return after_step(ticks, motion);
 }
 
 inline void StepTicker::pulse()
@@ -508,9 +530,9 @@ void StepTicker::end_block(Motion motion)
     defer_wake();
 }
 
-inline uint32_t StepTicker::issue_step(uint32_t ticks, Motion motion)
+// polled before the pulse, so a switch seen now stops the axis without this step; false: stopped
+inline bool StepTicker::poll(uint32_t ticks, Motion &motion)
 {
-    // polled before the pulse, so a switch seen now stops the axis without this step
     poll_left-= (int32_t)ticks;
     if(poll_left <= 0) {
         poll_left= poll_ticks;
@@ -521,12 +543,14 @@ inline uint32_t StepTicker::issue_step(uint32_t ticks, Motion motion)
             motion= check_limits();
         }
         if(state_ == HELD || limit_tripped) {
-            return 0;
+            return false;
         }
     }
+    return true;
+}
 
-    pulse();
-
+inline uint32_t StepTicker::after_step(uint32_t ticks, Motion motion)
+{
     current_tick++;
 
     if(motion == BRAKING && braking_written) {
