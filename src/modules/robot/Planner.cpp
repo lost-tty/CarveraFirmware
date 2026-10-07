@@ -113,6 +113,13 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
         return true;
     }
 
+    uint32_t longest = 0;
+    for (size_t i = 0; i < n_motors; i++)
+        longest = std::max(longest, block->steps[i]);
+    block->path_steps = longest;
+    for (size_t i = 0; i < n_motors; i++)
+        block->vel[i] = Block::share_of(block->steps[i], longest);
+
     // info needed by laser
     // 2024
     float power = s_value / THEROBOT.get_max_s_value();

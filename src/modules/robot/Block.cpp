@@ -48,6 +48,7 @@ void Block::clear()
     is_ready            = false;
 
     this->steps.fill(0);
+    path_steps          = 0;
     direction_bits      = 0;
     nominal_speed       = 0.0F;
     millimeters         = 0.0F;
@@ -57,13 +58,6 @@ void Block::clear()
     cutting             = false;
     s_value             = 0;
 
-}
-
-uint32_t Block::steps_event_count() const
-{
-    uint32_t n= 0;
-    for(int i = 0; i < n_actuators; ++i) if(steps[i] > n) n= steps[i];
-    return n;
 }
 
 void Block::debug() const

@@ -22,30 +22,22 @@ class Block {
         void clear();
 
         // 0.32 fraction, rounded up so the last step is never short; all ones for the longest
-        // axis. A byte at a time, so the interrupt gets by on the core's 32-bit divide
         static uint32_t share_of(uint32_t steps, uint32_t longest)
         {
             if(steps >= longest)
                 return 0xFFFFFFFFUL;
 
-            if(longest >= (1UL << 24)) {
-                return (uint32_t)((((uint64_t)steps << 32) + longest - 1) / longest);
-            }
-            uint32_t rem= steps, q= 0;
-            for (uint8_t i = 0; i < 4; i++) {
-                rem<<= 8;
-                q= (q << 8) | (rem / longest);
-                rem%= longest;
-            }
-            return rem != 0 ? q + 1 : q;
+            return (uint32_t)((((uint64_t)steps << 32) + longest - 1) / longest);
         }
 
-        uint32_t steps_event_count() const; // steps of the longest axis
+        uint32_t steps_event_count() const { return path_steps; }
         float nominal_rate() const { return steps_event_count() * nominal_speed / millimeters; } // steps per second
 
 
     public:
         std::array<uint32_t, k_max_actuators> steps; // Number of steps for each axis for this block
+        uint32_t vel[k_max_actuators];   // each motor's steps per path step, share_of
+        uint32_t path_steps;             // the longest motor's steps
         float nominal_speed;      // Nominal speed in mm per second
         float millimeters;        // Distance for this move
         float acceleration;       // the acceleration for this block
