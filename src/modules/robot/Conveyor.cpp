@@ -225,8 +225,9 @@ static void solve(const Block *b, float entry2, float &exit2, StepCompress::Span
         peak2= exit2;
     }
 
-    uint32_t up= (uint32_t)((dp - de) * per_mm + 0.5F);
-    uint32_t down= (uint32_t)((dp - dx) * per_mm + 0.5F);
+    // rounded up: a ramp a part step short would hold the whole plateau below the peak
+    uint32_t up= (uint32_t)ceilf((dp - de) * per_mm - 1e-3F);
+    uint32_t down= (uint32_t)ceilf((dp - dx) * per_mm - 1e-3F);
     if(up > total)
         up= total;
     if(down > total - up)
