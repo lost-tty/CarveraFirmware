@@ -127,7 +127,7 @@ GPIO leds[4] = {
 
 Watchdog watchdog (10000, WDT_RESET);  // 10 seconds default, WDT_RESET
 Kernel kernel;
-Conveyor THECONVEYOR;
+Conveyor THECONVEYOR __attribute__((section("AHBSRAM")));   // the block queue: main RAM is full
 Robot THEROBOT;
 GcodeDispatch gcode_dispatch;
 SimpleShell simpleshell __attribute__((section("AHBSRAM")));
