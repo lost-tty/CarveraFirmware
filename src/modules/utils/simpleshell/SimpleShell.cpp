@@ -138,7 +138,7 @@ bool SimpleShell::parse_command(const char *cmd, std::string args, StreamOutput 
         }
     }
     for (const ptentry_t *p = commands_table; p->command != nullptr; ++p) {
-        if (strncasecmp(cmd, p->name, strlen(p->name)) == 0) {
+        if (strcasecmp(cmd, p->name) == 0) {
             (this->*(p->command))(args, stream);
             return true;
         }
