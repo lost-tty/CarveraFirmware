@@ -83,6 +83,17 @@ class Block {
                         a+= (-last * 2 + len - 2) / (len - 1);
                     }
                 }
+                // the rate's extremum between the ends must fit a step too
+                if(j != 0) {
+                    int64_t k= (j - 2 * a) / (2 * j);
+                    if(k > 0 && k < len - 1) {
+                        int64_t vk= v + a * k + j * (k * (k - 1) / 2);
+                        if(vk < 0 || vk > 0xFFFFFFFFLL) {
+                            a= j= 0;
+                            v= (((int64_t)labs(s[m]) << 32) + len / 2) / len;
+                        }
+                    }
+                }
                 if(v > 0xFFFFFFFFLL)
                     v= 0xFFFFFFFFLL;
                 vel[m]= (uint32_t)v;
