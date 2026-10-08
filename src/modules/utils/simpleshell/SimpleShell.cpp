@@ -583,8 +583,17 @@ void SimpleShell::mem_command(string parameters, StreamOutput *stream)
     }
 
     stream->printf("Block size: %u bytes\n", sizeof(Block));
-    stream->printf("Main loop stack unused at worst: %lu bytes\r\n", uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t));
-    stream->printf("Machine task stack unused at worst: %u bytes\r\n", (unsigned)machine_task.stack_unused());
+    UBaseType_t count= uxTaskGetNumberOfTasks();
+    TaskStatus_t *tasks= (TaskStatus_t *)pvPortMalloc(count * sizeof(TaskStatus_t));
+    if(tasks == NULL)
+        return;
+
+    count= uxTaskGetSystemState(tasks, count, NULL);
+    for (UBaseType_t i = 0; i < count; i++) {
+        stream->printf("%s stack unused at worst: %lu bytes\r\n", tasks[i].pcTaskName,
+                       (unsigned long)tasks[i].usStackHighWaterMark * sizeof(StackType_t));
+    }
+    vPortFree(tasks);
 }
 
 const char* getTaskStateString(eTaskState state)
