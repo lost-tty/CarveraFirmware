@@ -53,18 +53,21 @@ static const char *FR_ERRORS[] = {
 };
 #endif
 
-FATFileSystem *FATFileSystem::_ffs[_DRIVES] = {0};
+FATFileSystem *FATFileSystem::_ffs[FF_VOLUMES] = {0};
 
 FATFileSystem::FATFileSystem(const char* n) : FileSystemLike(n) {
     FFSDEBUG("FATFileSystem(%s)\n", n);
-    for(int i=0; i<_DRIVES; i++) {
+    for(int i=0; i<FF_VOLUMES; i++) {
         if(_ffs[i] == 0) {
             _ffs[i] = this;
             _fsid = i;
+            _volume[0] = '0' + i;
+            _volume[1] = ':';
+            _volume[2] = '\0';
             FFSDEBUG("Mounting [%s] on ffs drive [%d]\n", _name, _fsid);
             // FatFs needs it zeroed, and it may sit where nothing is zeroed at startup
             memset(&_fs, 0, sizeof(_fs));
-            f_mount(i, &_fs);
+            f_mount(&_fs, volume(), 0);
             return;
         }
     }
@@ -72,10 +75,10 @@ FATFileSystem::FATFileSystem(const char* n) : FileSystemLike(n) {
 }
 
 FATFileSystem::~FATFileSystem() {
-    for(int i=0; i<_DRIVES; i++) {
+    for(int i=0; i<FF_VOLUMES; i++) {
         if(_ffs[i] == this) {
             _ffs[i] = 0;
-            f_mount(i, NULL);
+            f_mount(NULL, volume(), 0);
         }
     }
 }
@@ -110,7 +113,7 @@ FileHandle *FATFileSystem::open(const char* name, int flags) {
         return NULL;
     }
     if(flags & O_APPEND) {
-        f_lseek(&handle->file(), handle->file().fsize);
+        f_lseek(&handle->file(), f_size(&handle->file()));
     }
     return handle;
 }
@@ -128,16 +131,6 @@ int FATFileSystem::rename(const char *filename1, const char *filename2) {
     FRESULT res = f_rename(filename1, filename2);
     if(res) {
         FFSDEBUG("f_rename() failed (%d, %s)\n", res, FR_ERRORS[res]);
-        return -1;
-    }
-    return 0;
-}
-
-int FATFileSystem::format() {
-    FFSDEBUG("format()\n");
-    FRESULT res = f_mkfs(_fsid, 0, 512); // Logical drive number, Partitioning rule, Allocation unit size (bytes per cluster)
-    if(res) {
-        FFSDEBUG("f_mkfs() failed (%d, %s)\n", res, FR_ERRORS[res]);
         return -1;
     }
     return 0;

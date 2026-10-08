@@ -35,8 +35,8 @@ int SDFAT::disk_sectors()
     return d->disk_sectors();
 }
 int SDFAT::remount() {
-    f_mount(_fsid, NULL);
-    f_mount(_fsid, &_fs);
+    f_mount(NULL, volume(), 0);
+    f_mount(&_fs, volume(), 0);
     
 	return 0;
 }

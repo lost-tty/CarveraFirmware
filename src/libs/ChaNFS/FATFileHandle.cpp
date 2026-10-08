@@ -66,17 +66,17 @@ int FATFileHandle::isatty() {
 off_t FATFileHandle::lseek(off_t position, int whence) {
     FFSDEBUG("lseek(%i,%i)\n",position,whence);
     if(whence == SEEK_END) {
-        position += _fh.fsize;
+        position += f_size(&_fh);
     } else if(whence==SEEK_CUR) {
-        position += _fh.fptr;
+        position += f_tell(&_fh);
     }
     FRESULT res = f_lseek(&_fh, position);
     if(res) {
         FFSDEBUG("lseek failed (%d, %s)\n", res, FR_ERRORS[res]);
         return -1;
     } else {
-        FFSDEBUG("lseek OK, returning %i\n", _fh.fptr);
-        return _fh.fptr;
+        FFSDEBUG("lseek OK, returning %i\n", f_tell(&_fh));
+        return f_tell(&_fh);
     }
 }
         
@@ -92,7 +92,7 @@ int FATFileHandle::fsync() {
 
 off_t FATFileHandle::flen() {
     FFSDEBUG("flen\n");
-    return _fh.fsize;
+    return f_size(&_fh);
 }
 
 } // namespace mbed

@@ -40,13 +40,14 @@ public:
     virtual FileHandle *open(const char* name, int flags);
     virtual int remove(const char *filename);
     virtual int rename(const char *filename1, const char *filename2);
-    virtual int format();
     virtual DirHandle *opendir(const char *name);
     virtual int mkdir(const char *name, mode_t mode);
 
     FATFS _fs;                                // Work area (file system object) for logical drive
-    static FATFileSystem *_ffs[_DRIVES];    // FATFileSystem objects, as parallel to FatFs drives array
+    static FATFileSystem *_ffs[FF_VOLUMES];   // one per FatFs drive number
     int _fsid;
+    char _volume[3];                          // "0:" for drive 0
+    const char *volume() const { return _volume; }
 
     virtual int disk_initialize() { return 0; }
     virtual int disk_status() { return 0; }

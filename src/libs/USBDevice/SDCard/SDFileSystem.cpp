@@ -15,6 +15,7 @@
  */
 
 #include "SDFileSystem.h"
+#include "ff.h"
 #include "diskio.h"
 #include "pinmap.h"
 #include "SDCRC.h"

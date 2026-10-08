@@ -1,337 +1,448 @@
-/*---------------------------------------------------------------------------/
-/  FatFs - FAT file system module include file  R0.08b    (C)ChaN, 2011
-/----------------------------------------------------------------------------/
-/ FatFs module is a generic FAT file system module for small embedded systems.
-/ This is a free software that opened for education, research and commercial
-/ developments under license policy of following trems.
+/*----------------------------------------------------------------------------/
+/  FatFs - Generic FAT Filesystem module  R0.16                               /
+/-----------------------------------------------------------------------------/
 /
-/  Copyright (C) 2011, ChaN, all right reserved.
+/ Copyright (C) 2025, ChaN, all right reserved.
 /
-/ * The FatFs module is a free software and there is NO WARRANTY.
-/ * No restriction on use. You can use, modify and redistribute it for
-/   personal, non-profit or commercial product UNDER YOUR RESPONSIBILITY.
-/ * Redistributions of source code must retain the above copyright notice.
+/ FatFs module is an open source software. Redistribution and use of FatFs in
+/ source and binary forms, with or without modification, are permitted provided
+/ that the following condition is met:
+
+/ 1. Redistributions of source code must retain the above copyright notice,
+/    this condition and the following disclaimer.
+/
+/ This software is provided by the copyright holder and contributors "AS IS"
+/ and any warranties related to this software are DISCLAIMED.
+/ The copyright owner or contributors be NOT LIABLE for any damages caused
+/ by use of this software.
 /
 /----------------------------------------------------------------------------*/
 
-#ifndef _FATFS
-#define _FATFS    8237    /* Revision ID */
+
+#ifndef FF_DEFINED
+#define FF_DEFINED	80386	/* Revision ID */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#include "integer.h"    /* Basic integer types */
-#include "ffconf.h"        /* FatFs configuration options */
-
-#if _FATFS != _FFCONF
+#if !defined(FFCONF_DEF)
+#include "ffconf.h"		/* FatFs configuration options */
+#endif
+#if FF_DEFINED != FFCONF_DEF
 #error Wrong configuration file (ffconf.h).
 #endif
 
 
+/* Integer types used for FatFs API */
 
-#define _DRIVES        4
-/* Number of logical drives to be used. This affects the size of internal table. */
-/* Definitions of volume management */
+#if defined(_WIN32)		/* Windows VC++ (for development only) */
+#define FF_INTDEF 2
+#include <windows.h>
+typedef unsigned __int64 QWORD;
+#include <float.h>
+#define isnan(v) _isnan(v)
+#define isinf(v) (!_finite(v))
 
-#if _MULTI_PARTITION        /* Multiple partition configuration */
-#define LD2PD(vol) (VolToPart[vol].pd)    /* Get physical drive# */
-#define LD2PT(vol) (VolToPart[vol].pt)    /* Get partition# */
-typedef struct {
-    BYTE pd;    /* Physical drive# */
-    BYTE pt;    /* Partition # (0-3) */
-} PARTITION;
-extern const PARTITION VolToPart[];    /* Volume - Physical location resolution table */
+#elif (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L) || defined(__cplusplus)	/* C99 or later */
+#define FF_INTDEF 2
+#include <stdint.h>
+typedef unsigned int	UINT;	/* int must be 16-bit or 32-bit */
+typedef unsigned char	BYTE;	/* char must be 8-bit */
+typedef uint16_t		WORD;	/* 16-bit unsigned */
+typedef uint32_t		DWORD;	/* 32-bit unsigned */
+typedef uint64_t		QWORD;	/* 64-bit unsigned */
+typedef WORD			WCHAR;	/* UTF-16 code unit */
 
-#else                        /* Single partition configuration */
-#define LD2PD(vol) (vol)    /* Logical drive# is bound to the same physical drive# */
-#define LD2PT(vol) 0        /* Always mounts the 1st partition */
+#else  	/* Earlier than C99 */
+#define FF_INTDEF 1
+typedef unsigned int	UINT;	/* int must be 16-bit or 32-bit */
+typedef unsigned char	BYTE;	/* char must be 8-bit */
+typedef unsigned short	WORD;	/* short must be 16-bit */
+typedef unsigned long	DWORD;	/* long must be 32-bit */
+typedef WORD			WCHAR;	/* UTF-16 code unit */
+#endif
 
+
+/* Type of file size and LBA variables */
+
+#if FF_FS_EXFAT
+#if FF_INTDEF != 2
+#error exFAT feature wants C99 or later
+#endif
+typedef QWORD FSIZE_t;
+#if FF_LBA64
+typedef QWORD LBA_t;
+#else
+typedef DWORD LBA_t;
+#endif
+#else
+#if FF_LBA64
+#error exFAT needs to be enabled when enable 64-bit LBA
+#endif
+typedef DWORD FSIZE_t;
+typedef DWORD LBA_t;
 #endif
 
 
 
-/* Type of path name strings on FatFs API */
+/* Type of path name strings on FatFs API (TCHAR) */
 
-#if _LFN_UNICODE            /* Unicode string */
-#if !_USE_LFN
-#error _LFN_UNICODE must be 0 in non-LFN cfg.
-#endif
-#ifndef _INC_TCHAR
+#if FF_USE_LFN && FF_LFN_UNICODE == 1 	/* Unicode in UTF-16 encoding */
 typedef WCHAR TCHAR;
 #define _T(x) L ## x
 #define _TEXT(x) L ## x
-#endif
-
-#else                        /* ANSI/OEM string */
-#ifndef _INC_TCHAR
+#elif FF_USE_LFN && FF_LFN_UNICODE == 2	/* Unicode in UTF-8 encoding */
+typedef char TCHAR;
+#define _T(x) u8 ## x
+#define _TEXT(x) u8 ## x
+#elif FF_USE_LFN && FF_LFN_UNICODE == 3	/* Unicode in UTF-32 encoding */
+typedef DWORD TCHAR;
+#define _T(x) U ## x
+#define _TEXT(x) U ## x
+#elif FF_USE_LFN && (FF_LFN_UNICODE < 0 || FF_LFN_UNICODE > 3)
+#error Wrong FF_LFN_UNICODE setting
+#else									/* ANSI/OEM code in SBCS/DBCS */
 typedef char TCHAR;
 #define _T(x) x
 #define _TEXT(x) x
 #endif
 
+
+
+/* Definitions of volume management */
+
+#if FF_MULTI_PARTITION		/* Multiple partition configuration */
+typedef struct {
+	BYTE pd;	/* Associated physical drive */
+	BYTE pt;	/* Associated partition (0:Auto detect, 1-4:Forced partition) */
+} PARTITION;
+extern PARTITION VolToPart[];	/* Volume to partition mapping table */
+#endif
+
+#if FF_STR_VOLUME_ID
+#ifndef FF_VOLUME_STRS
+extern const char* VolumeStr[FF_VOLUMES];	/* User defined volume ID table */
+#endif
 #endif
 
 
+/* Current working directory structure (FFXCWDS) */
 
-/* File system object structure (FATFS) */
+#if FF_FS_EXFAT && FF_FS_RPATH
+#if FF_PATH_DEPTH < 1
+#error FF_PATH_DEPTH must not be zero
+#endif
+typedef struct {
+	DWORD	d_scl;		/* Directory start cluster (0:root dir) */
+	DWORD	d_size;		/* Size of directory (b7-b0: cluster chain status) (invalid if d_scl == 0) */
+	DWORD	nxt_ofs;	/* Offset of entry of next dir in this directory (invalid if last link) */
+} FFXCWDL;
+typedef struct {
+	UINT	depth;		/* Current directory depth (0:root dir) */
+	FFXCWDL	tbl[FF_PATH_DEPTH + 1];	/* Directory chain of current working directory path */
+} FFXCWDS;
+#endif
+
+
+/* Filesystem object structure (FATFS) */
 
 typedef struct {
-    BYTE    fs_type;        /* FAT sub-type (0:Not mounted) */
-    BYTE    drv;            /* Physical drive number */
-    BYTE    csize;            /* Sectors per cluster (1,2,4...128) */
-    BYTE    n_fats;            /* Number of FAT copies (1,2) */
-    BYTE    wflag;            /* win[] dirty flag (1:must be written back) */
-    BYTE    fsi_flag;        /* fsinfo dirty flag (1:must be written back) */
-    WORD    id;                /* File system mount ID */
-    WORD    n_rootdir;        /* Number of root directory entries (FAT12/16) */
-#if _MAX_SS != 512
-    WORD    ssize;            /* Bytes per sector (512,1024,2048,4096) */
+	BYTE	fs_type;	/* Filesystem type (0:not mounted) */
+	BYTE	pdrv;		/* Physical drive that holds this volume */
+	BYTE	ldrv;		/* Logical drive number (used only when FF_FS_REENTRANT) */
+	BYTE	n_fats;		/* Number of FATs (1 or 2) */
+	BYTE	wflag;		/* win[] status (b0:dirty) */
+	BYTE	fsi_flag;	/* Allocation information control (b7:disabled, b0:dirty) */
+	WORD	id;			/* Volume mount ID */
+	WORD	n_rootdir;	/* Number of root directory entries (FAT12/16) */
+	WORD	csize;		/* Cluster size [sectors] */
+#if FF_MAX_SS != FF_MIN_SS
+	WORD	ssize;		/* Sector size (512, 1024, 2048 or 4096) */
 #endif
-#if _FS_REENTRANT
-    _SYNC_t    sobj;            /* Identifier of sync object */
+#if FF_USE_LFN
+	WCHAR*	lfnbuf;		/* Pointer to LFN working buffer */
 #endif
-#if !_FS_READONLY
-    DWORD    last_clust;        /* Last allocated cluster */
-    DWORD    free_clust;        /* Number of free clusters */
-    DWORD    fsi_sector;        /* fsinfo sector (FAT32) */
+#if !FF_FS_READONLY
+	DWORD	last_clst;	/* Last allocated cluster (invalid if >=n_fatent) */
+	DWORD	free_clst;	/* Number of free clusters (invalid if >=fs->n_fatent-2) */
 #endif
-#if _FS_RPATH
-    DWORD    cdir;            /* Current directory start cluster (0:root) */
+#if FF_FS_RPATH
+	DWORD	cdir;		/* Current directory start cluster (0:root) */
 #endif
-    DWORD    n_fatent;        /* Number of FAT entries (= number of clusters + 2) */
-    DWORD    fsize;            /* Sectors per FAT */
-    DWORD    fatbase;        /* FAT start sector */
-    DWORD    dirbase;        /* Root directory start sector (FAT32:Cluster#) */
-    DWORD    database;        /* Data start sector */
-    DWORD    winsect;        /* Current sector appearing in the win[] */
-    BYTE    win[_MAX_SS];    /* Disk access window for Directory, FAT (and Data on tiny cfg) */
+	DWORD	n_fatent;	/* Number of FAT entries (number of clusters + 2) */
+	DWORD	fsize;		/* Number of sectors per FAT */
+	LBA_t	winsect;	/* Current sector appearing in the win[] */
+	LBA_t	volbase;	/* Volume base sector */
+	LBA_t	fatbase;	/* FAT base sector */
+	LBA_t	dirbase;	/* Root directory base sector (FAT12/16) or cluster (FAT32/exFAT) */
+	LBA_t	database;	/* Data base sector */
+#if FF_FS_EXFAT
+	LBA_t	bitbase;	/* Allocation bitmap base sector */
+	BYTE*	dirbuf;		/* Pointer to directory entry block buffer */
+#if FF_FS_RPATH
+	FFXCWDS	xcwds;		/* Crrent working directory structure */
+	FFXCWDS	xcwds2;		/* Working buffer to follow the path */
+#endif
+#endif
+	BYTE	win[FF_MAX_SS];	/* Disk access window for directory, FAT (and file data in tiny cfg) */
 } FATFS;
 
 
 
-/* File object structure (FIL) */
+/* Object ID and allocation information (FFOBJID) */
 
 typedef struct {
-    FATFS*    fs;                /* Pointer to the owner file system object */
-    WORD    id;                /* Owner file system mount ID */
-    BYTE    flag;            /* File status flags */
-    BYTE    pad1;
-    DWORD    fptr;            /* File read/write pointer (0 on file open) */
-    DWORD    fsize;            /* File size */
-    DWORD    sclust;            /* File start cluster (0 when fsize==0) */
-    DWORD    clust;            /* Current cluster */
-    DWORD    dsect;            /* Current data sector */
-#if !_FS_READONLY
-    DWORD    dir_sect;        /* Sector containing the directory entry */
-    BYTE*    dir_ptr;        /* Ponter to the directory entry in the window */
+	FATFS*	fs;			/* Pointer to the volume holding this object */
+	WORD	id;			/* Volume mount ID when this object was opened */
+	BYTE	attr;		/* Object attribute */
+	BYTE	stat;		/* Object chain status (exFAT: b1-0: =0:not contiguous, =2:contiguous, =3:fragmented in this session, b2:sub-directory stretched) */
+	DWORD	sclust;		/* Object data cluster (0:no data or root directory) */
+	FSIZE_t	objsize;	/* Object size (valid when sclust != 0) */
+#if FF_FS_EXFAT
+	DWORD	n_cont;		/* Size of first fragment - 1 (valid when stat == 3) */
+	DWORD	n_frag;		/* Size of last fragment needs to be written to FAT (valid when not zero) */
+	DWORD	c_scl;		/* Cluster of directory holding this object (valid when sclust != 0) */
+	DWORD	c_size;		/* Size of directory holding this object (b7-b0: allocation status, valid when c_scl != 0) */
+	DWORD	c_ofs;		/* Offset of entry in the holding directory */
 #endif
-#if _USE_FASTSEEK
-    DWORD*    cltbl;            /* Pointer to the cluster link map table (null on file open) */
+#if FF_FS_LOCK
+	UINT	lockid;		/* File lock ID origin from 1 (index of file semaphore table Files[]) */
 #endif
-#if _FS_SHARE
-    UINT    lockid;            /* File lock ID (index of file semaphore table) */
+} FFOBJID;
+
+
+
+/* File object structure (FIL_t) */
+
+typedef struct {
+	FFOBJID	obj;		/* Object identifier (must be the 1st member to detect invalid object pointer) */
+	BYTE	flag;		/* File status flags */
+	BYTE	err;		/* Abort flag (error code) */
+	FSIZE_t	fptr;		/* File read/write pointer (0 on open) */
+	DWORD	clust;		/* Current cluster of fptr (invalid when fptr is 0) */
+	LBA_t	sect;		/* Sector number appearing in buf[] (0:invalid) */
+#if !FF_FS_READONLY
+	LBA_t	dir_sect;	/* Sector number containing the directory entry (not used in exFAT) */
+	BYTE*	dir_ptr;	/* Pointer to the directory entry in the win[] (not used in exFAT) */
 #endif
-#if !_FS_TINY
-    BYTE    buf[_MAX_SS];    /* File data read/write buffer */
+#if FF_USE_FASTSEEK
+	DWORD*	cltbl;		/* Pointer to the cluster link map table (nulled on open; set by application) */
+#endif
+#if !FF_FS_TINY
+	BYTE	buf[FF_MAX_SS];	/* File private data read/write window */
 #endif
 } FIL_t;
 
 
 
-/* Directory object structure (DIR) */
+/* Directory object structure (DIR_t) */
 
 typedef struct {
-    FATFS*    fs;                /* Pointer to the owner file system object */
-    WORD    id;                /* Owner file system mount ID */
-    WORD    index;            /* Current read/write index number */
-    DWORD    sclust;            /* Table start cluster (0:Root dir) */
-    DWORD    clust;            /* Current cluster */
-    DWORD    sect;            /* Current sector */
-    BYTE*    dir;            /* Pointer to the current SFN entry in the win[] */
-    BYTE*    fn;                /* Pointer to the SFN (in/out) {file[8],ext[3],status[1]} */
-#if _USE_LFN
-    WCHAR*    lfn;            /* Pointer to the LFN working buffer */
-    WORD    lfn_idx;        /* Last matched LFN index number (0xFFFF:No LFN) */
+	FFOBJID	obj;		/* Object identifier (must be the 1st member to detect invalid object pointer) */
+	DWORD	dptr;		/* Current read/write offset */
+	DWORD	clust;		/* Current cluster */
+	LBA_t	sect;		/* Current sector (0:no more item to read) */
+	BYTE*	dir;		/* Pointer to the directory item in the win[] in filesystem object */
+	BYTE	fn[12];		/* SFN (in/out) {body[0-7],ext[8-10],status[11]} */
+#if FF_USE_LFN
+	DWORD	blk_ofs;	/* Offset of current entry block being processed (0xFFFFFFFF:invalid) */
+#endif
+#if FF_USE_FIND
+	const TCHAR *pat;	/* Pointer to the name matching pattern */
 #endif
 } DIR_t;
 
 
 
-/* File status structure (FILINFO) */
+/* File/directory information structure (FILINFO) */
 
 typedef struct {
-    DWORD    fsize;            /* File size */
-    WORD    fdate;            /* Last modified date */
-    WORD    ftime;            /* Last modified time */
-    BYTE    fattrib;        /* Attribute */
-    TCHAR    fname[13];        /* Short file name (8.3 format) */
-#if _USE_LFN
-    TCHAR*    lfname;            /* Pointer to the LFN buffer */
-    UINT     lfsize;            /* Size of LFN buffer in TCHAR */
+	FSIZE_t	fsize;			/* File size (invalid for directory) */
+	WORD	fdate;			/* Date of file modification or directory creation */
+	WORD	ftime;			/* Time of file modification or directory creation */
+#if FF_FS_CRTIME
+	WORD	crdate;			/* Date of object createion */
+	WORD	crtime;			/* Time of object createion */
+#endif
+	BYTE	fattrib;		/* Object attribute */
+#if FF_USE_LFN
+	TCHAR	altname[FF_SFN_BUF + 1];/* Alternative object name */
+	TCHAR	fname[FF_LFN_BUF + 1];	/* Primary object name */
+#else
+	TCHAR	fname[12 + 1];	/* Object name */
 #endif
 } FILINFO;
+
+
+
+/* Format parameter structure (MKFS_PARM) used for f_mkfs() */
+
+typedef struct {
+	BYTE fmt;			/* Format option (FM_FAT, FM_FAT32, FM_EXFAT and FM_SFD) */
+	BYTE n_fat;			/* Number of FATs */
+	UINT align;			/* Data area alignment (sector) */
+	UINT n_root;		/* Number of root directory entries */
+	DWORD au_size;		/* Cluster size (byte) */
+} MKFS_PARM;
 
 
 
 /* File function return code (FRESULT) */
 
 typedef enum {
-    FR_OK = 0,                /* (0) Succeeded */
-    FR_DISK_ERR,            /* (1) A hard error occured in the low level disk I/O layer */
-    FR_INT_ERR,                /* (2) Assertion failed */
-    FR_NOT_READY,            /* (3) The physical drive cannot work */
-    FR_NO_FILE,                /* (4) Could not find the file */
-    FR_NO_PATH,                /* (5) Could not find the path */
-    FR_INVALID_NAME,        /* (6) The path name format is invalid */
-    FR_DENIED,                /* (7) Acces denied due to prohibited access or directory full */
-    FR_EXIST,                /* (8) Acces denied due to prohibited access */
-    FR_INVALID_OBJECT,        /* (9) The file/directory object is invalid */
-    FR_WRITE_PROTECTED,        /* (10) The physical drive is write protected */
-    FR_INVALID_DRIVE,        /* (11) The logical drive number is invalid */
-    FR_NOT_ENABLED,            /* (12) The volume has no work area */
-    FR_NO_FILESYSTEM,        /* (13) There is no valid FAT volume on the physical drive */
-    FR_MKFS_ABORTED,        /* (14) The f_mkfs() aborted due to any parameter error */
-    FR_TIMEOUT,                /* (15) Could not get a grant to access the volume within defined period */
-    FR_LOCKED,                /* (16) The operation is rejected according to the file shareing policy */
-    FR_NOT_ENOUGH_CORE,        /* (17) LFN working buffer could not be allocated */
-    FR_TOO_MANY_OPEN_FILES    /* (18) Number of open files > _FS_SHARE */
+	FR_OK = 0,				/* (0) Function succeeded */
+	FR_DISK_ERR,			/* (1) A hard error occurred in the low level disk I/O layer */
+	FR_INT_ERR,				/* (2) Assertion failed */
+	FR_NOT_READY,			/* (3) The physical drive does not work */
+	FR_NO_FILE,				/* (4) Could not find the file */
+	FR_NO_PATH,				/* (5) Could not find the path */
+	FR_INVALID_NAME,		/* (6) The path name format is invalid */
+	FR_DENIED,				/* (7) Access denied due to a prohibited access or directory full */
+	FR_EXIST,				/* (8) Access denied due to a prohibited access */
+	FR_INVALID_OBJECT,		/* (9) The file/directory object is invalid */
+	FR_WRITE_PROTECTED,		/* (10) The physical drive is write protected */
+	FR_INVALID_DRIVE,		/* (11) The logical drive number is invalid */
+	FR_NOT_ENABLED,			/* (12) The volume has no work area */
+	FR_NO_FILESYSTEM,		/* (13) Could not find a valid FAT volume */
+	FR_MKFS_ABORTED,		/* (14) The f_mkfs function aborted due to some problem */
+	FR_TIMEOUT,				/* (15) Could not take control of the volume within defined period */
+	FR_LOCKED,				/* (16) The operation is rejected according to the file sharing policy */
+	FR_NOT_ENOUGH_CORE,		/* (17) LFN working buffer could not be allocated, given buffer size is insufficient or too deep path */
+	FR_TOO_MANY_OPEN_FILES,	/* (18) Number of open files > FF_FS_LOCK */
+	FR_INVALID_PARAMETER	/* (19) Given parameter is invalid */
 } FRESULT;
 
 
 
+
 /*--------------------------------------------------------------*/
-/* FatFs module application interface                  */
+/* FatFs Module Application Interface                           */
+/*--------------------------------------------------------------*/
 
-FRESULT f_mount (BYTE, FATFS*);                        /* Mount/Unmount a logical drive */
-FRESULT f_open (FIL_t*, const TCHAR*, BYTE);            /* Open or create a file */
-FRESULT f_read (FIL_t*, void*, UINT, UINT*);            /* Read data from a file */
-FRESULT f_lseek (FIL_t*, DWORD);                        /* Move file pointer of a file object */
-FRESULT f_close (FIL_t*);                                /* Close an open file object */
-FRESULT f_opendir (DIR_t*, const TCHAR*);                /* Open an existing directory */
-FRESULT f_readdir (DIR_t*, FILINFO*);                    /* Read a directory item */
-FRESULT f_stat (const TCHAR*, FILINFO*);            /* Get file status */
-FRESULT f_write (FIL_t*, const void*, UINT, UINT*);    /* Write data to a file */
-FRESULT f_getfree (const TCHAR*, DWORD*, FATFS**);    /* Get number of free clusters on the drive */
-FRESULT f_truncate (FIL_t*);                            /* Truncate file */
-FRESULT f_sync (FIL_t*);                                /* Flush cached data of a writing file */
-FRESULT f_unlink (const TCHAR*);                    /* Delete an existing file or directory */
-FRESULT f_mkdir (const TCHAR*);                        /* Create a new directory */
-FRESULT f_chmod (const TCHAR*, BYTE, BYTE);            /* Change attriburte of the file/dir */
-FRESULT f_utime (const TCHAR*, const FILINFO*);        /* Change timestamp of the file/dir */
-FRESULT f_rename (const TCHAR*, const TCHAR*);        /* Rename/Move a file or directory */
-FRESULT f_forward (FIL_t*, UINT(*)(const BYTE*,UINT), UINT, UINT*);    /* Forward data to the stream */
-FRESULT f_mkfs (BYTE, BYTE, UINT);                    /* Create a file system on the drive */
-FRESULT f_chdrive (BYTE);                            /* Change current drive */
-FRESULT f_chdir (const TCHAR*);                        /* Change current directory */
-FRESULT f_getcwd (TCHAR*, UINT);                    /* Get current directory */
-int f_putc (TCHAR, FIL_t*);                            /* Put a character to the file */
-int f_puts (const TCHAR*, FIL_t*);                    /* Put a string to the file */
-int f_printf (FIL_t*, const TCHAR*, ...);                /* Put a formatted string to the file */
-TCHAR* f_gets (TCHAR*, int, FIL_t*);                    /* Get a string from the file */
+FRESULT f_open (FIL_t* fp, const TCHAR* path, BYTE mode);				/* Open or create a file */
+FRESULT f_close (FIL_t* fp);											/* Close an open file object */
+FRESULT f_read (FIL_t* fp, void* buff, UINT btr, UINT* br);			/* Read data from the file */
+FRESULT f_write (FIL_t* fp, const void* buff, UINT btw, UINT* bw);	/* Write data to the file */
+FRESULT f_lseek (FIL_t* fp, FSIZE_t ofs);								/* Move file pointer of the file object */
+FRESULT f_truncate (FIL_t* fp);										/* Truncate the file */
+FRESULT f_sync (FIL_t* fp);											/* Flush cached data of the writing file */
+FRESULT f_opendir (DIR_t* dp, const TCHAR* path);						/* Open a directory */
+FRESULT f_closedir (DIR_t* dp);										/* Close an open directory */
+FRESULT f_readdir (DIR_t* dp, FILINFO* fno);							/* Read a directory item */
+FRESULT f_findfirst (DIR_t* dp, FILINFO* fno, const TCHAR* path, const TCHAR* pattern);	/* Find first file */
+FRESULT f_findnext (DIR_t* dp, FILINFO* fno);							/* Find next file */
+FRESULT f_mkdir (const TCHAR* path);								/* Create a sub directory */
+FRESULT f_unlink (const TCHAR* path);								/* Delete an existing file or directory */
+FRESULT f_rename (const TCHAR* path_old, const TCHAR* path_new);	/* Rename/Move a file or directory */
+FRESULT f_stat (const TCHAR* path, FILINFO* fno);					/* Get file status */
+FRESULT f_chmod (const TCHAR* path, BYTE attr, BYTE mask);			/* Change attribute of a file/dir */
+FRESULT f_utime (const TCHAR* path, const FILINFO* fno);			/* Change timestamp of a file/dir */
+FRESULT f_chdir (const TCHAR* path);								/* Change current directory */
+FRESULT f_chdrive (const TCHAR* path);								/* Change current drive */
+FRESULT f_getcwd (TCHAR* buff, UINT len);							/* Get current directory */
+FRESULT f_getfree (const TCHAR* path, DWORD* nclst, FATFS** fatfs);	/* Get number of free clusters on the drive */
+FRESULT f_getlabel (const TCHAR* path, TCHAR* label, DWORD* vsn);	/* Get volume label */
+FRESULT f_setlabel (const TCHAR* label);							/* Set volume label */
+FRESULT f_forward (FIL_t* fp, UINT(*func)(const BYTE*,UINT), UINT btf, UINT* bf);	/* Forward data to the stream */
+FRESULT f_expand (FIL_t* fp, FSIZE_t fsz, BYTE opt);					/* Allocate a contiguous block to the file */
+FRESULT f_mount (FATFS* fs, const TCHAR* path, BYTE opt);			/* Mount/Unmount a logical drive */
+FRESULT f_mkfs (const TCHAR* path, const MKFS_PARM* opt, void* work, UINT len);	/* Create a FAT volume */
+FRESULT f_fdisk (BYTE pdrv, const LBA_t ptbl[], void* work);		/* Divide a physical drive into some partitions */
+FRESULT f_setcp (WORD cp);											/* Set current code page */
+int f_putc (TCHAR c, FIL_t* fp);										/* Put a character to the file */
+int f_puts (const TCHAR* str, FIL_t* cp);								/* Put a string to the file */
+int f_printf (FIL_t* fp, const TCHAR* str, ...);						/* Put a formatted string to the file */
+TCHAR* f_gets (TCHAR* buff, int len, FIL_t* fp);						/* Get a string from the file */
 
-#ifndef EOF
-#define EOF (-1)
-#endif
+/* Some API fucntions are implemented as macro */
 
-#define f_eof(fp) (((fp)->fptr == (fp)->fsize) ? 1 : 0)
-#define f_error(fp) (((fp)->flag & FA__ERROR) ? 1 : 0)
+#define f_eof(fp) ((int)((fp)->fptr == (fp)->obj.objsize))
+#define f_error(fp) ((fp)->err)
 #define f_tell(fp) ((fp)->fptr)
-#define f_size(fp) ((fp)->fsize)
+#define f_size(fp) ((fp)->obj.objsize)
+#define f_rewind(fp) f_lseek((fp), 0)
+#define f_rewinddir(dp) f_readdir((dp), 0)
+#define f_rmdir(path) f_unlink(path)
+#define f_unmount(path) f_mount(0, path, 0)
 
 
 
 
 /*--------------------------------------------------------------*/
-/* Additional user defined functions                            */
+/* Additional Functions                                         */
+/*--------------------------------------------------------------*/
 
-/* RTC function */
-#if !_FS_READONLY
-DWORD get_fattime (void);
+/* RTC function (provided by user) */
+#if !FF_FS_READONLY && !FF_FS_NORTC
+DWORD get_fattime (void);	/* Get current time */
 #endif
 
-/* Unicode support functions */
-#if _USE_LFN                        /* Unicode - OEM code conversion */
-WCHAR ff_convert (WCHAR, UINT);        /* OEM-Unicode bidirectional conversion */
-WCHAR ff_wtoupper (WCHAR);            /* Unicode upper-case conversion */
-#if _USE_LFN == 3                    /* Memory functions */
-void* ff_memalloc (UINT);            /* Allocate memory block */
-void ff_memfree (void*);            /* Free memory block */
-#endif
+
+/* LFN support functions (defined in ffunicode.c) */
+
+#if FF_USE_LFN >= 1
+WCHAR ff_oem2uni (WCHAR oem, WORD cp);	/* OEM code to Unicode conversion */
+WCHAR ff_uni2oem (DWORD uni, WORD cp);	/* Unicode to OEM code conversion */
+DWORD ff_wtoupper (DWORD uni);			/* Unicode upper-case conversion */
 #endif
 
-/* Sync functions */
-#if _FS_REENTRANT
-int ff_cre_syncobj (BYTE, _SYNC_t*);/* Create a sync object */
-int ff_req_grant (_SYNC_t);            /* Lock sync object */
-void ff_rel_grant (_SYNC_t);        /* Unlock sync object */
-int ff_del_syncobj (_SYNC_t);        /* Delete a sync object */
+
+/* O/S dependent functions (samples available in ffsystem.c) */
+
+#if FF_USE_LFN == 3		/* Dynamic memory allocation */
+void* ff_memalloc (UINT msize);		/* Allocate memory block */
+void ff_memfree (void* mblock);		/* Free memory block */
+#endif
+#if FF_FS_REENTRANT		/* Sync functions */
+int ff_mutex_create (int vol);		/* Create a sync object */
+void ff_mutex_delete (int vol);		/* Delete a sync object */
+int ff_mutex_take (int vol);		/* Lock sync object */
+void ff_mutex_give (int vol);		/* Unlock sync object */
 #endif
 
 
 
 
 /*--------------------------------------------------------------*/
-/* Flags and offset address                                     */
+/* Flags and Offset Address                                     */
+/*--------------------------------------------------------------*/
 
+/* File access mode and open method flags (3rd argument of f_open function) */
+#define	FA_READ				0x01
+#define	FA_WRITE			0x02
+#define	FA_OPEN_EXISTING	0x00
+#define	FA_CREATE_NEW		0x04
+#define	FA_CREATE_ALWAYS	0x08
+#define	FA_OPEN_ALWAYS		0x10
+#define	FA_OPEN_APPEND		0x30
 
-/* File access control and file status flags (FIL.flag) */
+/* Fast seek controls (2nd argument of f_lseek function) */
+#define CREATE_LINKMAP	((FSIZE_t)0 - 1)
 
-#define    FA_READ                0x01
-#define    FA_OPEN_EXISTING    0x00
-#define FA__ERROR            0x80
+/* Format options (2nd argument of f_mkfs function) */
+#define FM_FAT		0x01
+#define FM_FAT32	0x02
+#define FM_EXFAT	0x04
+#define FM_ANY		0x07
+#define FM_SFD		0x08
 
-#if !_FS_READONLY
-#define    FA_WRITE            0x02
-#define    FA_CREATE_NEW        0x04
-#define    FA_CREATE_ALWAYS    0x08
-#define    FA_OPEN_ALWAYS        0x10
-#define FA__WRITTEN            0x20
-#define FA__DIRTY            0x40
-#endif
+/* Filesystem type (FATFS.fs_type) */
+#define FS_FAT12	1
+#define FS_FAT16	2
+#define FS_FAT32	3
+#define FS_EXFAT	4
 
+/* File attribute bits for directory entry (FILINFO.fattrib) */
+#define	AM_RDO	0x01	/* Read only */
+#define	AM_HID	0x02	/* Hidden */
+#define	AM_SYS	0x04	/* System */
+#define AM_DIR	0x10	/* Directory */
+#define AM_ARC	0x20	/* Archive */
 
-/* FAT sub type (FATFS.fs_type) */
-
-#define FS_FAT12    1
-#define FS_FAT16    2
-#define FS_FAT32    3
-
-
-/* File attribute bits for directory entry */
-
-#define    AM_RDO    0x01    /* Read only */
-#define    AM_HID    0x02    /* Hidden */
-#define    AM_SYS    0x04    /* System */
-#define    AM_VOL    0x08    /* Volume label */
-#define AM_LFN    0x0F    /* LFN entry */
-#define AM_DIR    0x10    /* Directory */
-#define AM_ARC    0x20    /* Archive */
-#define AM_MASK    0x3F    /* Mask of defined bits */
-
-
-/* Fast seek function */
-#define CREATE_LINKMAP    0xFFFFFFFF
-
-
-
-/*--------------------------------*/
-/* Multi-byte word access macros  */
-
-#if _WORD_ACCESS == 1    /* Enable word access to the FAT structure */
-#define    LD_WORD(ptr)        (WORD)(*(WORD*)(BYTE*)(ptr))
-#define    LD_DWORD(ptr)        (DWORD)(*(DWORD*)(BYTE*)(ptr))
-#define    ST_WORD(ptr,val)    *(WORD*)(BYTE*)(ptr)=(WORD)(val)
-#define    ST_DWORD(ptr,val)    *(DWORD*)(BYTE*)(ptr)=(DWORD)(val)
-#else                    /* Use byte-by-byte access to the FAT structure */
-#define    LD_WORD(ptr)        (WORD)(((WORD)*((BYTE*)(ptr)+1)<<8)|(WORD)*(BYTE*)(ptr))
-#define    LD_DWORD(ptr)        (DWORD)(((DWORD)*((BYTE*)(ptr)+3)<<24)|((DWORD)*((BYTE*)(ptr)+2)<<16)|((WORD)*((BYTE*)(ptr)+1)<<8)|*(BYTE*)(ptr))
-#define    ST_WORD(ptr,val)    *(BYTE*)(ptr)=(BYTE)(val); *((BYTE*)(ptr)+1)=(BYTE)((WORD)(val)>>8)
-#define    ST_DWORD(ptr,val)    *(BYTE*)(ptr)=(BYTE)(val); *((BYTE*)(ptr)+1)=(BYTE)((WORD)(val)>>8); *((BYTE*)(ptr)+2)=(BYTE)((DWORD)(val)>>16); *((BYTE*)(ptr)+3)=(BYTE)((DWORD)(val)>>24)
-#endif
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* _FATFS */
+#endif /* FF_DEFINED */

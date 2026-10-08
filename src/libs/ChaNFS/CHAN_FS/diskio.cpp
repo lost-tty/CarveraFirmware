@@ -5,141 +5,89 @@
 /* disk I/O modules and attach it to FatFs module with common interface. */
 /*-----------------------------------------------------------------------*/
 
+#include "ff.h"
 #include "diskio.h"
-#include <stdio.h>
-#include <string.h>
+#include <stdlib.h>
 #include "FATFileSystem.h"
 
-#include "mbed.h"
+#include "FreeRTOS.h"
+#include "semphr.h"
 
-DSTATUS disk_initialize (
-	BYTE drv				/* Physical drive nmuber (0..) */
-)
+DSTATUS disk_initialize(BYTE pdrv)
 {
-	FFSDEBUG("disk_initialize on drv [%d]\n", drv);
-	return (DSTATUS)FATFileSystem::_ffs[drv]->disk_initialize();
+    return (DSTATUS)mbed::FATFileSystem::_ffs[pdrv]->disk_initialize();
 }
 
-DSTATUS disk_status (
-	BYTE drv		/* Physical drive nmuber (0..) */
-)
+DSTATUS disk_status(BYTE pdrv)
 {
-	FFSDEBUG("disk_status on drv [%d]\n", drv);
-	return (DSTATUS)FATFileSystem::_ffs[drv]->disk_status();
+    return (DSTATUS)mbed::FATFileSystem::_ffs[pdrv]->disk_status();
 }
 
-DRESULT disk_read (
-	BYTE drv,		/* Physical drive nmuber (0..) */
-	BYTE *buff,		/* Data buffer to store read data */
-	DWORD sector,	/* Sector address (LBA) */
-	BYTE count		/* Number of sectors to read (1..255) */
-)
+DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
 {
-	FFSDEBUG("disk_read(sector %d, count %d) on drv [%d]\n", sector, count, drv);
-//	for(unsigned int s=sector; s<sector+count; s++) {
-//		FFSDEBUG(" disk_read(sector %d)\n", s);
-//		int res = FATFileSystem::_ffs[drv]->disk_read((char*)buff, s);
-//		if(res) {
-//			return RES_PARERR;
-//		}
-//		buff += 512;
-//	}
-	int res = FATFileSystem::_ffs[drv]->disk_read((char*)buff, sector, count);
-	if(res) {
-		return RES_PARERR;
-	}
-	return RES_OK;
+    if(mbed::FATFileSystem::_ffs[pdrv]->disk_read((char *)buff, sector, count))
+        return RES_PARERR;
+
+    return RES_OK;
 }
 
-#if _READONLY == 0
-DRESULT disk_write (
-	BYTE drv,			/* Physical drive nmuber (0..) */
-	const BYTE *buff,	/* Data to be written */
-	DWORD sector,		/* Sector address (LBA) */
-	BYTE count			/* Number of sectors to write (1..255) */
-)
+DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
 {
-	FFSDEBUG("disk_write(sector %d, count %d) on drv [%d]\n", sector, count, drv);
-//	for(unsigned int s=sector; s<sector+count; s++) {
-//		FFSDEBUG(" disk_write(sector %d)\n", s);
-//		int res = FATFileSystem::_ffs[drv]->disk_write((char*)buff, s);
-//		if(res) {
-//			return RES_PARERR;
-//		}
-//		buff += 512;
-//	}
-	int res = FATFileSystem::_ffs[drv]->disk_write((char*)buff, sector, count);
-	if(res) {
-		return RES_PARERR;
-	}
-	return RES_OK;
-}
-#endif /* _READONLY */
+    if(mbed::FATFileSystem::_ffs[pdrv]->disk_write((const char *)buff, sector, count))
+        return RES_PARERR;
 
-DRESULT disk_ioctl (
-	BYTE drv,		/* Physical drive nmuber (0..) */
-	BYTE ctrl,		/* Control code */
-	void *buff		/* Buffer to send/receive control data */
-)
-{
-	FFSDEBUG("disk_ioctl(%d)\n", ctrl);
-	switch(ctrl) {
-		case CTRL_SYNC:
-			if(FATFileSystem::_ffs[drv] == NULL) {
-				return RES_NOTRDY;
-			} else if(FATFileSystem::_ffs[drv]->disk_sync()) {
-				return RES_ERROR;
-			}
-			return RES_OK;
-		case GET_SECTOR_COUNT:
-			if(FATFileSystem::_ffs[drv] == NULL) {
-				return RES_NOTRDY;
-			} else {
-				int res = FATFileSystem::_ffs[drv]->disk_sectors();
-				if(res > 0) {
-					*((DWORD*)buff) = res; // minimum allowed
-					return RES_OK;
-				} else {
-					return RES_ERROR;
-				}
-			}
-		case GET_BLOCK_SIZE:
-			*((DWORD*)buff) = 1; // default when not known
-			return RES_OK;
-
-	}
-	return RES_PARERR;
+    return RES_OK;
 }
 
-
-// _FS_REENTRANT: one mutex per volume, so a read on one task cannot use the sector another
-// task just loaded into the shared buffer
-
-int ff_cre_syncobj(BYTE vol, _SYNC_t *sobj)
+DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
 {
-    (void)vol;
-    *sobj = xSemaphoreCreateMutex();
-    return *sobj != NULL;
+    if(mbed::FATFileSystem::_ffs[pdrv] == NULL)
+        return RES_NOTRDY;
+
+    switch(cmd) {
+        case CTRL_SYNC:
+            return mbed::FATFileSystem::_ffs[pdrv]->disk_sync() ? RES_ERROR : RES_OK;
+        case GET_SECTOR_COUNT: {
+            int n = mbed::FATFileSystem::_ffs[pdrv]->disk_sectors();
+            if(n <= 0)
+                return RES_ERROR;
+
+            *(LBA_t *)buff = n;
+            return RES_OK;
+        }
+        case GET_BLOCK_SIZE:
+            *(DWORD *)buff = 1;
+            return RES_OK;
+    }
+    return RES_PARERR;
 }
 
-int ff_del_syncobj(_SYNC_t sobj)
+// one mutex per volume, and one more for FF_FS_LOCK
+static StaticSemaphore_t mutex_store[FF_VOLUMES + 1];
+static SemaphoreHandle_t mutex[FF_VOLUMES + 1];
+
+int ff_mutex_create(int vol)
 {
-    vSemaphoreDelete(sobj);
-    return 1;
+    mutex[vol] = xSemaphoreCreateMutexStatic(&mutex_store[vol]);
+    return mutex[vol] != NULL;
 }
 
-int ff_req_grant(_SYNC_t sobj)
+void ff_mutex_delete(int vol)
 {
-    return xSemaphoreTake(sobj, _FS_TIMEOUT) == pdTRUE;
+    vSemaphoreDelete(mutex[vol]);
 }
 
-void ff_rel_grant(_SYNC_t sobj)
+int ff_mutex_take(int vol)
 {
-    xSemaphoreGive(sobj);
+    return xSemaphoreTake(mutex[vol], FF_FS_TIMEOUT) == pdTRUE;
 }
 
-// _USE_LFN 3: the long name buffer comes from the heap rather than a shared static one
-void* ff_memalloc(UINT size)
+void ff_mutex_give(int vol)
+{
+    xSemaphoreGive(mutex[vol]);
+}
+
+void *ff_memalloc(UINT size)
 {
     return malloc(size);
 }
