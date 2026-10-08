@@ -12,11 +12,8 @@
 // "o<name> abort [reason]" is ours: it ends the whole script and halts the machine with that reason.
 namespace script {
 
-// The text of a script, read in place from its files, addressed as one range of offsets. Nothing is
-// copied; one file is open at a time, released when a script has finished.
 class Source {
 public:
-    static const unsigned MAX_LINE = 132; // read buffer; longer lines take several reads
     struct Segment {
         uint32_t base, size;
         char *path;
@@ -35,7 +32,7 @@ public:
     bool line_at(unsigned offset, char *out, size_t room, size_t &len, unsigned &next);
     unsigned next(unsigned offset);                                       // offset of the line after the one at offset
     bool read(unsigned offset, char *buf, size_t length);
-    const char *chunk(unsigned offset, unsigned &length, char *buf, size_t size);
+    const char *chunk(unsigned offset, unsigned &length, unsigned need = 1);
     unsigned line_of(unsigned offset);                                    // 1-based line within its segment
     int segment_of(unsigned offset) const;
     std::string basename(unsigned segment) const;
@@ -50,6 +47,9 @@ private:
     FILE *fd = nullptr;
     int opened = -1;
     unsigned long read_at = 0;
+    static const unsigned SECTOR = 512;
+    char window[SECTOR];
+    unsigned window_at = 0, window_len = 0;
 };
 
 enum Kind : uint8_t { SUB, ENDSUB, CALL, RETURN, ABORT, IF, ELSEIF, ELSE, ENDIF, WHILE, ENDWHILE, BREAK, CONTINUE, REPEAT, ENDREPEAT };

@@ -84,6 +84,7 @@ void Source::release()
     if (fd != nullptr) fclose(fd);
     fd = nullptr;
     opened = -1;
+    window_len = 0;
 }
 
 int Source::segment_of(unsigned offset) const
@@ -94,45 +95,59 @@ int Source::segment_of(unsigned offset) const
 
 bool Source::open(int segment)
 {
-    if (opened == segment) return true;
+    if (opened == segment)
+        return true;
+
     release();
     fd = fopen(segments[segment].path, "r");
-    if (fd == nullptr) return false;
-    // reads come in our own pieces and the file system holds the sector: no 1 KB stdio buffer
+    if (fd == nullptr)
+        return false;
+
     setvbuf(fd, nullptr, _IONBF, 0);
     opened = segment;
     read_at = 0;
     return true;
 }
 
-// the only place that knows flash from file
-const char *Source::chunk(unsigned offset, unsigned &length, char *buf, size_t size)
+const char *Source::chunk(unsigned offset, unsigned &length, unsigned need)
 {
     int i = segment_of(offset);
-    if (i < 0 || offset >= this->size()) return nullptr;
-    const Segment &s = segments[i];
-    unsigned avail = s.base + s.size - offset;
-    if (!open(i))
+    if (i < 0 || offset >= this->size())
         return nullptr;
 
-    if (read_at != offset - s.base) {
-        if (fseek(fd, offset - s.base, SEEK_SET) != 0)
+    const Segment &s = segments[i];
+    unsigned end = s.base + s.size;
+    bool inside = opened == i && offset >= window_at && offset < window_at + window_len
+                  && (offset + need <= window_at + window_len || window_at + window_len >= end);
+    if (!inside) {
+        if (!open(i))
             return nullptr;
 
-        read_at = offset - s.base;
+        if (read_at != offset - s.base) {
+            if (fseek(fd, offset - s.base, SEEK_SET) != 0)
+                return nullptr;
+
+            read_at = offset - s.base;
+        }
+        unsigned want = end - offset < sizeof(window) ? end - offset : sizeof(window);
+        window_len = fread(window, 1, want, fd);
+        window_at = offset;
+        read_at += window_len;
+        if (window_len == 0)
+            return nullptr;
     }
-    length = fread(buf, 1, avail < size ? avail : size, fd);
-    read_at += length;
-    return length > 0 ? buf : nullptr;
+    unsigned stop = window_at + window_len < end ? window_at + window_len : end;
+    length = stop - offset;
+    return window + (offset - window_at);
 }
 
 bool Source::read(unsigned offset, char *out, size_t length)
 {
-    char buf[64];
-    if (length > sizeof(buf)) return false;
     unsigned avail;
-    const char *p = chunk(offset, avail, buf, sizeof(buf));
-    if (p == nullptr || avail < length) return false;
+    const char *p = chunk(offset, avail, length);
+    if (p == nullptr || avail < length)
+        return false;
+
     memcpy(out, p, length);
     return true;
 }
@@ -140,11 +155,10 @@ bool Source::read(unsigned offset, char *out, size_t length)
 // the line at offset without its newline; next is the following line, which may start the next segment
 bool Source::line_at(unsigned offset, std::string &out, unsigned &next)
 {
-    char buf[MAX_LINE];
     out.clear();
     for (unsigned at = offset;;) {
         unsigned avail;
-        const char *p = chunk(at, avail, buf, sizeof(buf));
+        const char *p = chunk(at, avail);
         if (p == nullptr) {
             next = at;
             return at > offset; // the last line of the source has no newline
@@ -165,22 +179,25 @@ bool Source::line_at(unsigned offset, std::string &out, unsigned &next)
 bool Source::line_at(unsigned offset, char *out, size_t room, size_t &len, unsigned &next)
 {
     unsigned at = offset;
-    for (len = 0; len < room;) {
+    for (len = 0;;) {
         unsigned avail;
-        if (chunk(at, avail, out + len, room - len) == nullptr)
+        const char *p = chunk(at, avail);
+        if (p == nullptr)
             break; // the last line of the source has no newline
 
-        const char *e = (const char *)memchr(out + len, '\n', avail);
-        unsigned n = e ? unsigned(e - (out + len)) : avail;
+        const char *e = (const char *)memchr(p, '\n', avail);
+        unsigned n = e ? unsigned(e - p) : avail;
+        if (len + n >= room) {
+            out[room - 1] = '\0';
+            len = room;
+            return true;
+        }
+        memcpy(out + len, p, n);
         len += n;
         at += n + (e != nullptr);
         // a segment end also ends the line
         if (e != nullptr || segment_of(at) != segment_of(offset))
             break;
-    }
-    if (len >= room) {
-        out[room - 1] = '\0';
-        return true;
     }
     out[len] = '\0';
     next = at;
@@ -189,10 +206,9 @@ bool Source::line_at(unsigned offset, char *out, size_t room, size_t &len, unsig
 
 unsigned Source::next(unsigned offset)
 {
-    char buf[MAX_LINE];
     for (unsigned at = offset;;) {
         unsigned avail;
-        const char *p = chunk(at, avail, buf, sizeof(buf));
+        const char *p = chunk(at, avail);
         if (p == nullptr)
             return at > offset ? at : size();
 
@@ -206,15 +222,20 @@ unsigned Source::next(unsigned offset)
 unsigned Source::line_of(unsigned offset)
 {
     int i = segment_of(offset);
-    if (i < 0) return 0;
+    if (i < 0)
+        return 0;
+
     unsigned n = 1;
-    char buf[MAX_LINE];
     for (unsigned at = segments[i].base; at < offset; ) {
         unsigned avail;
-        const char *p = chunk(at, avail, buf, sizeof(buf));
-        if (p == nullptr) break;
-        if (avail > offset - at) avail = offset - at;
-        for (const char *e = p; (e = (const char *)memchr(e, '\n', p + avail - e)) != nullptr; e++) n++;
+        const char *p = chunk(at, avail);
+        if (p == nullptr)
+            break;
+
+        if (avail > offset - at)
+            avail = offset - at;
+        for (const char *e = p; (e = (const char *)memchr(e, '\n', p + avail - e)) != nullptr; e++)
+            n++;
         at += avail;
     }
     return n;
