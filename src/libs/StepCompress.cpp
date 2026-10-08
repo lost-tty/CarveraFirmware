@@ -142,6 +142,9 @@ struct Leg {
                     u= us;
             }
         }
+        // a near-zero speed with no acceleration seeds d / v, far beyond the leg
+        if(u > T - tf && T > tf)
+            u= T - tf;
         speed= v;
         for (uint8_t i = 0; i < 8; i++) {
             // p the distance, q its derivative
