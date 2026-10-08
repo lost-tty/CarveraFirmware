@@ -19,7 +19,7 @@
 class Block;
 
 #ifndef BLOCK_QUEUE_LENGTH
-#define BLOCK_QUEUE_LENGTH 64
+#define BLOCK_QUEUE_LENGTH 48
 #endif
 
 class Conveyor : public Module, public Killable

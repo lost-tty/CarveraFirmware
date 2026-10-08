@@ -1612,11 +1612,16 @@ uint8_t Robot::accel_knots(const Block &b, float w[], float a[]) const
 // what each of X, Y and Z travels of a curve, at most: the larger of its shares at the two ends
 void Robot::curve_travel(const Curve &c, float travel[]) const
 {
-    float t0[3], t1[3];
-    c.direction(0.0F, t0);
-    c.direction(1.0F, t1);
+    // a cubic can turn further between its ends
+    uint8_t n = c.cubic() ? Curve::k_samples : 2;
     for (size_t i = X_AXIS; i <= Z_AXIS; i++)
-        travel[i] = std::max(fabsf(t0[i]), fabsf(t1[i])) * c.length;
+        travel[i] = 0.0F;
+    for (uint8_t j = 0; j < n; j++) {
+        float t[3];
+        c.direction((float)j / (n - 1), t);
+        for (size_t i = X_AXIS; i <= Z_AXIS; i++)
+            travel[i] = std::max(travel[i], fabsf(t[i]) * c.length);
+    }
 }
 
 // the speed the axes' and the path's maximum speeds allow a move of these travels

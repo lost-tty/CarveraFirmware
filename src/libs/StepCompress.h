@@ -28,7 +28,8 @@ public:
     // v_flat, v_entry and v_exit
     struct Span {
         float ds;
-        float bend{0.0F}, curve{0.0F};   // path step K is sqrt(ds^2 + bend K + curve K^2) long
+        // path step K is sqrt(ds^2 + bend K + curve K^2 + cube K^3 + quart K^4) long
+        float bend{0.0F}, curve{0.0F}, cube{0.0F}, quart{0.0F};
         uint32_t up, flat, down;
         float v_entry, v_flat, v_exit;
         float v_max_entry, accel, accel_in, accel_out;
@@ -36,14 +37,17 @@ public:
         // the span starts at step at0 of the block's `whole`
         uint32_t at0{0}, whole{0};
 
-        bool curved() const { return bend != 0.0F || curve != 0.0F; }
+        bool curved() const
+        {
+            return bend != 0.0F || curve != 0.0F || cube != 0.0F || quart != 0.0F;
+        }
 
         float length(float K) const
         {
             if(!curved())
                 return ds;
 
-            float q= ds * ds + (bend + curve * K) * K;
+            float q= ds * ds + (bend + (curve + (cube + quart * K) * K) * K) * K;
             return sqrtf(q > 0.0F ? q : 0.0F);
         }
 

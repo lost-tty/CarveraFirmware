@@ -8,16 +8,19 @@ inline float dot3(const float a[3], const float b[3])
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-// r(u) = start + b u + c u^2, u in [0, 1], mm
+// r(u) = start + b u + c u^2 + d u^3, u in [0, 1], mm
 struct Curve {
     float b[3];
     float c[3];
+    float d[3]{0.0F, 0.0F, 0.0F};
     float length;
+
+    bool cubic() const { return d[0] != 0.0F || d[1] != 0.0F || d[2] != 0.0F; }
 
     void tangent(float u, float t[3]) const
     {
         for (uint8_t i = 0; i < 3; i++)
-            t[i]= b[i] + 2.0F * c[i] * u;
+            t[i]= b[i] + (2.0F * c[i] + 3.0F * d[i] * u) * u;
     }
 
     void direction(float u, float t[3]) const
@@ -38,7 +41,7 @@ struct Curve {
     void at(const float start[3], float u, float out[3]) const
     {
         for (uint8_t i = 0; i < 3; i++)
-            out[i]= start[i] + (b[i] + c[i] * u) * u;
+            out[i]= start[i] + (b[i] + (c[i] + d[i] * u) * u) * u;
     }
 
     static Curve through(const float start[3], const float x[3], const float end[3])
@@ -54,12 +57,14 @@ struct Curve {
 
     void curvature(float u, float k[3]) const
     {
-        float t[3];
+        float t[3], r2[3];
         tangent(u, t);
-        float inv= 1.0F / dot3(t, t);
-        float along= 2.0F * dot3(c, t) * inv;
         for (uint8_t i = 0; i < 3; i++)
-            k[i]= (2.0F * c[i] - along * t[i]) * inv;
+            r2[i]= 2.0F * c[i] + 6.0F * d[i] * u;
+        float inv= 1.0F / dot3(t, t);
+        float along= dot3(r2, t) * inv;
+        for (uint8_t i = 0; i < 3; i++)
+            k[i]= (r2[i] - along * t[i]) * inv;
     }
 
     float vertex() const
@@ -71,11 +76,22 @@ struct Curve {
         float u= -dot3(b, c) / (2.0F * cc);
         return u < 0.0F ? 0.0F : u > 1.0F ? 1.0F : u;
     }
+    // a cubic's curvature has no closed peak: it is taken at this many points
+    static const uint8_t k_samples= 9;
+
     float max_curvature() const
     {
         float k[3];
-        curvature(vertex(), k);
-        return sqrtf(dot3(k, k));
+        if(!cubic()) {
+            curvature(vertex(), k);
+            return sqrtf(dot3(k, k));
+        }
+        float most= 0.0F;
+        for (uint8_t j = 0; j < k_samples; j++) {
+            curvature((float)j / (k_samples - 1), k);
+            most= fmaxf(most, dot3(k, k));
+        }
+        return sqrtf(most);
     }
 
     // the squared speed at which no axis needs more than its acceleration to bend by k
@@ -96,14 +112,14 @@ struct Curve {
     // an axis whose share of the direction is under this turns around there
     static constexpr float k_turning= 0.01F;
 
-    // The planner's speed limit for the curve: speed2 at its start, vertex and end. An axis
-    // turning around takes the curve's pull at standstill, so there it gets at most `reversal`.
+    // an axis turning around gets at most `reversal`
     float bend_limit(const float accel[3], float reversal= INFINITY) const
     {
         float v2= INFINITY;
         const float at[3]= {0.0F, vertex(), 1.0F};
-        for (uint8_t j = 0; j < 3; j++) {
-            float u= at[j];
+        uint8_t n= cubic() ? k_samples : 3;
+        for (uint8_t j = 0; j < n; j++) {
+            float u= cubic() ? (float)j / (k_samples - 1) : at[j];
             float k[3], t[3], a[3];
             curvature(u, k);
             direction(u, t);

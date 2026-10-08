@@ -10,6 +10,7 @@ struct StepPlayer {
     uint32_t frac[k_max_actuators];
     uint32_t vel[k_max_actuators];
     int32_t acc[k_max_actuators];
+    int32_t jrk[k_max_actuators];
     uint32_t made{0}, total{0};
 
     void reset() { made= total= 0; }
@@ -20,6 +21,7 @@ struct StepPlayer {
             left[m]= b.steps[m];
             vel[m]= b.vel[m];
             acc[m]= b.acc[m];
+            jrk[m]= b.jrk[m];
             frac[m]= 0x80000000UL;   // half a step in
         }
         made= 0;
@@ -43,6 +45,7 @@ struct StepPlayer {
         uint32_t was= frac[m];
         frac[m]+= vel[m];
         vel[m]+= (uint32_t)acc[m];
+        acc[m]+= jrk[m];
         if(frac[m] >= was)
             return false;
 

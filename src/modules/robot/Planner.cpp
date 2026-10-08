@@ -117,16 +117,16 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
     }
 
     if (curve != nullptr) {
-        float b[k_max_actuators], c[k_max_actuators];
+        float c[k_max_actuators], d[k_max_actuators];
         int32_t signed_steps[k_max_actuators];
         for (size_t i = 0; i < n_motors; i++) {
             int32_t s = (int32_t)block->steps[i];
             signed_steps[i] = (block->direction_bits >> i) & 1 ? -s : s;
             float spm = THEROBOT.actuators[i]->get_steps_per_mm();
-            b[i] = i <= Z_AXIS ? curve->b[i] * spm : (float)signed_steps[i];
             c[i] = i <= Z_AXIS ? curve->c[i] * spm : 0.0F;
+            d[i] = i <= Z_AXIS ? curve->d[i] * spm : 0.0F;
         }
-        block->fit(b, c, signed_steps, n_motors);
+        block->fit(c, d, signed_steps, n_motors);
     } else {
         uint32_t longest = 0;
         for (size_t i = 0; i < n_motors; i++)
@@ -135,6 +135,7 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
         for (size_t i = 0; i < n_motors; i++) {
             block->vel[i] = Block::share_of(block->steps[i], longest);
             block->acc[i] = 0;
+            block->jrk[i] = 0;
         }
     }
 

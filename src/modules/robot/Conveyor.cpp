@@ -100,26 +100,30 @@ void Conveyor::resume_held()
     entry2= 0.0F;
 }
 
-// Path step K moves each motor by (vel + acc K) / 2^32 steps, in mm r + q K: the step's length
-// squared is quadratic in K.
+// path step K moves each motor by (vel + acc K + jrk K (K - 1) / 2) / 2^32 steps
 static void lengths_of(const Block *b, StepCompress::Span &s)
 {
     s.ds= b->millimeters / (float)b->steps_event_count();
     s.bend= 0.0F;
     s.curve= 0.0F;
+    s.cube= 0.0F;
+    s.quart= 0.0F;
     bool bends= false;
     for (uint8_t m = X_AXIS; m <= Z_AXIS; m++)
-        bends= bends || b->acc[m] != 0;
+        bends= bends || b->acc[m] != 0 || b->jrk[m] != 0;
     if(!bends)
         return;
 
     float c= 0.0F;
     for (uint8_t m = X_AXIS; m <= Z_AXIS; m++) {
         float per= 1.0F / (4294967296.0F * THEROBOT.motor_steps_per_mm(m));
-        float r= (float)b->vel[m] * per, q= (float)b->acc[m] * per;
+        float h= 0.5F * (float)b->jrk[m] * per;
+        float r= (float)b->vel[m] * per, q= (float)b->acc[m] * per - h;
         c+= r * r;
         s.bend+= 2.0F * r * q;
-        s.curve+= q * q;
+        s.curve+= q * q + 2.0F * r * h;
+        s.cube+= 2.0F * q * h;
+        s.quart+= h * h;
     }
     s.ds= sqrtf(c);
 }

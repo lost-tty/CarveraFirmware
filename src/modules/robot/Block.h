@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <math.h>
+#include <initializer_list>
 #include "ActuatorCoordinates.h"
 
 #pragma pack(push, 4) // word aligned: LDRD/STRD work, no int64 padding
@@ -32,42 +33,61 @@ class Block {
             return (uint32_t)((((uint64_t)steps << 32) + longest - 1) / longest);
         }
 
-        // Per motor steps(u) = b u + c u^2 over u in [0, 1], one way through: path_steps so no
-        // motor makes more than one step per path step. acc is rounded first and vel set from it
-        // in 64 bits, so every motor lands on its steps; its speed never goes below zero.
-        void fit(const float b[], const float c[], const int32_t s[], uint8_t n)
+        static float peak_rate(const float b[], const float c[], const float d[], uint8_t n)
         {
             float peak= 1.0F;
             for (uint8_t m = 0; m < n; m++) {
-                float r0= fabsf(b[m]), r1= fabsf(b[m] + 2.0F * c[m]);
-                if(r0 > peak)
-                    peak= r0;
-                if(r1 > peak)
-                    peak= r1;
+                float u= d[m] != 0.0F ? fminf(fmaxf(-c[m] / (3.0F * d[m]), 0.0F), 1.0F) : 0.0F;
+                for (float x : {0.0F, u, 1.0F})
+                    peak= fmaxf(peak, fabsf(b[m] + (2.0F * c[m] + 3.0F * d[m] * x) * x));
             }
-            path_steps= (uint32_t)(peak / 0.999F) + 1;
+            return peak;
+        }
+
+        // jrk's rounding moves the middle by up to N^3 / 6 of its last bit: a fifth of a step here
+        static const uint32_t k_cubic_steps= 2048;
+
+        void fit(const float c[], const float d[], const int32_t s[], uint8_t n)
+        {
+            // the curve vel plays: moved to end on the whole steps
+            float landed[k_max_actuators];
+            for (uint8_t m = 0; m < n; m++)
+                landed[m]= (float)s[m] - c[m] - d[m];
+            path_steps= (uint32_t)(peak_rate(landed, c, d, n) / 0.999F) + 1;
             int64_t len= path_steps, half= len * (len - 1) / 2;
+            int64_t sixth= len * (len - 1) * (len - 2) / 6;
+            float n2= (float)len * (float)len;
             for (uint8_t m = 0; m < n; m++) {
                 vel[m]= 0;
                 acc[m]= 0;
+                jrk[m]= 0;
                 if(s[m] == 0)
                     continue;
 
-                float bend= s[m] < 0 ? -c[m] : c[m];
-                int64_t a= llroundf(2.0F * bend / ((float)len * (float)len) * 4294967296.0F);
-                int64_t v;
-                for (;;) {
-                    int64_t whole= ((int64_t)labs(s[m]) << 32) - a * half;
+                float sign= s[m] < 0 ? -1.0F : 1.0F;
+                int64_t j= llroundf(sign * 6.0F * d[m] / (n2 * (float)len) * 4294967296.0F);
+                int64_t a= llroundf(sign * 2.0F * c[m] / n2 * 4294967296.0F) + j;
+                int64_t v, tri= (len - 1) * (len - 2) / 2;
+                for (uint8_t k = 0;; k++) {
+                    int64_t whole= ((int64_t)labs(s[m]) << 32) - a * half - j * sixth;
                     v= (whole + len / 2) / len;
-                    if(len < 2 || v + a * (len - 1) >= 0)
+                    int64_t last= v + a * (len - 1) + j * tri;
+                    if(len < 2 || (v >= 0 && last >= 0))
                         break;
 
-                    a= -v / (len - 1) + 1;
+                    if(k == 8) {
+                        a= j= 0;
+                    } else if(v < 0) {
+                        a-= (-v * len + half - 1) / half;
+                    } else {
+                        a+= (-last * 2 + len - 2) / (len - 1);
+                    }
                 }
                 if(v > 0xFFFFFFFFLL)
                     v= 0xFFFFFFFFLL;
                 vel[m]= (uint32_t)v;
                 acc[m]= (int32_t)a;
+                jrk[m]= (int32_t)j;
             }
         }
 
@@ -80,6 +100,7 @@ class Block {
         std::array<uint32_t, k_max_actuators> steps; // Number of steps for each axis for this block
         uint32_t vel[k_max_actuators];   // each motor's steps per path step, share_of
         int32_t acc[k_max_actuators];    // vel's change per path step, 0.32
+        int32_t jrk[k_max_actuators];    // acc's change per path step, 0.32
         uint32_t path_steps;             // the longest motor's steps
         float nominal_speed;      // F, mm/s
         float speed_cap;          // what the axes allow, mm/s
