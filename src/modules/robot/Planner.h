@@ -11,6 +11,8 @@
 #include "ActuatorCoordinates.h"
 class Block;
 
+struct Curve;
+
 class Planner
 {
 public:
@@ -26,10 +28,12 @@ public:
 private:
     bool append_block(ActuatorCoordinates &target, uint8_t n_motors, float rate_mm_s,
                       float distance, float unit_vec[], float accleration, const float share[3],
-                      float s_value, bool cutting, uint32_t mark);
+                      const float axis_accel[3], float s_value, bool cutting, uint32_t mark,
+                      const Curve *curve);
     // 2024
     // bool append_block(ActuatorCoordinates &target, uint8_t n_motors, float rate_mm_s, float distance, float unit_vec[], float accleration, float *s_values, int s_count, bool cutting, uint32_t mark);
     float previous_unit_vec[N_PRIMARY_AXIS];
+    float previous_curvature[3];
     float tolerance;             // mm, 0: exact path
     float default_tolerance;     // Setting
     float junction_deviation;    // Setting

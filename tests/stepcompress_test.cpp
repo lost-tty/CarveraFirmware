@@ -64,13 +64,14 @@ struct Plan {
             while (at < total) {
                 if (at < s.up) {
                     Target t = StepCompress::target(StepCompress::ACCEL, at, s, next);
-                    at = StepCompress::ramp(ring, t, s, s.up, at);
+                    at = StepCompress::ramp(ring, t, s, 0, s.up, at);
                 } else if (at < s.up + s.flat) {
-                    at += StepCompress::plateau(ring, s.v_flat, s, s.up + s.flat - at);
+                    at += StepCompress::plateau(ring, s.v_flat, s, at, s.up + s.flat - at);
                 } else {
                     Target t = StepCompress::target(StepCompress::DECEL, at, s, next);
                     uint32_t flat_end = s.up + s.flat;
-                    at = flat_end + StepCompress::ramp(ring, t, s, s.down, at - flat_end);
+                    at = flat_end + StepCompress::ramp(ring, t, s, flat_end, s.down,
+                                                       at - flat_end);
                 }
                 drain(ring);
             }
@@ -124,7 +125,7 @@ static void check_single(float v0, float v1, uint32_t steps)
     if (v0 > 0) {
         StepStream ring;
         // the profile stands at v0 before the leg
-        StepCompress::plateau(ring, v0, steps_of(ds), 1);
+        StepCompress::plateau(ring, v0, steps_of(ds), 0, 1);
     }
     p.run();
     const std::vector<double> &dt = p.dt;
@@ -180,8 +181,8 @@ int main()
         up.spans.push_back(ramp_span(ds, 2000, 5.0F, V, 1.0F));
         down.spans.push_back(ramp_span(ds, 2000, V, 5.0F, 1.0F));
         StepStream ring;
-        StepCompress::rewind(); StepCompress::plateau(ring, 5.0F, steps_of(ds), 1); up.run();
-        StepCompress::rewind(); StepCompress::plateau(ring, V, steps_of(ds), 1);    down.run();
+        StepCompress::rewind(); StepCompress::plateau(ring, 5.0F, steps_of(ds), 0, 1); up.run();
+        StepCompress::rewind(); StepCompress::plateau(ring, V, steps_of(ds), 0, 1);    down.run();
         double worst = 0;
         for (size_t i = 0; i < up.dt.size(); i++) {
             double e = fabs(up.dt[i] - down.dt[down.dt.size() - 1 - i]) / up.dt[i];
@@ -289,7 +290,7 @@ int main()
         p.spans.push_back(ramp_span(ds, 4000, 5.0F, 20.0F, 1.0F));   // 20 mm to 20 mm/s
         StepStream ring;
         StepCompress::rewind();
-        StepCompress::plateau(ring, 5.0F, steps_of(ds), 1);
+        StepCompress::plateau(ring, 5.0F, steps_of(ds), 0, 1);
         p.drain(ring);
         p.dt.clear();
         // write the first 10 mm against that plan
@@ -298,7 +299,7 @@ int main()
                                         [&](uint8_t j, Span &o) { return p.next_from(0, j, o); });
         uint32_t at = 0;
         while (at < 2000) {
-            at = StepCompress::ramp(ring, t, steps_of(ds), 2000, at);
+            at = StepCompress::ramp(ring, t, steps_of(ds), 0, 2000, at);
             p.drain(ring);
         }
         float v_cut = StepCompress::profile_v(), a_cut = StepCompress::profile_a();
@@ -309,7 +310,7 @@ int main()
         uint32_t n2 = 12000;
         at = 0;
         while (at < n2) {
-            at = StepCompress::ramp(ring, t2, steps_of(ds), n2, at);
+            at = StepCompress::ramp(ring, t2, steps_of(ds), 0, n2, at);
             p.drain(ring);
         }
         CHECK(p.dt.size() == 2000 + 12000);
@@ -366,14 +367,14 @@ int main()
             StepStream ring;
             StepCompress::rewind();
             if (k.v0 > 0) {
-                StepCompress::plateau(ring, k.v0, steps_of(ds), 1);
+                StepCompress::plateau(ring, k.v0, steps_of(ds), 0, 1);
                 while (ring.take() != 0) {}
             }
             std::vector<double> dt;
             size_t runs = 0;
             uint32_t at = 0;
             while (at < k.steps) {
-                at = StepCompress::ramp(ring, t, s, k.steps, at);
+                at = StepCompress::ramp(ring, t, s, 0, k.steps, at);
                 runs += ring.used();
                 for (uint32_t x = ring.take(); x != 0; x = ring.take()) dt.push_back(x / HZ);
             }

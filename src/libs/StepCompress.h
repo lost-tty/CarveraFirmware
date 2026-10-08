@@ -28,6 +28,7 @@ public:
     // v_flat, v_entry and v_exit
     struct Span {
         float ds;
+        float bend{0.0F}, curve{0.0F};   // path step K is sqrt(ds^2 + bend K + curve K^2) long
         uint32_t up, flat, down;
         float v_entry, v_flat, v_exit;
         float v_max_entry, accel, accel_in, accel_out;
@@ -35,7 +36,28 @@ public:
         // the span starts at step at0 of the block's `whole`
         uint32_t at0{0}, whole{0};
 
-        float dist(uint32_t a, uint32_t b) const { return (float)(b - a) * ds; }
+        bool curved() const { return bend != 0.0F || curve != 0.0F; }
+
+        float length(float K) const
+        {
+            if(!curved())
+                return ds;
+
+            float q= ds * ds + (bend + curve * K) * K;
+            return sqrtf(q > 0.0F ? q : 0.0F);
+        }
+
+        float step(uint32_t k) const { return length((float)(k + at0)); }
+
+        // Simpson's rule over the step lengths: within a span they change too gently for more
+        float dist(uint32_t a, uint32_t b) const
+        {
+            if(!curved())
+                return (float)(b - a) * ds;
+
+            float from= (float)(a + at0) - 0.5F, n= (float)(b - a);
+            return n * (length(from) + 4.0F * length(from + 0.5F * n) + length(from + n)) / 6.0F;
+        }
     };
     enum Kind { ACCEL, DECEL };
     // the junctions inside a chain that can bind: where, the limit, the planned speed there
@@ -87,10 +109,11 @@ public:
         }
     }
 
-    // `steps` of the span, `done` of them already written
-    static uint32_t ramp(StepStream &out, const Target &t, const Span &s,
+    // `steps` of the span from its step `offset` on, `done` of them already written
+    static uint32_t ramp(StepStream &out, const Target &t, const Span &s, uint32_t offset,
                          uint32_t steps, uint32_t done);
-    static uint32_t plateau(StepStream &out, float v, const Span &s, uint32_t steps);
+    static uint32_t plateau(StepStream &out, float v, const Span &s, uint32_t offset,
+                            uint32_t steps);
 
     static float profile_v();
     static float profile_a();

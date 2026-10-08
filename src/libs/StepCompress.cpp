@@ -247,7 +247,8 @@ static bool within(float played, float exact, float tolerance)
     return fabsf(played - exact) <= allow;
 }
 
-uint32_t StepCompress::plateau(StepStream &out, float v, const Span &s, uint32_t steps)
+uint32_t StepCompress::plateau(StepStream &out, float v, const Span &s, uint32_t offset,
+                               uint32_t steps)
 {
     if(v < 1e-3F) {
         return 0;
@@ -260,11 +261,46 @@ uint32_t StepCompress::plateau(StepStream &out, float v, const Span &s, uint32_t
     if(steps == 0 || out.full()) {
         return 0;
     }
-    uint32_t interval= (uint32_t)(timer_hz_ / v * s.ds + 0.5F);
-    if(interval < 1)
-        interval= 1;
-    out.push(interval, steps, 0);
-    return steps;
+    float per_mm= timer_hz_ / v;
+    if(!s.curved()) {
+        uint32_t interval= (uint32_t)(per_mm * s.ds + 0.5F);
+        if(interval < 1)
+            interval= 1;
+        out.push(interval, steps, 0);
+        return steps;
+    }
+
+    // a curved span's steps change length: runs whose middle stays within the tolerance
+    const float half= 0.5F * tolerance_;
+    uint32_t done= 0;
+    while(done < steps && !out.full()) {
+        uint32_t k= offset + done;
+        uint32_t n= steps - done;
+        if(n > 0xFFFFU)
+            n= 0xFFFFU;
+        float first= per_mm * s.step(k);
+        uint32_t ticks= (uint32_t)(first + 0.5F);
+        if(ticks < 1)
+            ticks= 1;
+        int32_t add= 0;
+        for (;;) {
+            float slope= n > 1 ? (per_mm * s.step(k + n - 1) - first) / (float)(n - 1) : 0.0F;
+            float scaled= slope * (1 << StepStream::k_add_shift);
+            add= (int32_t)(scaled < 0 ? scaled - 0.5F : scaled + 0.5F);
+            if(n <= 2)
+                break;
+
+            uint32_t m= n / 2;
+            float played= (float)ticks + (float)(m - 1) * slope;
+            if(within(played, per_mm * s.step(k + m - 1), half))
+                break;
+
+            n= n * 5 / 8;
+        }
+        out.push(ticks, n, add);
+        done+= n;
+    }
+    return done;
 }
 
 // the chain, ended at the first junction a leg from `from` would pass above its limit
@@ -301,8 +337,8 @@ static bool runs_to(float v1, float d, float step)
            && fabs((leg.D - leg.s) - d) <= 0.5 * step + 1e-4;
 }
 
-uint32_t StepCompress::ramp(StepStream &out, const Target &chain, const Span &s, uint32_t steps,
-                            uint32_t done)
+uint32_t StepCompress::ramp(StepStream &out, const Target &chain, const Span &s, uint32_t offset,
+                            uint32_t steps, uint32_t done)
 {
     // the running leg goes on if it ends where the chain does or at one of its junctions.
     // A new leg starts from where the profile stands, so speed and acceleration stay continuous
@@ -322,7 +358,8 @@ uint32_t StepCompress::ramp(StepStream &out, const Target &chain, const Span &s,
         }
         leg.locate();
 
-        float step= s.ds;
+        uint32_t at= offset + i;
+        float step= s.step(at);
         float speed;
         float first= leg.time_to(step, step, leg.hint, speed);
         uint32_t ticks= (uint32_t)(first * hz + 0.5F);
@@ -342,12 +379,13 @@ uint32_t StepCompress::ramp(StepStream &out, const Target &chain, const Span &s,
         float d, total, last;
         int32_t add;
         for (;;) {
-            d= (float)n * step;
-            total= leg.time_to(d, step, 0.0F, speed);
+            d= s.dist(at, at + n);
+            float last_step= s.step(at + n - 1);
+            total= leg.time_to(d, last_step, 0.0F, speed);
             last= total - first;
             float mean= total / (float)n * hz;
             if(n > 2) {
-                last= leg.interval_at(d, step, step, total, speed);
+                last= leg.interval_at(d, last_step, s.step(at + n - 2), total, speed);
                 ticks= (uint32_t)(mean - 0.5F * (last - first) * hz + 0.5F);
             }
             float fit= 2.0F * (mean - (float)ticks) / (float)(n - 1);
@@ -364,9 +402,10 @@ uint32_t StepCompress::ramp(StepStream &out, const Target &chain, const Span &s,
             bool ok= e <= fmaxf(1.0F, half * hz * fminf(first, last));
             if(ok && n > 8) {
                 uint32_t m= (uint32_t)(0.211F * (float)n) + 1;
-                float dm= (float)m * step;
-                float to= leg.time_to(dm, step, 0.0F, speed);
-                float mid= leg.interval_at(dm, step, step, to, speed);
+                float dm= s.dist(at, at + m);
+                float mid_step= s.step(at + m - 1);
+                float to= leg.time_to(dm, mid_step, 0.0F, speed);
+                float mid= leg.interval_at(dm, mid_step, mid_step, to, speed);
                 ok= within((float)ticks + (float)(m - 1) * slope, mid * hz, half);
             }
             if(ok)

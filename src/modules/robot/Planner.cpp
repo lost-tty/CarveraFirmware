@@ -22,6 +22,7 @@ using namespace std;
 #include "checksumm.h"
 #include "Robot.h"
 #include "ConfigTable.h"
+#include "Curve.h"
 
 #include <math.h>
 #include <algorithm>
@@ -46,6 +47,7 @@ CONFIG_GROUPS(planner_config_groups,
 void Planner::init()
 {
     memset(this->previous_unit_vec, 0, sizeof this->previous_unit_vec);
+    memset(this->previous_curvature, 0, sizeof this->previous_curvature);
     config_load(&ConfigTable::config<PlannerConfig>(planner_config_groups));
 }
 
@@ -65,7 +67,8 @@ void Planner::config_load(const void *cfg)
 // 2024
 bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors, float rate_mm_s,
                             float distance, float *unit_vec, float acceleration,
-                            const float share[3], float s_value, bool cutting, uint32_t mark)
+                            const float share[3], const float axis_accel[3], float s_value,
+                            bool cutting, uint32_t mark, const Curve *curve)
 // bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors, float rate_mm_s, float distance, float *unit_vec, float acceleration, float *s_values, int s_count, bool cutting, unsigned int _line)
 {
     PROFILE("append_block");
@@ -113,12 +116,27 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
         return true;
     }
 
-    uint32_t longest = 0;
-    for (size_t i = 0; i < n_motors; i++)
-        longest = std::max(longest, block->steps[i]);
-    block->path_steps = longest;
-    for (size_t i = 0; i < n_motors; i++)
-        block->vel[i] = Block::share_of(block->steps[i], longest);
+    if (curve != nullptr) {
+        float b[k_max_actuators], c[k_max_actuators];
+        int32_t signed_steps[k_max_actuators];
+        for (size_t i = 0; i < n_motors; i++) {
+            int32_t s = (int32_t)block->steps[i];
+            signed_steps[i] = (block->direction_bits >> i) & 1 ? -s : s;
+            float spm = THEROBOT.actuators[i]->get_steps_per_mm();
+            b[i] = i <= Z_AXIS ? curve->b[i] * spm : (float)signed_steps[i];
+            c[i] = i <= Z_AXIS ? curve->c[i] * spm : 0.0F;
+        }
+        block->fit(b, c, signed_steps, n_motors);
+    } else {
+        uint32_t longest = 0;
+        for (size_t i = 0; i < n_motors; i++)
+            longest = std::max(longest, block->steps[i]);
+        block->path_steps = longest;
+        for (size_t i = 0; i < n_motors; i++) {
+            block->vel[i] = Block::share_of(block->steps[i], longest);
+            block->acc[i] = 0;
+        }
+    }
 
     // info needed by laser
     // 2024
@@ -217,15 +235,25 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
                     vmax_junction = std::min(vmax_junction, limit);
                 }
             }
+
+            // where the curvature jumps, the axes take the jump at once
+            float k0[3] = {0.0F, 0.0F, 0.0F}, k[3];
+            if (curve != nullptr)
+                curve->curvature(0.0F, k0);
+            for (int i = 0; i < 3; i++)
+                k[i] = k0[i] - previous_curvature[i];
+            vmax_junction = std::min(vmax_junction, sqrtf(Curve::speed2(k, axis_accel)));
         }
     }
     block->max_entry_speed = vmax_junction;
 
-    // Update previous path unit_vector and nominal speed
-    if(unit_vec != nullptr) {
-        memcpy(previous_unit_vec, unit_vec, sizeof(previous_unit_vec)); // previous_unit_vec[] = unit_vec[]
-    } else {
-        memset(previous_unit_vec, 0, sizeof(previous_unit_vec));
+    memset(previous_unit_vec, 0, sizeof(previous_unit_vec));
+    memset(previous_curvature, 0, sizeof(previous_curvature));
+    if (curve != nullptr) {
+        curve->direction(1.0F, previous_unit_vec);
+        curve->curvature(1.0F, previous_curvature);
+    } else if (unit_vec != nullptr) {
+        memcpy(previous_unit_vec, unit_vec, sizeof(previous_unit_vec));
     }
 
     // The block can now be used

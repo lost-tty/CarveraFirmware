@@ -100,9 +100,28 @@ void Conveyor::resume_held()
     entry2= 0.0F;
 }
 
-static float step_length(const Block *b)
+// Path step K moves each motor by (vel + acc K) / 2^32 steps, in mm r + q K: the step's length
+// squared is quadratic in K.
+static void lengths_of(const Block *b, StepCompress::Span &s)
 {
-    return b->millimeters / (float)b->steps_event_count();
+    s.ds= b->millimeters / (float)b->steps_event_count();
+    s.bend= 0.0F;
+    s.curve= 0.0F;
+    bool bends= false;
+    for (uint8_t m = X_AXIS; m <= Z_AXIS; m++)
+        bends= bends || b->acc[m] != 0;
+    if(!bends)
+        return;
+
+    float c= 0.0F;
+    for (uint8_t m = X_AXIS; m <= Z_AXIS; m++) {
+        float per= 1.0F / (4294967296.0F * THEROBOT.motor_steps_per_mm(m));
+        float r= (float)b->vel[m] * per, q= (float)b->acc[m] * per;
+        c+= r * r;
+        s.bend+= 2.0F * r * q;
+        s.curve+= q * q;
+    }
+    s.ds= sqrtf(c);
 }
 
 // A block's acceleration against speed^2, linear between knots, constant past the last; D at
@@ -308,7 +327,7 @@ bool Conveyor::span_of(unsigned int i, uint32_t from, float entry2, float &exit2
     const Block *b= queue.item_ref(i);
     uint32_t whole= b->steps_event_count();
     if(whole <= from || b->millimeters <= 0.0F) return false;
-    s.ds= step_length(b);
+    lengths_of(b, s);
     s.v_max_entry= b->max_entry_speed;
 
     s.at0= from;
@@ -456,7 +475,7 @@ void Conveyor::feed_stream()
 
         if(fed_steps < up) {
             StepCompress::Target t= StepCompress::target(StepCompress::ACCEL, fed_steps, s, next);
-            fed_steps= StepCompress::ramp(ticker.steps(), t, s, up, fed_steps);
+            fed_steps= StepCompress::ramp(ticker.steps(), t, s, 0, up, fed_steps);
             if(fed_steps < up) {
                 break;                   // the ring filled inside the ramp
             }
@@ -476,14 +495,14 @@ void Conveyor::feed_stream()
             if(queued >= most) {
                 break;
             }
-            float room= (float)(most - queued) * s.v_flat / (hz * s.ds);
+            float room= (float)(most - queued) * s.v_flat / (hz * s.step(fed_steps));
             if(room < (float)steps) steps= (uint32_t)room + 1;
-            fed_steps+= StepCompress::plateau(ticker.steps(), s.v_flat, s, steps);
+            fed_steps+= StepCompress::plateau(ticker.steps(), s.v_flat, s, fed_steps, steps);
         }
 
         if(fed_steps >= plateau_end && fed_steps < total) {
             StepCompress::Target t= StepCompress::target(StepCompress::DECEL, fed_steps, s, next);
-            uint32_t into= StepCompress::ramp(ticker.steps(), t, s, s.down,
+            uint32_t into= StepCompress::ramp(ticker.steps(), t, s, plateau_end, s.down,
                                               fed_steps - plateau_end);
             fed_steps= plateau_end + into;
         }

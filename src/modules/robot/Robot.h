@@ -23,6 +23,7 @@ using std::string;
 #include "libs/Settings.h"
 #include "libs/McodeRegistry.h"
 #include "nuts_bolts.h"
+#include "Curve.h"
 
 class Gcode;
 class Block;
@@ -197,7 +198,17 @@ class Robot : public Module {
         void load_config();
         bool within_soft_limits(const float transformed_target[], Gcode *gcode);
         bool clear_of_keepout(const float from[], const float to[], Gcode *gcode);
-        bool append_milestone(const float target[], float rate_mm_s, Gcode *gcode, bool cutting);
+        // what every span of an arc keeps to: the arc's worst over its spans
+        struct ArcLimit {
+            float speed;
+            float share[3];
+        };
+        bool append_milestone(const float target[], float rate_mm_s, Gcode *gcode, bool cutting,
+                              const Curve *curve= nullptr, const ArcLimit *arc= nullptr);
+        void curve_travel(const Curve &c, float travel[]) const;
+        float axis_cap(const float travel[], float distance) const;
+        float reachable(const Curve *curve, const float travel[], float distance, float speed,
+                        float axis_accel[3]) const;
         bool append_line( Gcode* gcode, const float target[], float rate_mm_s, bool cutting);
         bool append_arc( Gcode* gcode, const float target[], const float offset[], float radius, bool is_clockwise, bool cutting );
         bool arc_radius_to_offset(Gcode *gcode, const float target[], MOTION_MODE_T mode, float offset[3]);
@@ -255,6 +266,7 @@ class Robot : public Module {
             }
         };
         Torque torque[3];
+        float reversal_accel;   // an axis turning around on a curve
         void set_torque(size_t axis, float knee, float end, float floor);   // mm/min, mm/s^2
         float full_accel(size_t axis) const;
         float accel_term(const Block &b, uint8_t i, float v) const;

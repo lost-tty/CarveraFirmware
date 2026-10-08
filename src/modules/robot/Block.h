@@ -8,6 +8,8 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
+#include <math.h>
 #include "ActuatorCoordinates.h"
 
 #pragma pack(push, 4) // word aligned: LDRD/STRD work, no int64 padding
@@ -30,6 +32,45 @@ class Block {
             return (uint32_t)((((uint64_t)steps << 32) + longest - 1) / longest);
         }
 
+        // Per motor steps(u) = b u + c u^2 over u in [0, 1], one way through: path_steps so no
+        // motor makes more than one step per path step. acc is rounded first and vel set from it
+        // in 64 bits, so every motor lands on its steps; its speed never goes below zero.
+        void fit(const float b[], const float c[], const int32_t s[], uint8_t n)
+        {
+            float peak= 1.0F;
+            for (uint8_t m = 0; m < n; m++) {
+                float r0= fabsf(b[m]), r1= fabsf(b[m] + 2.0F * c[m]);
+                if(r0 > peak)
+                    peak= r0;
+                if(r1 > peak)
+                    peak= r1;
+            }
+            path_steps= (uint32_t)(peak / 0.999F) + 1;
+            int64_t len= path_steps, half= len * (len - 1) / 2;
+            for (uint8_t m = 0; m < n; m++) {
+                vel[m]= 0;
+                acc[m]= 0;
+                if(s[m] == 0)
+                    continue;
+
+                float bend= s[m] < 0 ? -c[m] : c[m];
+                int64_t a= llroundf(2.0F * bend / ((float)len * (float)len) * 4294967296.0F);
+                int64_t v;
+                for (;;) {
+                    int64_t whole= ((int64_t)labs(s[m]) << 32) - a * half;
+                    v= (whole + len / 2) / len;
+                    if(len < 2 || v + a * (len - 1) >= 0)
+                        break;
+
+                    a= -v / (len - 1) + 1;
+                }
+                if(v > 0xFFFFFFFFLL)
+                    v= 0xFFFFFFFFLL;
+                vel[m]= (uint32_t)v;
+                acc[m]= (int32_t)a;
+            }
+        }
+
         uint32_t steps_event_count() const { return path_steps; }
         float nominal_rate() const { return steps_event_count() * nominal_speed / millimeters; } // steps per second
 
@@ -37,6 +78,7 @@ class Block {
     public:
         std::array<uint32_t, k_max_actuators> steps; // Number of steps for each axis for this block
         uint32_t vel[k_max_actuators];   // each motor's steps per path step, share_of
+        int32_t acc[k_max_actuators];    // vel's change per path step, 0.32
         uint32_t path_steps;             // the longest motor's steps
         float nominal_speed;      // Nominal speed in mm per second
         float millimeters;        // Distance for this move

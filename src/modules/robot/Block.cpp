@@ -49,6 +49,8 @@ void Block::clear()
 
     this->steps.fill(0);
     path_steps          = 0;
+    for (uint8_t m = 0; m < k_max_actuators; m++)
+        acc[m]= 0;
     direction_bits      = 0;
     nominal_speed       = 0.0F;
     millimeters         = 0.0F;

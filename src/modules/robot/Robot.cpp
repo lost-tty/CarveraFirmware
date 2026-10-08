@@ -305,6 +305,7 @@ void Robot::configure(int group, const void *c)
         this->max_s_value = rc.laser_module_maximum_s_value;
         if(this->max_s_value <= 0.0F) this->max_s_value = 1.0F;
         this->default_acceleration= rc.acceleration; // mm/s²; per-axis settings override it.
+        this->reversal_accel= rc.reversal_acceleration;
         accel_stamp++;
         cfg.mm_per_arc_segment = rc.mm_per_arc_segment;
         cfg.mm_max_arc_error = rc.mm_max_arc_error;
@@ -1607,10 +1608,64 @@ uint8_t Robot::accel_knots(const Block &b, float w[], float a[]) const
     return m;
 }
 
+// what each of X, Y and Z travels of a curve, at most: the larger of its shares at the two ends
+void Robot::curve_travel(const Curve &c, float travel[]) const
+{
+    float t0[3], t1[3];
+    c.direction(0.0F, t0);
+    c.direction(1.0F, t1);
+    for (size_t i = X_AXIS; i <= Z_AXIS; i++)
+        travel[i] = std::max(fabsf(t0[i]), fabsf(t1[i])) * c.length;
+}
+
+// the speed the axes' and the path's maximum speeds allow a move of these travels
+float Robot::axis_cap(const float travel[], float distance) const
+{
+    float cap = INFINITY;
+    for (size_t i = X_AXIS; i <= Z_AXIS; i++) {
+        if (max_speeds[i] > 0 && travel[i] > 0.0F)
+            cap = std::min(cap, max_speeds[i] * distance / travel[i]);
+    }
+    if (this->max_speed > 0)
+        cap = std::min(cap, this->max_speed);
+
+    return cap;
+}
+
+// The axes' accelerations at the speed a move can reach, and that speed: up to `speed`, or on
+// a curve less, where its bend holds it down at the derated accelerations. Slower gives more
+// acceleration and so a higher bend limit: the speed where the two meet, by bisection.
+float Robot::reachable(const Curve *curve, const float travel[], float distance, float speed,
+                       float axis_accel[3]) const
+{
+    auto derate_at = [&](float v) {
+        for (size_t i = X_AXIS; i <= Z_AXIS; i++) {
+            float speed = distance > 0.0F ? v * travel[i] / distance : 0.0F;
+            axis_accel[i] = torque[i].of(full_accel(i), speed);
+        }
+    };
+    derate_at(speed);
+    if (curve == nullptr || curve->bend_limit(axis_accel, reversal_accel) >= speed)
+        return speed;
+
+    float lo = 0.0F, hi = speed;
+    for (int i = 0; i < 12; i++) {
+        float mid = 0.5F * (lo + hi);
+        derate_at(mid);
+        if (curve->bend_limit(axis_accel, reversal_accel) >= mid)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    derate_at(lo);
+    return lo;
+}
+
 // Convert target (in machine coordinates) to machine_position, then convert to actuator position and append this to the planner
 // target is in machine coordinates without the compensation transform, however we save a compensated_machine_position that includes
 // all transforms and is what we actually convert to actuator positions
-bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode, bool cutting)
+bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode, bool cutting,
+                             const Curve *curve, const ArcLimit *arc)
 {
     PROFILE("append_milestone");
     float deltas[k_max_actuators];
@@ -1658,6 +1713,19 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
     // total movement, use XYZ if a primary axis otherwise we calculate distance for E after scaling to mm
     float distance= auxilliary_move ? 0 : sqrtf(sos);
 
+    // a curve's axes travel at most as far as their share at either end of it says
+    float travel[3];
+    for (size_t i = X_AXIS; i <= Z_AXIS; i++)
+        travel[i]= fabsf(deltas[i]);
+    if (curve != nullptr && !auxilliary_move) {
+        distance= curve->length;
+        curve_travel(*curve, travel);
+        float t0[3];
+        curve->direction(0.0F, t0);
+        for (size_t i = X_AXIS; i <= Z_AXIS; i++)
+            deltas[i]= t0[i] * distance;
+    }
+
     // it is unlikely but we need to protect against divide by zero, so ignore insanely small moves here
     // as the last milestone won't be updated we do not actually lose any moves as they will be accounted for in the next move
     if (!auxilliary_move && distance < 0.00001F) return false;
@@ -1669,7 +1737,7 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
 
             // Do not move faster than the configured cartesian limits for XYZ
             if ( i <= Z_AXIS && max_speeds[i] > 0 ) {
-                float axis_speed = fabsf(unit_vec[i] * rate_mm_s);
+                float axis_speed = travel[i] / distance * rate_mm_s;
 
                 if (axis_speed > max_speeds[i]) {
                 	//float last_rate_mm_s = rate_mm_s;
@@ -1684,6 +1752,8 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
             rate_mm_s = this->max_speed;
             // printk("Reduce Total Speed from %1.2f to %1.2f\n", last_rate_mm_s, rate_mm_s);
         }
+        if (arc != nullptr)
+            rate_mm_s = std::min(rate_mm_s, arc->speed);
     }
 
     // find actuator position given the machine position, use actual adjusted target
@@ -1730,6 +1800,8 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
 	for (size_t actuator = 0; actuator < n_motors; actuator++) {
 
 		float d = fabsf(actuator_pos[actuator] - actuators[actuator]->get_last_milestone());
+		if (curve != nullptr && actuator <= Z_AXIS)
+			d = travel[actuator];
 		if (d < 0.00001F || !actuators[actuator]->is_selected()) continue; // no realistic movement for this actuator
 
 		float actuator_rate = d / isecs;
@@ -1802,14 +1874,16 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
     // NOTE that distance here should be either the distance travelled by the XYZ axis, or the E mm travel if a solo E move
     // NOTE this call blocks until there is room in the block queue
     float share[3] = {0.0F, 0.0F, 0.0F};
+    float bend_accel[3];
+    reachable(nullptr, travel, distance, auxilliary_move ? 0.0F : rate_mm_s, bend_accel);
     if (!auxilliary_move) {
         for (size_t i = X_AXIS; i <= Z_AXIS; i++)
-            share[i] = fabsf(unit_vec[i]);
+            share[i] = arc != nullptr ? arc->share[i] : travel[i] / distance;
     }
     if(THEKERNEL->planner.append_block( actuator_pos, n_motors, rate_mm_s, distance,
                                         auxilliary_move ? nullptr : unit_vec, acceleration,
-                                        share, s_value, cutting,
-                                        gcode != nullptr ? gcode->mark : 0)) {
+                                        share, bend_accel, s_value, cutting,
+                                        gcode != nullptr ? gcode->mark : 0, curve)) {
         // this is the new compensated machine position
         memcpy(this->compensated_machine_position, transformed_target, n_motors * sizeof(float));
         return true;
@@ -2056,6 +2130,78 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
         return false;
     }
 
+    bool moved= false;
+
+    if(compensationTransform == nullptr) {
+        float centre[2]= {center_axis0, center_axis1};
+        float error= cfg.mm_max_arc_error > 0.0F ? cfg.mm_max_arc_error : 0.002F;
+        float phi= Curve::span_angle(error, radius);
+        float theta0= atan2f(r_axis1, r_axis0);
+        // The next span of the arc from `from`: its end on the circle (exact at an axis crossing),
+        // Z along the helix, the other axes in proportion.
+        auto span_of = [&](float a, float b, int axis, bool final, const float from[3],
+                           float to[3], float end[], Curve &span) {
+            if(final) {
+                memcpy(to, target, 3 * sizeof(float));
+            } else {
+                float c, sn;
+                if(axis >= 0) {
+                    c= axis == 0 ? 1.0F : axis == 2 ? -1.0F : 0.0F;
+                    sn= axis == 1 ? 1.0F : axis == 3 ? -1.0F : 0.0F;
+                } else {
+                    c= cosf(b);
+                    sn= sinf(b);
+                }
+                to[plane_axis_0]= centre[0] + radius * c;
+                to[plane_axis_1]= centre[1] + radius * sn;
+                to[plane_axis_2]= machine_position[plane_axis_2]
+                                  + linear_travel * ((b - theta0) / angular_travel);
+            }
+            span= Curve::arc_span(from, to, centre, a, b, plane_axis_0, plane_axis_1,
+                                  plane_axis_2);
+            float part= final ? 1.0F : (b - theta0) / angular_travel;
+            for (size_t i = 0; i < n_motors; i++) {
+                float along= machine_position[i] + (target[i] - machine_position[i]) * part;
+                end[i]= i <= Z_AXIS ? to[i] : along;
+            }
+        };
+
+        // the whole arc at the speed and acceleration of its slowest span: each span at its own
+        // would speed up and slow down at every axis crossing
+        ArcLimit limit= {INFINITY, {0.0F, 0.0F, 0.0F}};
+        float from[3], to[3], end[k_max_actuators];
+        float a, b;
+        int axis;
+        bool final;
+        Curve span;
+        ArcCut cut;
+        float reach= rate_mm_s;
+        memcpy(from, machine_position, sizeof(from));
+        cut.start(theta0, angular_travel, phi);
+        while(cut.next(a, b, axis, final)) {
+            span_of(a, b, axis, final, from, to, end, span);
+            float travel[3], accel[3];
+            curve_travel(span, travel);
+            float hi= std::min(reach, axis_cap(travel, span.length));
+            limit.speed= std::min(limit.speed, reachable(&span, travel, span.length, hi, accel));
+            for (size_t i = X_AXIS; i <= Z_AXIS; i++)
+                limit.share[i]= std::max(limit.share[i], travel[i] / span.length);
+            memcpy(from, to, sizeof(from));
+        }
+
+        memcpy(from, machine_position, sizeof(from));
+        cut.start(theta0, angular_travel, phi);
+        while(cut.next(a, b, axis, final)) {
+            if(machine_task.is_halted())
+                return false;
+
+            span_of(a, b, axis, final, from, to, end, span);
+            moved= append_milestone(end, rate_mm_s, gcode, cutting, &span, &limit) || moved;
+            memcpy(from, to, sizeof(from));
+        }
+        return moved;
+    }
+
     // limit segments by maximum arc error
     float arc_segment = cfg.mm_per_arc_segment;
     if ((cfg.mm_max_arc_error > 0) && (2 * radius > cfg.mm_max_arc_error)) {
@@ -2073,7 +2219,6 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
     // Figure out how many segments for this gcode
     // TODO for deltas we need to make sure we are at least as many segments as requested, also if mm_per_line_segment is set we need to use the
     uint16_t segments = floorf(millimeters_of_travel / arc_segment);
-    bool moved= false;
 
     if(segments > 1) {
         float theta_per_segment = angular_travel / segments;

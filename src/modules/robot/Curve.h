@@ -1,0 +1,196 @@
+#pragma once
+
+#include <math.h>
+#include <stdint.h>
+
+inline float dot3(const float a[3], const float b[3])
+{
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+// r(u) = start + b u + c u^2, u in [0, 1], mm
+struct Curve {
+    float b[3];
+    float c[3];
+    float length;
+
+    void tangent(float u, float t[3]) const
+    {
+        for (uint8_t i = 0; i < 3; i++)
+            t[i]= b[i] + 2.0F * c[i] * u;
+    }
+
+    void direction(float u, float t[3]) const
+    {
+        tangent(u, t);
+        float inv= 1.0F / sqrtf(dot3(t, t));
+        for (uint8_t i = 0; i < 3; i++)
+            t[i]*= inv;
+    }
+
+    float speed(float u) const
+    {
+        float t[3];
+        tangent(u, t);
+        return sqrtf(dot3(t, t));
+    }
+
+    void at(const float start[3], float u, float out[3]) const
+    {
+        for (uint8_t i = 0; i < 3; i++)
+            out[i]= start[i] + (b[i] + c[i] * u) * u;
+    }
+
+    static Curve through(const float start[3], const float x[3], const float end[3])
+    {
+        Curve s;
+        for (uint8_t i = 0; i < 3; i++) {
+            s.b[i]= 2.0F * (x[i] - start[i]);
+            s.c[i]= start[i] - 2.0F * x[i] + end[i];
+        }
+        s.measure();
+        return s;
+    }
+
+    void curvature(float u, float k[3]) const
+    {
+        float t[3];
+        tangent(u, t);
+        float inv= 1.0F / dot3(t, t);
+        float along= 2.0F * dot3(c, t) * inv;
+        for (uint8_t i = 0; i < 3; i++)
+            k[i]= (2.0F * c[i] - along * t[i]) * inv;
+    }
+
+    float vertex() const
+    {
+        float cc= dot3(c, c);
+        if(cc == 0.0F)
+            return 0.0F;
+
+        float u= -dot3(b, c) / (2.0F * cc);
+        return u < 0.0F ? 0.0F : u > 1.0F ? 1.0F : u;
+    }
+    float max_curvature() const
+    {
+        float k[3];
+        curvature(vertex(), k);
+        return sqrtf(dot3(k, k));
+    }
+
+    // the squared speed at which no axis needs more than its acceleration to bend by k
+    static float speed2(const float k[3], const float accel[3])
+    {
+        float v2= INFINITY;
+        for (uint8_t i = 0; i < 3; i++) {
+            if(k[i] == 0.0F)
+                continue;
+
+            float q= accel[i] / fabsf(k[i]);
+            if(q < v2)
+                v2= q;
+        }
+        return v2;
+    }
+
+    // an axis whose share of the direction is under this turns around there
+    static constexpr float k_turning= 0.01F;
+
+    // The planner's speed limit for the curve: speed2 at its start, vertex and end. An axis
+    // turning around takes the curve's pull at standstill, so there it gets at most `reversal`.
+    float bend_limit(const float accel[3], float reversal= INFINITY) const
+    {
+        float v2= INFINITY;
+        const float at[3]= {0.0F, vertex(), 1.0F};
+        for (uint8_t j = 0; j < 3; j++) {
+            float u= at[j];
+            float k[3], t[3], a[3];
+            curvature(u, k);
+            direction(u, t);
+            for (uint8_t i = 0; i < 3; i++)
+                a[i]= fabsf(t[i]) < k_turning && reversal < accel[i] ? reversal : accel[i];
+            float q= speed2(k, a);
+            if(q < v2)
+                v2= q;
+        }
+        return sqrtf(v2);
+    }
+
+    void measure()
+    {
+        float sum= speed(0.0F) + speed(1.0F);
+        for (uint8_t i = 1; i < 8; i++)
+            sum+= 2.0F * speed(i / 8.0F);
+        for (uint8_t i = 0; i < 8; i++)
+            sum+= 4.0F * speed((i + 0.5F) / 8.0F);
+        length= sum / 48.0F;
+    }
+
+    // the largest angle one span holds within `error` of the circle: it sits r phi^4 / 128
+    // outside at its middle; 116 covers the next term up to a radian
+    static float span_angle(float error, float r)
+    {
+        float phi= sqrtf(sqrtf(116.0F * error / r));
+        return phi < 1.0F ? phi : 1.0F;
+    }
+
+    static Curve arc_span(const float start[3], const float end[3], const float centre[2],
+                          float a, float bb, uint8_t p0, uint8_t p1, uint8_t p2)
+    {
+        float inv= 1.0F / (1.0F + cosf(bb - a));
+        float x[3];
+        x[p0]= centre[0] + (start[p0] + end[p0] - 2.0F * centre[0]) * inv;
+        x[p1]= centre[1] + (start[p1] + end[p1] - 2.0F * centre[1]) * inv;
+        x[p2]= 0.5F * (start[p2] + end[p2]);
+        return through(start, x, end);
+    }
+};
+
+struct ArcCut {
+    static constexpr float quarter= 1.5707963F;
+    float theta1, phi, cross, begin, per;
+    int q;
+    bool ccw;
+    uint32_t spans, i;
+
+    void start(float theta0, float travel, float most)
+    {
+        theta1= theta0 + travel;
+        phi= most;
+        ccw= travel > 0.0F;
+        q= ccw ? (int)floorf(theta0 / quarter) + 1 : (int)ceilf(theta0 / quarter) - 1;
+        cross= (float)q * quarter;
+        begin= theta0;
+        piece();
+    }
+
+    bool last_piece() const { return ccw ? cross >= theta1 - 1e-5F : cross <= theta1 + 1e-5F; }
+    float finish() const { return last_piece() ? theta1 : cross; }
+
+    void piece()
+    {
+        spans= (uint32_t)(fabsf(finish() - begin) / phi) + 1;
+        per= (finish() - begin) / (float)spans;
+        i= 0;
+    }
+
+    bool next(float &a, float &b, int &axis, bool &final)
+    {
+        if(i == spans) {
+            if(last_piece())
+                return false;
+
+            begin= cross;
+            q+= ccw ? 1 : -1;
+            cross= (float)q * quarter;
+            piece();
+        }
+        a= begin + per * (float)i;
+        ++i;
+        bool ends_piece= i == spans;
+        b= ends_piece ? finish() : begin + per * (float)i;
+        final= ends_piece && last_piece();
+        axis= ends_piece && !last_piece() ? q & 3 : -1;
+        return true;
+    }
+};
