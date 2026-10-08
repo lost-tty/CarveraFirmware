@@ -72,7 +72,8 @@ class Block {
         }
 
         uint32_t steps_event_count() const { return path_steps; }
-        float nominal_rate() const { return steps_event_count() * nominal_speed / millimeters; } // steps per second
+        // steps per second
+        float nominal_rate() const { return steps_event_count() * top_speed(1.0F) / millimeters; }
 
 
     public:
@@ -80,7 +81,14 @@ class Block {
         uint32_t vel[k_max_actuators];   // each motor's steps per path step, share_of
         int32_t acc[k_max_actuators];    // vel's change per path step, 0.32
         uint32_t path_steps;             // the longest motor's steps
-        float nominal_speed;      // Nominal speed in mm per second
+        float nominal_speed;      // F, mm/s
+        float speed_cap;          // what the axes allow, mm/s
+        // the feed override scales F on cutting moves
+        float top_speed(float feed_factor) const
+        {
+            float top= cutting ? nominal_speed * feed_factor : nominal_speed;
+            return top < speed_cap ? top : speed_cap;
+        }
         float millimeters;        // Distance for this move
         float acceleration;       // the acceleration for this block
         float share[3];           // mm of X, Y and Z per mm of path

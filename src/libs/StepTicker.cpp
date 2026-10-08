@@ -45,6 +45,7 @@ StepTicker::StepTicker() : stream(step_stream)
     inv_timer_hz2= 1.0F / (timer_hz * timer_hz);
     poll_ticks= (int32_t)(timer_hz / 10000.0F);
     dir_lead_ticks= (uint32_t)(timer_hz * 5e-6F);
+    low_ticks= (uint32_t)(timer_hz * 0.03F);
 }
 
 void StepTicker::init()
@@ -582,7 +583,9 @@ inline uint32_t StepTicker::after_step(uint32_t ticks, Motion motion)
         last_interval= ticks;
     }
 
-    bool low= stream.used() < StepStream::k_entries / 2;
+    // woken by the time left in the ring, not by its entries: a plateau is a few long entries,
+    // written only its margin ahead
+    bool low= stream.ticks_queued() < low_ticks;
     if(low && !ring_low) {
         defer_wake();
     }

@@ -17,7 +17,9 @@ public:
         ACTION,     // runs at the block it was written before, without stopping; waits like BARRIER until a block can carry one
         BARRIER,    // everything queued before it runs first, and the handler may take as long as it likes
 
-        MID_JOB= 0x80,                      // the operator may type it while a job runs
+        // the operator may type it while a job runs, and then it runs at once; in a program it
+        // runs where it stands, like an ACTION
+        MID_JOB= 0x80,
         BESIDE_JOB= IMMEDIATE | MID_JOB,
     };
 

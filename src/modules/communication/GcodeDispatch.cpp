@@ -115,6 +115,8 @@ bool GcodeDispatch::run_mcode(Gcode &gcode)
     if(m == nullptr) return false;
 
     uint8_t when= m->when & ~McodeRegistry::MID_JOB;
+    if(m->when & McodeRegistry::MID_JOB)
+        when= gcode.mark == 0 ? McodeRegistry::IMMEDIATE : McodeRegistry::ACTION;
 
     if(when == McodeRegistry::IMMEDIATE) {
         m->handler(m->owner, &gcode);

@@ -26,7 +26,7 @@ public:
     friend class Robot; // for acceleration, junction deviation, minimum_planner_speed
 
 private:
-    bool append_block(ActuatorCoordinates &target, uint8_t n_motors, float rate_mm_s,
+    bool append_block(ActuatorCoordinates &target, uint8_t n_motors, float feed, float cap,
                       float distance, float unit_vec[], float accleration, const float share[3],
                       const float axis_accel[3], float s_value, bool cutting, uint32_t mark,
                       const Curve *curve);

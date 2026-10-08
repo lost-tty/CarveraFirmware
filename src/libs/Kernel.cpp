@@ -268,7 +268,7 @@ std::string Kernel::get_query_string()
     // current feedrate and requested fr and override
     float fr= running ? THEROBOT.from_millimeters(THECONVEYOR.get_current_feedrate()*60.0F) : 0;
     float frr= THEROBOT.from_millimeters(THEROBOT.get_feed_rate(gcode_dispatch.get_modal_command()));
-    float fro= 6000.0F / THEROBOT.get_seconds_per_minute();
+    float fro= THECONVEYOR.feed_factor() * 100.0F;
     n = snprintf(buf, sizeof(buf), "|F:%1.1f,%1.1f,%1.1f", fr, frr, fro);
     if(n > sizeof(buf)) n= sizeof(buf);
     str.append(buf, n);

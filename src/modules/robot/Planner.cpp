@@ -65,8 +65,8 @@ void Planner::config_load(const void *cfg)
 
 // Append a block to the queue, compute it's speed factors
 // 2024
-bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors, float rate_mm_s,
-                            float distance, float *unit_vec, float acceleration,
+bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors, float feed,
+                            float cap, float distance, float *unit_vec, float acceleration,
                             const float share[3], const float axis_accel[3], float s_value,
                             bool cutting, uint32_t mark, const Curve *curve)
 // bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors, float rate_mm_s, float distance, float *unit_vec, float acceleration, float *s_values, int s_count, bool cutting, unsigned int _line)
@@ -184,7 +184,8 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
     memcpy(block->share, share, sizeof(block->share));
 
     block->millimeters = distance;
-    block->nominal_speed = distance > 0.0F ? rate_mm_s : 0.0F; // (mm/s)
+    block->nominal_speed = distance > 0.0F ? feed : 0.0F;
+    block->speed_cap = distance > 0.0F ? cap : 0.0F;
 
     // Compute the acceleration rate for the trapezoid generator. Depending on the slope of the line
     // average travel per step event changes. For a line along one axis the travel per step event
@@ -208,9 +209,8 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
     // if unit_vec was null then it was not a primary axis move so we skip the junction deviation stuff
     if (unit_vec != nullptr && !THECONVEYOR.is_queue_empty()) {
         Block *prev_block = THECONVEYOR.queue.item_ref(THECONVEYOR.queue.prev(THECONVEYOR.queue.head_i));
-        float previous_nominal_speed = prev_block->primary_axis ? prev_block->nominal_speed : 0;
-
-        if (junction_deviation > 0.0F && previous_nominal_speed > 0.0F) {
+        if (junction_deviation > 0.0F && prev_block->primary_axis
+            && prev_block->nominal_speed > 0.0F) {
             // Compute cosine of angle between previous and current path. (prev_unit_vec is negative)
             // NOTE: Max junction velocity is computed without sin() or acos() by trig half angle identity.
             float cos_theta = - this->previous_unit_vec[X_AXIS] * unit_vec[X_AXIS]
@@ -222,18 +222,16 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
                 }
             #endif
 
-            // Skip and use default max junction speed for 0 degree acute junction.
-            if (cos_theta <= 0.9999F) {
-                vmax_junction = std::min(previous_nominal_speed, block->nominal_speed);
-                // Skip and avoid divide by zero for straight junctions at 180 degrees. Limit to min() of nominal speeds.
-                if (cos_theta >= -0.9999F) {
-                    // Compute maximum junction velocity based on maximum acceleration and junction deviation
-                    float sin_theta_d2 = sqrtf(0.5F * (1.0F - cos_theta)); // Trig half angle identity. Always positive.
-                    float a = THEROBOT.path_accel(*block, vmax_junction);
-                    float limit = sqrtf(a * junction_deviation * sin_theta_d2
-                                        / (1.0F - sin_theta_d2));
-                    vmax_junction = std::min(vmax_junction, limit);
-                }
+            // Only the turn's angle limits the junction here. The conveyor's reverse pass adds
+            // both blocks' top speeds, which change with the feed override.
+            if (cos_theta < -0.9999F) {
+                vmax_junction = INFINITY;
+            } else if (cos_theta <= 0.9999F) {
+                // Trig half angle identity. Always positive.
+                float sin_theta_d2 = sqrtf(0.5F * (1.0F - cos_theta));
+                float a = THEROBOT.path_accel(*block, std::min(feed, cap));
+                vmax_junction = sqrtf(a * junction_deviation * sin_theta_d2
+                                      / (1.0F - sin_theta_d2));
             }
 
             // where the curvature jumps, the axes take the jump at once

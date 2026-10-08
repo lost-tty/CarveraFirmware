@@ -205,18 +205,17 @@ struct CurveCache {
 };
 static CurveCache curves;
 
-// plans the speeds for the rest of the block, from step at0 to its end, on the block's a(v)
-static void solve(const Block *b, float entry2, float &exit2, StepCompress::Span &s)
+// Plans the speeds for the rest of the block, from step at0 to its end, on the block's a(v).
+// If it starts faster than its top speed (the feed override went down), it brakes to it first.
+static void solve(const Block *b, float top2, float entry2, float &exit2, StepCompress::Span &s)
 {
     const AccelCurve &c= curves.of(b);
     uint32_t total= s.whole - s.at0;
     float d= s.dist(0, total);
     float per_mm= (float)total / d;
-    float nominal2= b->nominal_speed * b->nominal_speed;
-    if(entry2 > nominal2)
-        entry2= nominal2;
-    if(exit2 > nominal2)
-        exit2= nominal2;
+    bool slows_in= entry2 > top2;
+    if(exit2 > top2)
+        exit2= top2;
 
     float de= c.dist(entry2), dx= c.dist(exit2);
     if(dx > de + d) {
@@ -229,29 +228,37 @@ static void solve(const Block *b, float entry2, float &exit2, StepCompress::Span
         exit2= c.speed2(dx);
     }
 
-    float dp= 0.5F * (d + de + dx);
-    float peak2= c.speed2(dp);
-    if(peak2 > nominal2) {
-        peak2= nominal2;
-        dp= c.dist(peak2);
-    }
-    // up and down leave the cruise ratio of the block to the plateau
-    float dp_most= 0.5F * (de + dx + (1.0F - THEKERNEL->planner.cruise_ratio()) * d);
-    if(dp > dp_most) {
-        dp= dp_most;
+    float dp, peak2;
+    if(slows_in) {
+        dp= c.dist(top2);
+        if(dp < dx)
+            dp= dx;
         peak2= c.speed2(dp);
-    }
-    if(dp < de) {
-        dp= de;
-        peak2= entry2;
-    }
-    if(dp < dx) {
-        dp= dx;
-        peak2= exit2;
+    } else {
+        dp= 0.5F * (d + de + dx);
+        peak2= c.speed2(dp);
+        if(peak2 > top2) {
+            peak2= top2;
+            dp= c.dist(peak2);
+        }
+        // up and down leave the cruise ratio of the block to the plateau
+        float dp_most= 0.5F * (de + dx + (1.0F - THEKERNEL->planner.cruise_ratio()) * d);
+        if(dp > dp_most) {
+            dp= dp_most;
+            peak2= c.speed2(dp);
+        }
+        if(dp < de) {
+            dp= de;
+            peak2= entry2;
+        }
+        if(dp < dx) {
+            dp= dx;
+            peak2= exit2;
+        }
     }
 
     // rounded up: a ramp a part step short would hold the whole plateau below the peak
-    uint32_t up= (uint32_t)ceilf((dp - de) * per_mm - 1e-3F);
+    uint32_t up= (uint32_t)ceilf(fabsf(dp - de) * per_mm - 1e-3F);
     uint32_t down= (uint32_t)ceilf((dp - dx) * per_mm - 1e-3F);
     if(up > total)
         up= total;
@@ -263,7 +270,7 @@ static void solve(const Block *b, float entry2, float &exit2, StepCompress::Span
 
     // plateau
     float most= dp;
-    if(up != 0 && de + (float)up / per_mm < most)
+    if(!slows_in && up != 0 && de + (float)up / per_mm < most)
         most= de + (float)up / per_mm;
     if(down != 0 && dx + (float)down / per_mm < most)
         most= dx + (float)down / per_mm;
@@ -284,7 +291,7 @@ struct PlanMemo {
     struct Entry {
         bool used;
         uint32_t serial, at0, stamp;
-        float entry2, asked2, exit2;
+        float top2, entry2, asked2, exit2;
         uint32_t up, flat, down;
         float v_entry, v_flat, v_exit, accel, accel_in, accel_out;
     } e[k_size];
@@ -292,13 +299,13 @@ struct PlanMemo {
 };
 static PlanMemo memo;
 
-static void plan(const Block *b, float entry2, float &exit2, StepCompress::Span &s)
+static void plan(const Block *b, float top2, float entry2, float &exit2, StepCompress::Span &s)
 {
     uint32_t stamp= THEROBOT.accel_stamp;
     for (uint8_t k = 0; k < PlanMemo::k_size; k++) {
         const PlanMemo::Entry &m= memo.e[k];
         if(!m.used || m.serial != b->serial || m.at0 != s.at0 || m.stamp != stamp
-           || m.entry2 != entry2 || m.asked2 != exit2)
+           || m.top2 != top2 || m.entry2 != entry2 || m.asked2 != exit2)
             continue;
 
         s.up= m.up;
@@ -314,14 +321,14 @@ static void plan(const Block *b, float entry2, float &exit2, StepCompress::Span 
         return;
     }
     float asked2= exit2;
-    solve(b, entry2, exit2, s);
+    solve(b, top2, entry2, exit2, s);
     PlanMemo::Entry &m= memo.e[memo.next];
     memo.next= (uint8_t)((memo.next + 1) % PlanMemo::k_size);
-    m= {true, b->serial, s.at0, stamp, entry2, asked2, exit2, s.up, s.flat, s.down,
+    m= {true, b->serial, s.at0, stamp, top2, entry2, asked2, exit2, s.up, s.flat, s.down,
         s.v_entry, s.v_flat, s.v_exit, s.accel, s.accel_in, s.accel_out};
 }
 
-bool Conveyor::span_of(unsigned int i, uint32_t from, float entry2, float &exit2,
+bool Conveyor::span_of(unsigned int i, uint32_t from, float top2, float entry2, float &exit2,
                        StepCompress::Span &s) const
 {
     const Block *b= queue.item_ref(i);
@@ -333,7 +340,7 @@ bool Conveyor::span_of(unsigned int i, uint32_t from, float entry2, float &exit2
     s.at0= from;
     s.whole= whole;
 
-    plan(b, entry2, exit2, s);
+    plan(b, top2, entry2, exit2, s);
     return true;
 }
 
@@ -347,16 +354,23 @@ void Conveyor::sweep()
         return;
 
     uint32_t stamp= THEROBOT.accel_stamp;
-    bool again= swept && stamp == swept_stamp;
+    float f= factor;
+    bool again= swept && stamp == swept_stamp && f == swept_factor;
     if(again && end == swept_end)
         return;
 
     unsigned int last= queue.prev(swept_end);
     bool old= false;
     unsigned int i= queue.prev(end);
+    float here2= top2(queue.item_ref(i), f);
     while(i != fed_i) {
         const Block *b= queue.item_ref(i);
         float l2= b->max_entry_speed * b->max_entry_speed;
+        float before2= top2(queue.item_ref(queue.prev(i)), f);
+        if(here2 < l2)
+            l2= here2;
+        if(before2 < l2)
+            l2= before2;
         if(l2 > next2) {
             const AccelCurve &c= curves.of(b);
             float reach2= c.speed2(c.dist(next2) + b->millimeters);
@@ -370,11 +384,13 @@ void Conveyor::sweep()
 
         limit2[i]= l2;
         next2= l2;
+        here2= before2;
         i= queue.prev(i);
     }
     swept= true;
     swept_end= end;
     swept_stamp= stamp;
+    swept_factor= f;
 }
 
 void Conveyor::feed_stream()
@@ -400,21 +416,25 @@ void Conveyor::feed_stream()
         float exit2= n == end ? rest2 : limit2[n];
         if(!fed_started) {
             fed_exit2= exit2;
-            if(!span_of(fed_i, fed_from, entry2, fed_exit2, fed)) {
+            fed_top2= top2(b);
+            if(!span_of(fed_i, fed_from, fed_top2, entry2, fed_exit2, fed)) {
                 fed_i= n;
                 fed_from= 0;
                 continue;
             }
         } else if(fed_steps >= fed.up && fed_steps < fed.up + fed.flat) {
-            // replan the unwritten plateau when the exit speed has risen
-            float nominal2= b->nominal_speed * b->nominal_speed;
-            if(exit2 > nominal2) exit2= nominal2;
-            if(exit2 > fed_exit2) {
+            // replan the plateau not written yet when the exit speed rose or the override changed;
+            // a ramp is written in one go, so a change during it takes effect at its plateau
+            float most2= top2(b);
+            if(exit2 > most2)
+                exit2= most2;
+            if(exit2 > fed_exit2 || most2 != fed_top2) {
                 fed_from+= fed_steps;
                 fed_steps= 0;
                 fed_exit2= exit2;
+                fed_top2= most2;
                 fed.at0= fed_from;
-                plan(b, fed.v_flat * fed.v_flat, fed_exit2, fed);
+                plan(b, most2, fed.v_flat * fed.v_flat, fed_exit2, fed);
             }
         }
         const StepCompress::Span &s= fed;
@@ -463,7 +483,9 @@ void Conveyor::feed_stream()
                 if(!queue.item_ref(chain_i)->is_ready) return false;
                 unsigned int after= queue.next(chain_i);
                 float exit2= after == end ? rest2 : limit2[after];
-                if(!span_of(chain_i, 0, chain_exit2, exit2, out)) return false;
+                if(!span_of(chain_i, 0, top2(queue.item_ref(chain_i)), chain_exit2, exit2, out))
+                    return false;
+
                 chain_exit2= exit2;
                 chain_j++;
             }
@@ -483,19 +505,12 @@ void Conveyor::feed_stream()
 
         if(fed_steps >= up && fed_steps < plateau_end) {
             uint32_t steps= plateau_end - fed_steps;
-            float cap2= b->nominal_speed * b->nominal_speed;
-            if(n != end) {
-                float junction= queue.item_ref(n)->max_entry_speed;
-                if(junction * junction < cap2) cap2= junction * junction;
-            }
-            // while the exit speed can still rise, write only the margin ahead
-            bool open= n == end || fed_exit2 < cap2;
-            uint32_t most= open ? margin : (uint32_t)(hz * k_written_ahead_s);
+            // only as far ahead as the margin, so a new exit speed or override still takes effect
             uint32_t queued= ticker.steps().ticks_queued();
-            if(queued >= most) {
+            if(queued >= margin) {
                 break;
             }
-            float room= (float)(most - queued) * s.v_flat / (hz * s.step(fed_steps));
+            float room= (float)(margin - queued) * s.v_flat / (hz * s.step(fed_steps));
             if(room < (float)steps) steps= (uint32_t)room + 1;
             fed_steps+= StepCompress::plateau(ticker.steps(), s.v_flat, s, fed_steps, steps);
         }
@@ -754,7 +769,7 @@ Block *Conveyor::take_block(unsigned int i)
     queue.isr_tail_i= i;
     Block *b= queue.item_ref(i);
     playing= b->mark;
-    current_feedrate= b->nominal_speed;
+    current_feedrate= b->top_speed(factor);
     return b;
 }
 

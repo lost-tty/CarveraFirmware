@@ -53,6 +53,7 @@ void Block::clear()
         acc[m]= 0;
     direction_bits      = 0;
     nominal_speed       = 0.0F;
+    speed_cap           = 0.0F;
     millimeters         = 0.0F;
     acceleration        = 100.0F; // we don't want to get divide by zeroes if this is not set
     share[0]= share[1]= share[2]= 0.0F;

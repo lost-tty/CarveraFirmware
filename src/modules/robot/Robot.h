@@ -61,9 +61,8 @@ class Robot : public Module {
         void reset_actuator_position(const ActuatorCoordinates &ac);
         void reset_position_from_current_actuator_position();
         void set_wcs_position(uint8_t axis, float to);
-        float get_seconds_per_minute() const { return seconds_per_minute; }
         float get_z_maxfeedrate() const { return this->max_speeds[Z_AXIS]; }
-        float get_seek_rate() const { return this->seek_rate / seconds_per_minute; }
+        float get_seek_rate() const { return this->seek_rate / 60.0F; }
         float get_default_acceleration() const { return default_acceleration; }
         void loadToolOffset(const float offset[N_PRIMARY_AXIS]);
         void saveToolOffset(const float offset[N_PRIMARY_AXIS], const float cur_tool_mz);
@@ -234,7 +233,6 @@ class Robot : public Module {
         float feed_rate;                                     // Current rate for feeding moves ( mm/min )
         float mm_per_line_segment;                           // Set from config, changed by M665 U.
         float delta_segments_per_second;                     // Set from config, changed by M665 S.
-        float seconds_per_minute;                            // for realtime speed change
         float default_acceleration;                          // Set from config, changed by M204 S.
         float s_value;                                       // modal S value
         float max_s_value;                                   // S that means full power, laser_module_maximum_s_value

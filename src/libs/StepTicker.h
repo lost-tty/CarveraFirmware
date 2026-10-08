@@ -152,6 +152,7 @@ class StepTicker{
         int32_t poll_left{0};
 
         uint32_t dir_lead_ticks{0};
+        uint32_t low_ticks{0};    // the feeder is woken when less than this is queued
         uint32_t dir_lead{0};
 
         void brake(bool may_resume, float scale);

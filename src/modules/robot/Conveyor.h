@@ -83,6 +83,8 @@ public:
     }
 
     float get_current_feedrate() const { return current_feedrate; }
+    float feed_factor() const { return factor; }
+    void set_feed_factor(float f) { factor= f; }
 
     friend class Planner; // for queue
 
@@ -93,8 +95,14 @@ private:
     void queue_head_block(void);
 
     static const uint32_t k_feed_ahead_ms= 60;
-    static const uint32_t k_written_ahead_s= 20;   // far below the 171 s a 32-bit tick count covers
     void feed_stream();
+    volatile float factor{1.0F};   // the feed override (M220), 1 is 100 %; set from another task
+    float top2(const Block *b, float f) const
+    {
+        float top= b->top_speed(f);
+        return top * top;
+    }
+    float top2(const Block *b) const { return top2(b, factor); }
     unsigned int end_i() const { return fence.on ? fence.at : queue.head_i; }
     unsigned int past_line(unsigned int i) const;
     void apply_fence();
@@ -121,11 +129,13 @@ private:
     uint32_t fed_from{0};
     StepCompress::Span fed;
     float fed_exit2{0.0F};
+    float fed_top2{0.0F};
     float entry2{0.0F};
     float limit2[BLOCK_QUEUE_LENGTH];
     bool swept{false};             // limit2 holds a pass to swept_end at swept_stamp
     unsigned int swept_end{0};
     uint32_t swept_stamp{0};
+    float swept_factor{1.0F};
     struct FenceState {
         volatile Fence op{FENCE_LIFT};
         volatile uint8_t asked{0}, done{0};
@@ -135,7 +145,7 @@ private:
     };
     FenceState fence;
     void sweep();
-    bool span_of(unsigned int i, uint32_t from, float entry2, float &exit2,
+    bool span_of(unsigned int i, uint32_t from, float top2, float entry2, float &exit2,
                  StepCompress::Span &s) const;
 
 

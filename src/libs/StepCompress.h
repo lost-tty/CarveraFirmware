@@ -75,6 +75,8 @@ public:
     {
         Target t;
         float accel= first.accel_out;
+        // a block entered above its top speed brakes to it first: only braking blocks join it
+        bool brakes= first.v_flat < first.v_entry;
         if(kind == ACCEL) {
             t.d= first.dist(at, first.up);
             if(first.flat + first.down != 0) { t.v1= first.v_flat; return t; }
@@ -97,7 +99,9 @@ public:
                 t.n++;
             }
             if(kind == ACCEL) {
-                if(s.up == 0) return t;
+                if(s.up == 0 || (s.v_flat < s.v_entry) != brakes)
+                    return t;
+
                 t.d+= s.dist(0, s.up);
                 if(s.flat + s.down != 0) { t.v1= s.v_flat; return t; }
             } else {

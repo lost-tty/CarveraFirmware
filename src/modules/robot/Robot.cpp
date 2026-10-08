@@ -155,7 +155,6 @@ void Robot::init()
     memset(this->machine_position, 0, sizeof machine_position);
     memset(this->compensated_machine_position, 0, sizeof compensated_machine_position);
     this->arm_solution = NULL;
-    seconds_per_minute = 60.0F;
     this->compensationTransform = nullptr;
     this->wcs_offsets.fill(wcs_t(0.0F, 0.0F, 0.0F));
     this->g92_offset = wcs_t(0.0F, 0.0F, 0.0F);
@@ -895,7 +894,7 @@ void Robot::on_gcode_received(Gcode *argument)
                     		float delta[A_AXIS+1];
                     		for (size_t j = 0; j <= A_AXIS; ++j) delta[j]= 0;
                     		delta[A_AXIS]= mb - ma; // we go the max
-                    		THEROBOT.delta_move(delta, this->seek_rate / seconds_per_minute, A_AXIS+1);
+                    		THEROBOT.delta_move(delta, this->seek_rate / 60.0F, A_AXIS+1);
                     		// wait for A moving
         					THECONVEYOR.wait_for_idle();
                     		// third
@@ -959,7 +958,7 @@ void Robot::end_of_program(Gcode *gcode)
     reset_modal_state();
     current_wcs = 0;
     keepout_on = true;
-    seconds_per_minute= 60;
+    THECONVEYOR.set_feed_factor(1.0F);
     tool_head.stop_all();
 }
 
@@ -1143,7 +1142,7 @@ void Robot::soft_endstops_gcode(Gcode *gcode)
 void Robot::speed_override(Gcode *gcode)
 {
     if (!gcode->has_letter('S')) {
-        printk("Speed factor at %6.2f %%\n", 6000.0F / seconds_per_minute);
+        printk("Speed factor at %6.2f %%\n", THECONVEYOR.feed_factor() * 100.0F);
         return;
     }
 
@@ -1152,7 +1151,7 @@ void Robot::speed_override(Gcode *gcode)
     if (factor < 10.0F) factor = 10.0F;
     // enforce maximum 10x speed
     if (factor > 1000.0F) factor = 1000.0F;
-    seconds_per_minute = 6000.0F / factor;
+    THECONVEYOR.set_feed_factor(factor / 100.0F);
 }
 
 // M331, M332: the vacuum follows the spindle, or it does not
@@ -1358,11 +1357,11 @@ void Robot::process_move(Gcode *gcode, enum MOTION_MODE_T motion_mode)
         case NONE: break;
 
         case SEEK:
-            moved = this->append_line(gcode, target, this->seek_rate / seconds_per_minute, false);
+            moved = this->append_line(gcode, target, this->seek_rate / 60.0F, false);
             break;
 
         case LINEAR:
-            moved = this->append_line(gcode, target, this->feed_rate / seconds_per_minute, true);
+            moved = this->append_line(gcode, target, this->feed_rate / 60.0F, true);
             break;
 
         case CW_ARC:
@@ -1730,31 +1729,25 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
     // as the last milestone won't be updated we do not actually lose any moves as they will be accounted for in the next move
     if (!auxilliary_move && distance < 0.00001F) return false;
 
+    // F and what the axes allow are kept apart: the feed override scales F, never the limit
+    float feed = rate_mm_s;
+    float cap = INFINITY;
     if (!auxilliary_move) {
-         for (size_t i = X_AXIS; i < N_PRIMARY_AXIS; i++) {
+        for (size_t i = X_AXIS; i < N_PRIMARY_AXIS; i++) {
             // find distance unit vector for primary axis only
             unit_vec[i] = deltas[i] / distance;
 
             // Do not move faster than the configured cartesian limits for XYZ
-            if ( i <= Z_AXIS && max_speeds[i] > 0 ) {
-                float axis_speed = travel[i] / distance * rate_mm_s;
-
-                if (axis_speed > max_speeds[i]) {
-                	//float last_rate_mm_s = rate_mm_s;
-                    rate_mm_s *= ( max_speeds[i] / axis_speed );
-                    // printk("Reduce Speed of %d from %1.2f to %1.2f\n", i, last_rate_mm_s, rate_mm_s);
-                }
-            }
+            if (i <= Z_AXIS && max_speeds[i] > 0 && travel[i] > 0.0F)
+                cap = std::min(cap, max_speeds[i] * distance / travel[i]);
         }
 
-        if(this->max_speed > 0 && rate_mm_s > this->max_speed) {
-        	// float last_rate_mm_s = rate_mm_s;
-            rate_mm_s = this->max_speed;
-            // printk("Reduce Total Speed from %1.2f to %1.2f\n", last_rate_mm_s, rate_mm_s);
-        }
+        if (this->max_speed > 0)
+            cap = std::min(cap, this->max_speed);
         if (arc != nullptr)
-            rate_mm_s = std::min(rate_mm_s, arc->speed);
+            cap = std::min(cap, arc->speed);
     }
+    rate_mm_s = std::min(feed, cap);
 
     // find actuator position given the machine position, use actual adjusted target
     ActuatorCoordinates actuator_pos;
@@ -1820,11 +1813,13 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
 		    }
 			if (auxilliary_move) {
 				// A axis move only, speed up if necessary
-				float mm_per_sec = a_perimeter * (rate_mm_s / 360);
-				if (mm_per_sec < rate_mm_s) {
+				if (a_perimeter < 360.0F) {
 					// speed up
-					rate_mm_s *= (rate_mm_s / mm_per_sec);
+					float by = 360.0F / a_perimeter;
+					rate_mm_s *= by;
+					feed *= by;
 				}
+				cap = std::min(cap, actuators[actuator]->get_max_rate());
 				if (rate_mm_s > actuators[actuator]->get_max_rate()) {
 					rate_mm_s = actuators[actuator]->get_max_rate();
 				}
@@ -1837,8 +1832,11 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
 				float mm_per_sec = actuator_rate * a_perimeter / 360;
 				if (mm_per_sec > rate_mm_s) {
 					// speed down
-					actuator_rate *= (rate_mm_s / mm_per_sec);
-					rate_mm_s *= (rate_mm_s / mm_per_sec);
+					float by = rate_mm_s / mm_per_sec;
+					actuator_rate *= by;
+					rate_mm_s *= by;
+					feed *= by;
+					cap *= by;
 					isecs = d / rate_mm_s;
 					// printk("Speed down to : %1.4f, %1.4f, %1.4f\n", isecs, rate_mm_s, actuator_rate);
 				}
@@ -1847,8 +1845,10 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
 			}
 		}
 
+		float allowed = rate_mm_s * actuators[actuator]->get_max_rate() / actuator_rate;
+		cap = std::min(cap, allowed);
 		if (actuator_rate > actuators[actuator]->get_max_rate()) {
-			rate_mm_s *= (actuators[actuator]->get_max_rate() / actuator_rate);
+			rate_mm_s = allowed;
 			isecs =  distance / rate_mm_s;
 			if (actuator == A_AXIS && !auxilliary_move) {
 				isecs = d / rate_mm_s;
@@ -1875,12 +1875,13 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
     // NOTE this call blocks until there is room in the block queue
     float share[3] = {0.0F, 0.0F, 0.0F};
     float bend_accel[3];
-    reachable(nullptr, travel, distance, auxilliary_move ? 0.0F : rate_mm_s, bend_accel);
+    // at the fastest the block can run with any feed override
+    reachable(nullptr, travel, distance, auxilliary_move ? 0.0F : cap, bend_accel);
     if (!auxilliary_move) {
         for (size_t i = X_AXIS; i <= Z_AXIS; i++)
             share[i] = arc != nullptr ? arc->share[i] : travel[i] / distance;
     }
-    if(THEKERNEL->planner.append_block( actuator_pos, n_motors, rate_mm_s, distance,
+    if(THEKERNEL->planner.append_block( actuator_pos, n_motors, feed, cap, distance,
                                         auxilliary_move ? nullptr : unit_vec, acceleration,
                                         share, bend_accel, s_value, cutting,
                                         gcode != nullptr ? gcode->mark : 0, curve)) {
@@ -2085,7 +2086,7 @@ bool Robot::append_line(Gcode *gcode, const float target[], float rate_mm_s, boo
 // TODO does not support any E parameters so cannot be used for 3D printing.
 bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[], float radius, bool is_clockwise, bool cutting )
 {
-    float rate_mm_s= this->feed_rate / seconds_per_minute;
+    float rate_mm_s= this->feed_rate / 60.0F;
     // catch negative or zero feed rates and return the same error as GRBL does
     if(rate_mm_s <= 0.0F) {
         gcode->error_text= (rate_mm_s == 0 ? "Undefined feed rate" : "feed rate < 0");
