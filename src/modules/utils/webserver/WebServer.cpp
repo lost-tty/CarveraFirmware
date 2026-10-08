@@ -38,15 +38,16 @@ void WebServer::on_module_loaded()
 
     uint16_t webserver_port = ConfigTable::config<WebServerConfig>(web_server_config_groups).port;
 
-    tcpserver = new TcpServer(wifi_provider, webserver_port);
+    static TcpServer server(wifi_provider, webserver_port);
+    tcpserver = &server;
 
     // Register callback for data reception
     tcpserver->registerDataCallback([this](const Endpoint& endpoint, const std::string& data) {
         this->on_data_received(endpoint, data);
     });
 
-    HelloWorldHandler* hello_handler = new HelloWorldHandler(this);
-    register_handler(hello_handler);
+    static HelloWorldHandler hello_handler(this);
+    register_handler(&hello_handler);
 
 //    ConsoleStreamHandler* console_handler = new ConsoleStreamHandler(this);
 //    register_handler(console_handler);

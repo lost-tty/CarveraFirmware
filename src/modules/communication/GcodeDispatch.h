@@ -12,6 +12,7 @@
 #include "libs/McodeRegistry.h"
 #include "utils/GcodeLine.h"
 #include "utils/Parameters.h"
+#include "libs/SerialMessage.h"
 #include "modules/robot/MachineTask.h"
 
 #include <cstdint>
@@ -30,7 +31,7 @@ class GcodeDispatch : public Module, public Killable
 public:
     void service();
     void kill() override {}
-    void cleanup() override { buffered.clear(); }
+    void cleanup() override { drop_buffered(); }
     static bool run_mcode(Gcode &gcode);
     void report_settings(Gcode *);
     void say(Gcode *);   // M118
@@ -48,7 +49,11 @@ public:
     void home(StreamOutput *stream);
     // queued console G-code, also taken while a job plays
     bool buffer(const std::string &line, StreamOutput *stream, std::string &err);
-    void drop_buffered() { buffered.clear(); }
+    void drop_buffered()
+    {
+        while(buffered_n != 0)
+            pop_buffered();
+    }
     void program_end();
 private:
     enum Gate { PASS, HANDLED, REFUSED };
@@ -89,12 +94,21 @@ private:
         std::string text;
         StreamOutput *stream;
     };
-    std::deque<Buffered> buffered;
+    static const unsigned BUFFER_LIMIT = 32;
+
+    Buffered buffered[BUFFER_LIMIT];
+    uint8_t buffered_at= 0, buffered_n= 0;
+    void pop_buffered()
+    {
+        std::string().swap(buffered[buffered_at].text);
+        buffered_at= (buffered_at + 1) % BUFFER_LIMIT;
+        buffered_n--;
+    }
     // the commands of a line after the one that runs as a sub
     struct Rest {
         Plan plan;
         size_t from;
     };
     Rest rest{};
-    static const unsigned BUFFER_LIMIT = 32; // a remote client must not grow it without bound
+    SerialMessage program_line{nullptr, "", 0, nullptr};
 };

@@ -40,19 +40,20 @@ void SpindleMaker::load_spindle(){
     // get the two config options that make us able to determine which spindle module we need to load
 
     // check config which spindle type we need
+    static PWMSpindleControl pwm_spindle;
+    static AnalogSpindleControl analog_spindle;
+    static HuanyangSpindleControl huanyang_spindle;
     if( spindle_config.type == SPINDLE_PWM ) {
-        spindle = new PWMSpindleControl();
+        spindle = &pwm_spindle;
     } else if ( spindle_config.type == SPINDLE_ANALOG ) {
-        spindle = new AnalogSpindleControl();
+        spindle = &analog_spindle;
     } else if ( spindle_config.type == SPINDLE_MODBUS ) {
         if(spindle_config.vfd_type == VFD_HUANYANG) {
-            spindle = new HuanyangSpindleControl();
+            spindle = &huanyang_spindle;
         } else {
-            delete spindle;
             printk("ERROR: No valid spindle VFD type defined\n");
         }
     } else {
-        delete spindle;
         printk("ERROR: No valid spindle type defined\n");
     }
 

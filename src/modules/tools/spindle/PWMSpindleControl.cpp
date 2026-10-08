@@ -105,7 +105,8 @@ void PWMSpindleControl::on_module_loaded()
         smoothie_pin->as_input();
         if (smoothie_pin->port_number == 0 || smoothie_pin->port_number == 2) {
             PinName pinname = port_pin((PortName)smoothie_pin->port_number, smoothie_pin->pin);
-            feedback_pin = new mbed::InterruptIn(pinname);
+            static mbed::InterruptIn feedback(pinname);
+            feedback_pin = &feedback;
             feedback_pin->rise(this, &PWMSpindleControl::on_pin_rise);
             NVIC_SetPriority(EINT3_IRQn, 16);
         } else {

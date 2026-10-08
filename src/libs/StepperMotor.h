@@ -12,7 +12,9 @@
 
 class StepperMotor : public Killable {
     public:
-        StepperMotor(Pin& step, Pin& dir, Pin& en);
+        StepperMotor() {}
+
+        void setup(Pin& step, Pin& dir, Pin& en);
         ~StepperMotor();
 
         void set_motor_id(uint8_t id) { motor_id= id; }

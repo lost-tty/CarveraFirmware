@@ -214,19 +214,18 @@ mbed::PwmOut* Pin::hardware_pwm()
     return nullptr;
 }
 
-mbed::InterruptIn* Pin::interrupt_pin()
+PinName Pin::interrupt_pin()
 {
-    if(!this->valid) return nullptr;
+    if(!this->valid) return NC;
 
     // set as input
     as_input();
 
     if (port_number == 0 || port_number == 2) {
-        PinName pinname = port_pin((PortName)port_number, pin);
-        return new mbed::InterruptIn(pinname);
+        return port_pin((PortName)port_number, pin);
 
     } else {
         this->valid = false;
-        return nullptr;
+        return NC;
     }
 }

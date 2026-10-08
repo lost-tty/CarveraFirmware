@@ -68,18 +68,20 @@ void ConsoleWatch::service()
     static StringStream text;
     text.clear();
     player.job_status("", &text);
-    push(Frame::JOB, job, text.getOutput(), now);
+    push(Frame::JOB, job, text.getOutput().data(), text.getOutput().size(), now);
 
-    push(Frame::STATUS, status, THEKERNEL->get_query_string(), now);
+    size_t n;
+    const char *s = THEKERNEL->get_query_string(n);
+    push(Frame::STATUS, status, s, n, now);
 
     text.clear();
     simpleshell.print_state(&text);
-    push(Frame::MODAL, modal, text.getOutput(), now);
+    push(Frame::MODAL, modal, text.getOutput().data(), text.getOutput().size(), now);
 }
 
-void ConsoleWatch::push(uint8_t type, Pushed &last, const std::string &text, TickType_t now)
+void ConsoleWatch::push(uint8_t type, Pushed &last, const char *text, size_t len, TickType_t now)
 {
-    uint16_t crc = Frame::crc16(0, (const uint8_t *)text.data(), text.size());
+    uint16_t crc = Frame::crc16(0, (const uint8_t *)text, len);
     if (crc == last.crc && now - last.at < pdMS_TO_TICKS(AGAIN_MS))
         return;
 
@@ -87,6 +89,6 @@ void ConsoleWatch::push(uint8_t type, Pushed &last, const std::string &text, Tic
     last.at = now;
     for (StreamOutput *s : watchers) {
         if (s != nullptr)
-            s->send(type, text.data(), text.size());
+            s->send(type, text, len);
     }
 }

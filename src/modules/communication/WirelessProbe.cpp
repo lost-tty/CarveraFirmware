@@ -59,7 +59,8 @@ void WirelessProbe::configure(const void *cfg)
 void WirelessProbe::on_module_loaded() {
     this->wp_voltage = 0.0;
 
-	this->serial = new mbed::Serial( USBTX, USBRX );
+	static mbed::Serial probe_serial( USBTX, USBRX );
+	this->serial = &probe_serial;
     configure(&ConfigTable::config<WirelessProbeConfig>(wireless_probe_config_groups));
     this->serial->baud(ConfigTable::config<UartConfig>(&wireless_probe_config_groups[1]).baud_rate);
 

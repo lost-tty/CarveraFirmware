@@ -18,7 +18,8 @@ public:
     //Initialize ADC with ADC maximum sample rate of
     //sample_rate and system clock divider of cclk_div
     //Maximum recommened sample rate is 184000
-    ADC(int sample_rate, int cclk_div);
+    ADC() {}
+    void begin(int sample_rate, int cclk_div);
 
     //Enable/disable ADC on pin according to state
     //and also select/de-select for next conversion

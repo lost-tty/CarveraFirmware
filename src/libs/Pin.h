@@ -67,7 +67,7 @@ class Pin {
 
         mbed::PwmOut *hardware_pwm();
 
-        mbed::InterruptIn *interrupt_pin();
+        PinName interrupt_pin();
 
         bool is_inverting() const { return inverting; }
         void set_inverting(bool f) { inverting= f; }

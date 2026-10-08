@@ -92,9 +92,9 @@ void TemperatureControlPool::claim(uint16_t code)
 void TemperatureControlPool::load_tools()
 {
     if(spindle_temp_cfg().enable) {
-        TemperatureControl *controller = new TemperatureControl(get_checksum("spindle"), 0);
-        controls.push_back(controller);
-        THEKERNEL->add_module(controller);
+        static TemperatureControl spindle(get_checksum("spindle"), 0);
+        controls.push_back(&spindle);
+        THEKERNEL->add_module(&spindle);
     }
 
     if(controls.empty()) return;

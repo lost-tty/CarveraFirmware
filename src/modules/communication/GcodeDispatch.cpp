@@ -211,17 +211,24 @@ void GcodeDispatch::service()
         wake_main();
         return;
     }
-    if(!buffered.empty() && program.yields()) {
-        Buffered b= buffered.front();
-        buffered.pop_front();
+    if(buffered_n != 0 && program.yields()) {
+        // run in place: this does not nest, but a halt inside the line may drop the queue
+        uint8_t at= buffered_at;
+        const Buffered &b= buffered[at];
         if(!run_line(SerialMessage{b.stream, b.text, 0, nullptr}) && params.behind())
-            buffered.push_front(b);
-        else
-            wake_main();
+            return;
+
+        if(buffered_n != 0 && buffered_at == at)
+            pop_buffered();
+        wake_main();
 
         return;
     }
-    SerialMessage msg{&THEKERNEL->streams, "", 0, nullptr};
+    SerialMessage &msg= program_line;
+    msg.stream= &THEKERNEL->streams;
+    msg.message.clear();
+    msg.mark= 0;
+    msg.params= nullptr;
     Program::Next next= program.step(msg);
     if(next == Program::MORE)
         wake_main();
@@ -243,17 +250,21 @@ void GcodeDispatch::service()
 
 bool GcodeDispatch::buffer(const std::string &line, StreamOutput *stream, std::string &err)
 {
-    if(buffered.size() >= BUFFER_LIMIT) {
+    if(buffered_n >= BUFFER_LIMIT) {
         err= "busy, queue full, an abort clears it";
         return false;
     }
-    buffered.push_back(Buffered{line, stream});
+    Buffered &b= buffered[(buffered_at + buffered_n) % BUFFER_LIMIT];
+    b.text= line;
+    b.stream= stream;
+    buffered_n++;
     return true;
 }
 
 void GcodeDispatch::init()
 {
     Parameters::init();
+    program_line.message.reserve(script::Runner::MAX_TEXT);
     modal_motion= 0;
     modal_cycle= 0;
     cycle_initial= 0;

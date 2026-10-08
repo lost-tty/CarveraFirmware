@@ -43,15 +43,12 @@ void FrameConsole::console_frame(uint8_t type, const uint8_t *p, uint16_t len)
 
 void FrameConsole::handle_key(uint8_t c)
 {
-    std::string s;
     switch (c) {
         case '?':
-            s = THEKERNEL->get_query_string();
-            send(Frame::STATUS, s.data(), s.size());
+            THEKERNEL->send_query(this, Frame::STATUS);
             break;
         case '*':
-            s = THEKERNEL->get_diagnose_string();
-            send(Frame::DIAG, s.data(), s.size());
+            THEKERNEL->send_diagnose(this, Frame::DIAG);
             break;
         default:
             SimpleShell::control_char(c, this);

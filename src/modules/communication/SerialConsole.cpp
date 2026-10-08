@@ -20,16 +20,15 @@ using std::string;
 #include "libs/DeferredWake.h"
 
 // Serial reading module
-SerialConsole::SerialConsole( PinName rx_pin, PinName tx_pin, int baud_rate )
+SerialConsole::SerialConsole( PinName rx_pin, PinName tx_pin, int baud_rate ) : serial(rx_pin, tx_pin)
 {
-    this->serial = new mbed::Serial( rx_pin, tx_pin );
-    this->serial->baud(baud_rate);
+    this->serial.baud(baud_rate);
 }
 
 // Called when the module has just been loaded
 void SerialConsole::on_module_loaded() {
     // We want to be called every time a new char is received
-    this->serial->attach(this, &SerialConsole::on_serial_char_received, mbed::Serial::RxIrq);
+    this->serial.attach(this, &SerialConsole::on_serial_char_received, mbed::Serial::RxIrq);
 
     // Add to the pack of streams kernel can call to, for example for broadcasting
     THEKERNEL->streams.append_stream(this);
@@ -38,8 +37,8 @@ void SerialConsole::on_module_loaded() {
 
 // Called on Serial::RxIrq interrupt, meaning we have received a char
 void SerialConsole::on_serial_char_received() {
-	while (this->serial->readable()) {
-		char c = this->serial->getc();
+	while (this->serial.readable()) {
+		char c = this->serial.getc();
 		if (rx_raw.size() < rx_raw.capacity()) rx_raw.push_back(c);
     }
     defer_wake(WAKE_MAIN);
@@ -101,6 +100,6 @@ void SerialConsole::detach_sink()
 
 int SerialConsole::putc(int c)
 {
-    return this->serial->putc(c);
+    return this->serial.putc(c);
 }
 

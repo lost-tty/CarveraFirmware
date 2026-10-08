@@ -109,10 +109,10 @@ void MainButton::on_module_loaded()
     timer.setFrequency(cfg.poll_frequency);
     timer.start();
 
-    mbed::InterruptIn *e_stop_interrupt_in = this->e_stop.interrupt_pin();
+    static mbed::InterruptIn e_stop_interrupt_in(this->e_stop.interrupt_pin());
 
-    e_stop_interrupt_in->rise(this, &MainButton::e_stop_irq);
-    e_stop_interrupt_in->fall(this, &MainButton::e_stop_irq);
+    e_stop_interrupt_in.rise(this, &MainButton::e_stop_irq);
+    e_stop_interrupt_in.fall(this, &MainButton::e_stop_irq);
 }
 
 void MainButton::switch_power_12(int state)

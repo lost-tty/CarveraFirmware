@@ -30,8 +30,8 @@ void Adc::init()
     instance = this;
     // ADC sample rate need to be fast enough to be able to read the enabled channels within the thermistor poll time
     const uint32_t sample_rate= 1000; // 1KHz sample rate
-    this->adc = new mbed::ADC(sample_rate, 8);
-    this->adc->append(sample_isr);
+    this->adc.begin(sample_rate, 8);
+    this->adc.append(sample_isr);
 }
 
 /*
@@ -52,7 +52,7 @@ AD7 P0.2    0-GPIO,     1-TXD0, 2-AD0[7], 3-                4,5 bits of PINSEL0
 void Adc::enable_pin(Pin *pin)
 {
     PinName pin_name = this->_pin_to_pinname(pin);
-    int channel = adc->_pin_to_channel(pin_name);
+    int channel = adc._pin_to_channel(pin_name);
     if(channel < 0 || channel >= num_channels) {
         printk("ERROR: %d.%d cannot be read by the ADC\n", pin->port_number, pin->pin);
         return;
@@ -61,9 +61,9 @@ void Adc::enable_pin(Pin *pin)
     at[channel] = 0;
     filled[channel] = 0;
 
-    this->adc->burst(1);
-    this->adc->setup(pin_name, 1);
-    this->adc->interrupt_state(pin_name, 1);
+    this->adc.burst(1);
+    this->adc.setup(pin_name, 1);
+    this->adc.interrupt_state(pin_name, 1);
 }
 
 // the average is carried at the oversampled scale, so a 12 bit sample moves up first
@@ -80,7 +80,7 @@ void Adc::new_sample(int chan, uint32_t value)
 unsigned int Adc::read(Pin *pin)
 {
     PinName p = this->_pin_to_pinname(pin);
-    int channel = adc->_pin_to_channel(p);
+    int channel = adc._pin_to_channel(p);
     if(channel < 0 || channel >= num_channels) return not_ready;
 
     uint16_t sorted[num_samples];

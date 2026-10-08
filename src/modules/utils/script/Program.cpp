@@ -24,7 +24,8 @@ void Program::on_module_loaded()
     printk("%u macros found\n", unsigned(files.names().size()));
     library.source= &source;
     library.resolver= &files;
-    runner= new script::Runner(library, gcode_dispatch.parameters());
+    static script::Runner the_runner(library, gcode_dispatch.parameters());
+    runner= &the_runner;
     SimpleShell::add_command(macro_slot, "macro", &Program::macro_shell, this,
                              "macro list | params");
     SimpleShell::add_command(trace_slot, "trace", &Program::trace_shell, this,

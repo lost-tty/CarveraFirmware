@@ -11,12 +11,10 @@
 #define ADC_H
 
 #include "PinNames.h" // mbed.h lib
+#include "libs/ADC/adc.h"
 
 
 class Pin;
-namespace mbed {
-    class ADC;
-}
 
 // define how many bits of extra resolution required
 // 2 bits means the 12bit ADC is 14 bits of resolution
@@ -38,7 +36,7 @@ public:
 
 private:
     PinName _pin_to_pinname(Pin *pin);
-    mbed::ADC *adc;
+    mbed::ADC adc;
 
     static const int num_channels= 6;
     static const int num_samples= 5;   // odd, so the median is one of the samples

@@ -14,8 +14,11 @@
 #include <math.h>
 #include "mbed.h"
 
-StepperMotor::StepperMotor(Pin &step, Pin &dir, Pin &en) : step_pin(step), dir_pin(dir), en_pin(en)
+void StepperMotor::setup(Pin &step, Pin &dir, Pin &en)
 {
+    step_pin= step;
+    dir_pin= dir;
+    en_pin= en;
     if(en.connected()) {
         set_high_on_debug(en.port_number, en.pin);
     }

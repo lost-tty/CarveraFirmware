@@ -36,10 +36,12 @@ class SerialConsole : public Module, public FrameConsole {
     private:
         void answer_sink();
 
-        mbed::Serial* serial;
+        mbed::Serial serial;
         static const int RX_RAW_BUF = 256;       // power of two, RingBuffer requires it
         RingBuffer<char,RX_RAW_BUF> rx_raw;
         RxSink *sink = nullptr;                  // an upload's, fed what arrives
 };
+
+extern SerialConsole serial_console;
 
 #endif

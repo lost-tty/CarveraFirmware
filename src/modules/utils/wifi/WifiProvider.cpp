@@ -101,7 +101,8 @@ void WifiProvider::on_module_loaded()
     pin.as_input();
     mbed::InterruptIn* data_pin = nullptr;
     if (pin.port_number == 0 || pin.port_number == 2) {
-        data_pin = new mbed::InterruptIn(port_pin((PortName)pin.port_number, pin.pin));
+        static mbed::InterruptIn data(port_pin((PortName)pin.port_number, pin.pin));
+        data_pin = &data;
         NVIC_SetPriority(EINT3_IRQn, 16);
     } else {
         printk("Error: WiFi interrupt pin must be on P0 or P2.\n");

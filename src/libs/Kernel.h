@@ -43,14 +43,17 @@ enum STATE {
 	JOG     = 8
 };
 
+inline const char *state_name(uint8_t state)
+{
+    static const char *const names[] = {"Idle", "Run", "Hold", "Home", "Alarm", "Sleep", "Pause",
+                                        "Wait", "Jog"};
+    return state < sizeof(names) / sizeof(names[0]) ? names[state] : "";
+}
+
 
 class Kernel {
     public:
-        Kernel() {};
-
-        ~Kernel() {
-            delete this->i2c;
-        }
+        Kernel() : i2c(P0_27, P0_28) {};
 
         void init();
 
@@ -77,9 +80,11 @@ class Kernel {
         void set_sleeping(bool f) { sleeping = f; }
         bool is_sleeping() const { return sleeping; }
 
-        std::string get_query_string();
-
-        std::string get_diagnose_string();
+        const char *get_query_string(size_t &len);
+        const char *get_diagnose_string(size_t &len);
+        void send_query(StreamOutput *to, uint8_t type);
+        void send_diagnose(StreamOutput *to, uint8_t type);
+        static const size_t k_report_size= 384;
 
         // These modules are available to all other modules
         SerialConsole*    serial;
@@ -92,7 +97,8 @@ class Kernel {
         uint8_t get_state();
 
     private:
-        mbed::I2C* i2c;
+        mbed::I2C i2c;
+        char report[k_report_size];
 
         struct {
             bool feed_hold:1;

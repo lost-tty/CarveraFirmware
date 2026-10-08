@@ -9,7 +9,7 @@ using namespace mbed;
 
 ADC *ADC::instance;
 
-ADC::ADC(int sample_rate, int cclk_div)
+void ADC::begin(int sample_rate, int cclk_div)
     {
 
     int i, adc_clk_freq, pclk, clock_div, max_div=1;

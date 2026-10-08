@@ -32,6 +32,7 @@ public:
     void release();                                                       // closes the open file
     unsigned size() const { return segments.empty() ? 0 : segments.back().base + segments.back().size; }
     bool line_at(unsigned offset, std::string &out, unsigned &next);      // the line starting at offset, next: the one after
+    bool line_at(unsigned offset, char *out, size_t room, size_t &len, unsigned &next);
     unsigned next(unsigned offset);                                       // offset of the line after the one at offset
     bool read(unsigned offset, char *buf, size_t length);
     const char *chunk(unsigned offset, unsigned &length, char *buf, size_t size);
@@ -133,6 +134,7 @@ public:
     static const unsigned MAX_ARGS = 30;
     static const unsigned MAX_NAMED = 64;
     static const unsigned MAX_SILENT_STEPS = 10000; // control steps without a line: the script loops forever
+    static const unsigned MAX_TEXT = 256;  // RS274NGC's longest line; longer ones are refused
 
 private:
     struct Mark {
@@ -176,7 +178,7 @@ private:
     Result fail(std::string &err, const std::string &msg);
     Result refused(std::string &err, const std::string &msg, bool counted);
     void reset() { stop(); silent_steps = 0; abort_reason = 0; }
-    bool control(const Mark &here, const std::string &text, std::string &err);
+    bool control(const Mark &here, const char *text, std::string &err);
     bool find(const Mark &from, const char *label, size_t length, unsigned kinds, Mark &out,
               std::string &err);
     void jump_to(uint32_t at, uint32_t line)
@@ -196,7 +198,7 @@ private:
         advance(f, next);
     }
     bool arguments(const char *p, float *out, unsigned &n, std::string &err);
-    bool message(const std::string &text, std::string &out, std::string &err);
+    bool message(const char *text, std::string &out, std::string &err);
     bool push(int sub, const float *args, unsigned nargs, std::string &err);
     void pop();
     Named *find_named(const char *name, uint8_t depth);
@@ -208,6 +210,7 @@ private:
     std::vector<float> args;  // the top frame's arguments are the tail
     std::vector<Named> named;
     unsigned silent_steps = 0;
+    char line[MAX_TEXT];
     Place last_place = {0, 0};
     uint32_t last_entered = 0;
     Place main_ended = {0, 0};

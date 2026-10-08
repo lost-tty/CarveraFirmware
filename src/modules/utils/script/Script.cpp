@@ -23,6 +23,8 @@ bool Source::add(const std::string &path)
     if (f == nullptr)
         return false;
 
+    // for its length only: the seek would otherwise allocate the 1 KB stdio buffer
+    setvbuf(f, nullptr, _IONBF, 0);
     long length = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : 0;
     fclose(f);
     segments.push_back(Segment{size(), uint32_t(length), strdup(path.c_str()), false});
@@ -96,6 +98,8 @@ bool Source::open(int segment)
     release();
     fd = fopen(segments[segment].path, "r");
     if (fd == nullptr) return false;
+    // reads come in our own pieces and the file system holds the sector: no 1 KB stdio buffer
+    setvbuf(fd, nullptr, _IONBF, 0);
     opened = segment;
     read_at = 0;
     return true;
@@ -156,11 +160,47 @@ bool Source::line_at(unsigned offset, std::string &out, unsigned &next)
     }
 }
 
+// Copies the line at offset into out, ended by a '\0'. If the line is longer than out can hold,
+// len is set to room and next is left as it was.
+bool Source::line_at(unsigned offset, char *out, size_t room, size_t &len, unsigned &next)
+{
+    unsigned at = offset;
+    for (len = 0; len < room;) {
+        unsigned avail;
+        if (chunk(at, avail, out + len, room - len) == nullptr)
+            break; // the last line of the source has no newline
+
+        const char *e = (const char *)memchr(out + len, '\n', avail);
+        unsigned n = e ? unsigned(e - (out + len)) : avail;
+        len += n;
+        at += n + (e != nullptr);
+        // a segment end also ends the line
+        if (e != nullptr || segment_of(at) != segment_of(offset))
+            break;
+    }
+    if (len >= room) {
+        out[room - 1] = '\0';
+        return true;
+    }
+    out[len] = '\0';
+    next = at;
+    return at > offset;
+}
+
 unsigned Source::next(unsigned offset)
 {
-    std::string ignored;
-    unsigned n;
-    return line_at(offset, ignored, n) ? n : size();
+    char buf[MAX_LINE];
+    for (unsigned at = offset;;) {
+        unsigned avail;
+        const char *p = chunk(at, avail, buf, sizeof(buf));
+        if (p == nullptr)
+            return at > offset ? at : size();
+
+        const char *e = (const char *)memchr(p, '\n', avail);
+        at += e ? unsigned(e - p) + 1 : avail;
+        if (e != nullptr || segment_of(at) != segment_of(offset))
+            return at;
+    }
 }
 
 unsigned Source::line_of(unsigned offset)
@@ -184,22 +224,38 @@ unsigned Source::line_of(unsigned offset)
 static unsigned trim(std::string &s)
 {
     size_t b = s.find_first_not_of(" \t\r");
-    size_t e = s.find_last_not_of(" \t\r");
-    s = b == std::string::npos ? "" : s.substr(b, e - b + 1);
-    return b == std::string::npos ? 0 : b;
+    if (b == std::string::npos) {
+        s.clear();
+        return 0;
+    }
+    s.erase(s.find_last_not_of(" \t\r") + 1);
+    s.erase(0, b);
+    return b;
+}
+
+// cuts blanks off both ends of a line of len characters; returns where it starts now
+static char *trim(char *s, size_t &len)
+{
+    while (len > 0 && memchr(" \t\r", s[len - 1], 3) != nullptr)
+        len--;
+    s[len] = '\0';
+    size_t lead = strspn(s, " \t\r");
+    len -= lead;
+    return s + lead;
 }
 
 static const char *KEYWORDS[] = {"sub", "endsub", "call", "return", "abort", "if", "elseif", "else", "endif",
                                  "while", "endwhile", "break", "continue", "repeat", "endrepeat"};
 
 // "o<name> keyword rest": label = the name or number as written, arg = offset of rest
-static bool split_control(const std::string &s, const char *&label, size_t &length, Kind &kind, uint8_t &arg, std::string &err)
+static bool split_control(const char *s, const char *&label, size_t &length, Kind &kind,
+                          uint8_t &arg, std::string &err)
 {
-    const char *p = s.c_str() + 1;
+    const char *p = s + 1;
     if (*p == '<') {
         std::string name;
         if (!gcode::named_param(p, name, err)) return false; // validates; p is past the >
-        label = s.c_str() + 2;
+        label = s + 2;
         length = p - label - 1;
     } else {
         label = p;
@@ -213,7 +269,7 @@ static bool split_control(const std::string &s, const char *&label, size_t &leng
         if (strlen(KEYWORDS[n]) == size_t(p - k) && strncasecmp(k, KEYWORDS[n], p - k) == 0) {
             kind = Kind(n);
             skip_space(p);
-            arg = p - s.c_str();
+            arg = p - s;
             return true;
         }
     }
@@ -226,7 +282,7 @@ static bool o_word(const std::string &text, const char *&label, size_t &length, 
 {
     uint8_t arg;
     std::string e;
-    return is_control(text.c_str()) && split_control(text, label, length, kind, arg, e);
+    return is_control(text.c_str()) && split_control(text.c_str(), label, length, kind, arg, e);
 }
 
 // numeric labels compare by value, so o1 and o01 are the same block
@@ -407,7 +463,7 @@ bool Library::check(unsigned segment, Calls &calls, std::string &err)
         size_t length;
         Kind kind;
         uint8_t arg;
-        if (!split_control(text, label, length, kind, arg, e)) {
+        if (!split_control(text.c_str(), label, length, kind, arg, e)) {
             err = lineno + e;
             return false;
         }
@@ -737,7 +793,7 @@ bool Runner::call_line(const std::string &line, std::string &sub, std::string &e
     size_t length;
     Kind kind;
     uint8_t arg;
-    if (!split_control(text, label, length, kind, arg, err))
+    if (!split_control(text.c_str(), label, length, kind, arg, err))
         return false;
 
     if (kind != CALL) {
@@ -779,7 +835,7 @@ bool Runner::find(const Mark &from, const char *label, size_t length, unsigned k
 }
 
 // leaves the frame on the next line to look at
-bool Runner::control(const Mark &here, const std::string &text, std::string &err)
+bool Runner::control(const Mark &here, const char *text, std::string &err)
 {
     const char *label;
     size_t length;
@@ -788,7 +844,7 @@ bool Runner::control(const Mark &here, const std::string &text, std::string &err
     if (!split_control(text, label, length, kind, arg, err))
         return false;
 
-    const char *rest = text.c_str() + arg;
+    const char *rest = text + arg;
     Frame &f = frames.back();
     float v[MAX_ARGS];
     unsigned n;
@@ -821,7 +877,7 @@ bool Runner::control(const Mark &here, const std::string &text, std::string &err
         case CALL: {
             unsigned caller = frames.size() - 1;
             std::string sub;
-            if (!call_line(text, sub, err))
+            if (!call_line(std::string(text), sub, err))
                 return false;
 
             frames[caller].at = here.next; // by index: push may reallocate
@@ -924,11 +980,13 @@ static bool format_value(char *buf, size_t size, float v)
 }
 
 // (MSG, text) as is; (DEBUG, text) and (PRINT, text) with #n and #<name> replaced by their values
-bool Runner::message(const std::string &text, std::string &out, std::string &err)
+bool Runner::message(const char *text, std::string &out, std::string &err)
 {
-    size_t comma = text.find(','), close = text.rfind(')');
-    if (close == std::string::npos || close < comma) close = text.size(); // an unclosed comment runs to the end
-    bool expand = strncasecmp(text.c_str(), "(MSG", 4) != 0;
+    const char *c = strchr(text, ','), *r = strrchr(text, ')');
+    size_t comma = c ? size_t(c - text) : std::string::npos;
+    // an unclosed comment runs to the end
+    size_t close = c != nullptr && r != nullptr && r > c ? size_t(r - text) : strlen(text);
+    bool expand = strncasecmp(text, "(MSG", 4) != 0;
     out.clear();
     for (size_t i = comma + 1; i < close; i++) {
         if (text[i] == ' ' && out.empty()) continue;
@@ -936,7 +994,7 @@ bool Runner::message(const std::string &text, std::string &out, std::string &err
             out += text[i];
             continue;
         }
-        const char *p = text.c_str() + i + 1;
+        const char *p = text + i + 1;
         float v;
         std::string name;
         bool ok;
@@ -957,28 +1015,34 @@ bool Runner::message(const std::string &text, std::string &out, std::string &err
             return false;
         }
         out += buf;
-        i = p - text.c_str() - 1;
+        i = p - text - 1;
     }
     return true;
 }
 
 Runner::Result Runner::step(std::string &out, std::string &err)
 {
-    std::string text;
     while (!frames.empty()) {
         Frame &f = frames.back();
         unsigned at = f.at, next;
-        if (!library.source->line_at(at, text, next)) {
+        size_t size;
+        if (!library.source->line_at(at, line, sizeof(line), size, next)) {
             pop();
             if (at_main())
                 return RETURNED;
 
             continue;
         }
-        trim(text);
+        if (size >= sizeof(line))
+            return fail(err, "line too long");
+
+        const char *text = trim(line, size);
 
         std::string e;
-        bool msg = text.size() > 5 && text[0] == '(' && (strncasecmp(text.c_str() + 1, "MSG,", 4) == 0 || strncasecmp(text.c_str() + 1, "DEBUG,", 6) == 0 || strncasecmp(text.c_str() + 1, "PRINT,", 6) == 0);
+        bool msg = size > 5 && text[0] == '('
+                   && (strncasecmp(text + 1, "MSG,", 4) == 0
+                       || strncasecmp(text + 1, "DEBUG,", 6) == 0
+                       || strncasecmp(text + 1, "PRINT,", 6) == 0);
         if (msg) {
             if (!message(text, out, e))
                 return refused(err, e, false);
@@ -987,11 +1051,11 @@ Runner::Result Runner::step(std::string &out, std::string &err)
             silent_steps = 0;
             return MESSAGE;
         }
-        if (text.empty() || text[0] == ';') {
+        if (size == 0 || text[0] == ';') {
             advance(f, next);
             continue;
         }
-        bool ctl = is_control(text.c_str());
+        bool ctl = is_control(text);
         if ((ctl || text[0] == '#') && ++silent_steps > MAX_SILENT_STEPS) {
             return fail(err, "script does not progress");
         }
@@ -1003,14 +1067,14 @@ Runner::Result Runner::step(std::string &out, std::string &err)
             if (frames.size() < depth && at_main())
                 return RETURNED;
         } else if (text[0] == '#') {
-            if (!gcode::assign(text.c_str(), store, e))
+            if (!gcode::assign(text, store, e))
                 return refused(err, e, true);
 
             advance(f, next);
         } else {
             took(f, at, next);
             gcode::Line words;
-            if (words.parse(text.c_str(), nullptr) && words.words().empty())
+            if (words.parse(text, nullptr) && words.words().empty())
                 continue; // a comment
 
             out = text;

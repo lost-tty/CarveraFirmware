@@ -28,7 +28,7 @@ private:
     static void shell(void *self, const char *name, std::string args, StreamOutput *stream);
 
     struct Pushed { uint16_t crc = 0; TickType_t at = 0; };
-    void push(uint8_t type, Pushed &last, const std::string &text, TickType_t now);
+    void push(uint8_t type, Pushed &last, const char *text, size_t len, TickType_t now);
 
     void push_due()
     {

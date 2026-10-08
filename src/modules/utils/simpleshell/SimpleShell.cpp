@@ -152,10 +152,10 @@ bool SimpleShell::control_char(char c, StreamOutput *stream)
 {
     switch (c) {
         case '?':
-            stream->printf("%s\n", THEKERNEL->get_query_string().c_str());
+            THEKERNEL->send_query(stream, Frame::INFO);
             return true;
         case '*':
-            stream->printf("%s\n", THEKERNEL->get_diagnose_string().c_str());
+            THEKERNEL->send_diagnose(stream, Frame::INFO);
             return true;
         case 'X' - 'A' + 1: // ^X
             machine_task.abort(MANUAL, "stopped");
@@ -808,8 +808,7 @@ void SimpleShell::wlan_command( string parameters, StreamOutput *stream)
 // wlan config
 void SimpleShell::diagnose_command( string parameters, StreamOutput *stream)
 {
-    std::string s = THEKERNEL->get_diagnose_string();
-    stream->send(Frame::DIAG, s.data(), s.size());
+    THEKERNEL->send_diagnose(stream, Frame::DIAG);
 }
 
 // sleep command
@@ -1137,7 +1136,7 @@ void SimpleShell::get_command( string parameters, StreamOutput *stream)
 
     } else if (what == "status") {
         // also ? on serial and usb
-        stream->printf("%s\n", THEKERNEL->get_query_string().c_str());
+        THEKERNEL->send_query(stream, Frame::INFO);
 
     } else if (what == "compensation") {
     	float mpos[3];

@@ -206,8 +206,8 @@ void Robot::load_config()
     // Arm solutions are used to convert positions in millimeters into position in steps for each stepper motor.
     // While for a cartesian arm solution, this is a simple multiplication, in other, less simple cases, there is some serious math to be done.
     // To make adding those solution easier, they have their own, separate object.
-    if (this->arm_solution) delete this->arm_solution;
-    this->arm_solution = new CartesianSolution();
+    static CartesianSolution cartesian;
+    this->arm_solution = &cartesian;
 
     const RobotRootConfigT &rc= robot_config<RobotRootConfigT>(ROOT_GROUP);
     this->feed_rate           = rc.feed_rate;
@@ -238,7 +238,9 @@ void Robot::load_config()
             break; // if any pin is not defined then the axis is not defined (and axis need to be defined in contiguous order)
         }
 
-        StepperMotor *sm = new StepperMotor(pins[0], pins[1], pins[2]);
+        static StepperMotor motors[MAX_ROBOT_ACTUATORS];
+        StepperMotor *sm = &motors[a];
+        sm->setup(pins[0], pins[1], pins[2]);
         // register this motor (NB This must be 0,1,2) of the actuators array
         uint8_t n= register_motor(sm);
         if(n != a) {

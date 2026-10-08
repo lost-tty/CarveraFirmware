@@ -30,6 +30,7 @@
 #include "modules/communication/WirelessProbe.h"
 #include "modules/communication/usb/UsbHost.h"
 #include "modules/communication/ConsoleWatch.h"
+#include "modules/communication/SerialConsole.h"
 #include "checksumm.h"
 #include "ConfigTable.h"
 #include "Robot.h"
@@ -126,6 +127,7 @@ GPIO leds[4] = {
 };
 
 Watchdog watchdog (10000, WDT_RESET);  // 10 seconds default, WDT_RESET
+SerialConsole serial_console(P2_8, P2_9, DEFAULT_SERIAL_BAUD_RATE);
 Kernel kernel;
 Conveyor THECONVEYOR __attribute__((section("AHBSRAM")));   // the block queue: main RAM is full
 Robot THEROBOT;
@@ -214,9 +216,8 @@ void init() {
     THEKERNEL->add_module(&tool_head);
 
     #ifndef NO_TOOLS_SPINDLE
-    SpindleMaker *sm = new SpindleMaker();
-    sm->load_spindle();
-    delete sm;
+    SpindleMaker sm;
+    sm.load_spindle();
     #endif
     #ifndef NO_TOOLS_ZPROBE
     THEKERNEL->add_module(&zprobe);
