@@ -61,6 +61,7 @@
 
 extern HeapRegion_t xHeapRegions[3];
 
+#include <algorithm>
 #include <malloc.h>
 #include <mri.h>
 #include <stdio.h>
@@ -523,6 +524,14 @@ typedef struct A_BLOCK_LINK
     size_t xBlockSize;
 } BlockLink_t;
 
+// sort tasks by id
+static void by_task_number(TaskStatus_t *tasks, UBaseType_t n)
+{
+    std::sort(tasks, tasks + n, [](const TaskStatus_t &a, const TaskStatus_t &b) {
+        return a.xTaskNumber < b.xTaskNumber;
+    });
+}
+
 void SimpleShell::mem_command(string parameters, StreamOutput *stream)
 {
     bool verbose = shift_parameter(parameters).find_first_of("Vv") != string::npos;
@@ -589,6 +598,7 @@ void SimpleShell::mem_command(string parameters, StreamOutput *stream)
         return;
 
     count= uxTaskGetSystemState(tasks, count, NULL);
+    by_task_number(tasks, count);
     for (UBaseType_t i = 0; i < count; i++) {
         stream->printf("%s stack unused at worst: %lu bytes\r\n", tasks[i].pcTaskName,
                        (unsigned long)tasks[i].usStackHighWaterMark * sizeof(StackType_t));
@@ -626,6 +636,7 @@ void SimpleShell::task_command(string parameters, StreamOutput *stream)
     // Get task status information
     uint32_t total= 0;
     UBaseType_t tasksFetched = uxTaskGetSystemState(taskStatusArray, taskCount, &total);
+    by_task_number(taskStatusArray, tasksFetched);
 
     // the share of the CPU each task had since the last `task`: run it once before and once
     // during whatever is slow, and the second answer is about exactly that stretch
