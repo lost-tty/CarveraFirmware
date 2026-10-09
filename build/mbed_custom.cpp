@@ -35,6 +35,7 @@ extern unsigned int     __bss_start__;
 extern unsigned int     __bss_end__;
 extern unsigned int     __StackTop;
 extern unsigned int     __HeapBase;
+extern unsigned int     __AHB_block_start;
 extern unsigned int     __AHB_dyn_start;
 extern unsigned int     __AHB_end;
 extern "C" unsigned int __end__;
@@ -64,6 +65,7 @@ extern "C" void _start(void)
     int mainReturnValue;
 
     memset(&__bss_start__, 0, bssSize);
+    memset(&__AHB_block_start, 0, (int)&__AHB_dyn_start - (int)&__AHB_block_start);
 
     if (__STACK_SIZE) {
         configureStackSizeLimit(__STACK_SIZE);
