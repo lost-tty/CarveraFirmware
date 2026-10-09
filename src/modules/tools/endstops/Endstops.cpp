@@ -110,7 +110,7 @@ bool Endstops::load_old_config()
 {
     for (int i = X_AXIS; i <= Z_AXIS; ++i) { // X_AXIS to Z_AXIS
         const EndstopAxisConfigT &ac = axis_config(i);
-        homing_info_t hinfo;
+        homing_info_t &hinfo = homing_axis[i];
 
         // init homing struct
         hinfo.home_offset = 0;
@@ -125,27 +125,23 @@ bool Endstops::load_old_config()
 
         // motor alarm info
         if (PinSpec::connected(ac.motor_alarm_pin)) {
-        	motor_alarm_info_t *info = new motor_alarm_info_t;
-        	info->pin.from_spec(ac.motor_alarm_pin)->as_input();
-            info->axis = 'X' + i;
-            info->axis_index = i;
-            motor_alarms.push_back(info);
+            motor_alarm_info_t &info = motor_alarms[n_alarms++];
+            info.pin.from_spec(ac.motor_alarm_pin)->as_input();
+            info.axis = 'X' + i;
+            info.axis_index = i;
         }
 
         hinfo.motor_alarm_pin.from_spec(ac.motor_alarm_pin)->as_input();
 
         const uint16_t pins[2] = { ac.min_endstop, ac.max_endstop };
         for (int j = MIN_PIN; j <= MAX_PIN; ++j) {
-            endstop_info_t *info = new endstop_info_t;
+            endstop_info_t *info = &endstops[n_endstops];
             info->pin.from_spec(pins[j])->as_input();
             if (!info->pin.connected()){
                 // no pin defined try next
-                delete info;
                 continue;
             }
-
-            // enter into endstop array
-            endstops.push_back(info);
+            n_endstops++;
 
             // add index to the homing struct if this is the one used for homing
             if((hinfo.home_direction && j == MIN_PIN) || (!hinfo.home_direction && j == MAX_PIN)) hinfo.pin_info= info;
@@ -159,19 +155,15 @@ bool Endstops::load_old_config()
             // limits enabled
             info->limit_enable = ac.limit_enable;
         }
-
-        homing_axis.push_back(hinfo);
     }
 
     // if no pins defined then disable the module
-    if(endstops.empty()) return false;
-
-    homing_axis.shrink_to_fit();
-    endstops.shrink_to_fit();
+    if(n_endstops == 0)
+        return false;
 
     get_global_configs();
     configure();
-    for(auto& a : motor_alarms) alarm_pins.add(a->pin);
+    for (uint8_t k = 0; k < n_alarms; k++) alarm_pins.add(motor_alarms[k].pin);
     arm_limits();
 
     return true;
@@ -186,7 +178,7 @@ void Endstops::get_global_configs()
     string order = g.homing_order;
 
     this->homing_order = 0;
-    if(order.size() >= 3 && order.size() <= homing_axis.size()) {
+    if(order.size() >= 3 && order.size() <= HOMED_AXES) {
         int shift = 0;
         for(auto c : order) {
             char n= toupper(c);
@@ -244,8 +236,8 @@ void Endstops::service()
     check_motor_alarms();
 
     if(status == LIMIT_TRIGGERED) {
-        for(auto& i : endstops) {
-            if(i->limit_enable && i->pin.get()) { limit_clear_ms= 0; return; }
+        for (uint8_t k = 0; k < n_endstops; k++) {
+            if(endstops[k].limit_enable && endstops[k].pin.get()) { limit_clear_ms= 0; return; }
         }
         // every limit has to stay released, not just the one that tripped
         if(limit_clear_ms++ >= LIMIT_RELEASE_MS) {
@@ -262,11 +254,12 @@ void Endstops::service()
 void Endstops::check_motor_alarms()
 {
     if(machine_task.is_halted() || !alarm_pins.any()) return;
-    for(auto& i : motor_alarms) {
-        if(i->pin.get()) {
+    for (uint8_t k = 0; k < n_alarms; k++) {
+        const motor_alarm_info_t &i = motor_alarms[k];
+        if(i.pin.get()) {
             char msg[32];
-            snprintf(msg, sizeof(msg), "%c motor alarm", i->axis);
-            machine_task.halt(MOTOR_ERROR_X + i->axis_index, msg);
+            snprintf(msg, sizeof(msg), "%c motor alarm", i.axis);
+            machine_task.halt(MOTOR_ERROR_X + i.axis_index, msg);
             return;
         }
     }
@@ -277,7 +270,8 @@ void Endstops::arm_limits(const endstop_info_t *approaching)
     StepTicker::Limit l[k_max_actuators * 2];
     uint8_t n= 0;
     uint16_t steps= 0;
-    for(auto& e : endstops) {
+    for (uint8_t k = 0; k < n_endstops; k++) {
+        const endstop_info_t *e= &endstops[k];
         if(!e->limit_enable || e == approaching) continue;
         if(n >= k_max_actuators * 2) break;
         l[n++]= StepTicker::Limit{e->pin, e->axis_index, e->at_end, e->at_max};
@@ -315,7 +309,7 @@ bool Endstops::approach(uint8_t axis, float distance, float rate)
     float delta[k_max_actuators]{0};
     delta[axis]= h.home_direction ? -distance : distance;
 
-    bool ok= THEROBOT.delta_move_watch(delta, rate, homing_axis.size(), approach_watch);
+    bool ok= THEROBOT.delta_move_watch(delta, rate, HOMED_AXES, approach_watch);
     bool hit= approach_watch.hit;
     float steps_per_mm= THEROBOT.motor_steps_per_mm(axis);
     h.past_edge= hit && steps_per_mm != 0 ? (THEROBOT.motor_step(axis) - THEKERNEL->step_ticker.latch().steps[axis]) / steps_per_mm : 0;
@@ -333,7 +327,8 @@ bool Endstops::home_axis(uint8_t axis)
 
     float delta[k_max_actuators]{0};
     delta[axis]= h.home_direction ? h.retract : -h.retract;
-    if(!THEROBOT.delta_move_sync(delta, h.slow_rate, homing_axis.size())) return false;
+    if(!THEROBOT.delta_move_sync(delta, h.slow_rate, HOMED_AXES))
+        return false;
 
     return approach(axis, h.retract * 2, h.slow_rate);
 }
@@ -352,7 +347,6 @@ void Endstops::home(axis_bitmap_t a)
     if(axis_to_home[X_AXIS]) order[n++]= X_AXIS;
     if(axis_to_home[Y_AXIS]) order[n++]= Y_AXIS;
     if(!home_z_first && axis_to_home[Z_AXIS]) order[n++]= Z_AXIS;
-    for (size_t i = A_AXIS; i < homing_axis.size(); ++i) if(axis_to_home[i]) order[n++]= i;
 
     for (uint8_t i = 0; i < n; ++i) {
         if(!home_axis(order[i])) {
@@ -412,7 +406,7 @@ void Endstops::home_axes(axis_bitmap_t haxis)
         // eg 0b0101011001010 would be Y X Z A, 011 010 001 100 101 would be  B A X Y Z
         for (uint32_t m = homing_order; m != 0; m >>= 3) {
             uint32_t a= (m & 0x07)-1; // axis to home
-            if(a < homing_axis.size() && haxis[a]) { // if axis is selected to home
+            if(a < HOMED_AXES && haxis[a]) { // if axis is selected to home
                 axis_bitmap_t bs;
                 bs.set(a);
                 home(bs);
@@ -539,9 +533,6 @@ void Endstops::on_gcode_received(Gcode *argument)
                     if(gcode->has_letter('X')){ THEROBOT.reset_axis_position(gcode->get_value('X'), X_AXIS); homing_axis[X_AXIS].homed= true; }
                     if(gcode->has_letter('Y')){ THEROBOT.reset_axis_position(gcode->get_value('Y'), Y_AXIS); homing_axis[Y_AXIS].homed= true; }
                     if(gcode->has_letter('Z')){ THEROBOT.reset_axis_position(gcode->get_value('Z'), Z_AXIS); homing_axis[Z_AXIS].homed= true; }
-                    if(homing_axis.size() > A_AXIS && homing_axis[A_AXIS].pin_info != nullptr && gcode->has_letter('A')){ THEROBOT.reset_axis_position(gcode->get_value('A'), A_AXIS); homing_axis[A_AXIS].homed= true; }
-                    if(homing_axis.size() > B_AXIS && homing_axis[B_AXIS].pin_info != nullptr && gcode->has_letter('B')){ THEROBOT.reset_axis_position(gcode->get_value('B'), B_AXIS); homing_axis[B_AXIS].homed= true; }
-                    if(homing_axis.size() > C_AXIS && homing_axis[C_AXIS].pin_info != nullptr && gcode->has_letter('C')){ THEROBOT.reset_axis_position(gcode->get_value('C'), C_AXIS); homing_axis[C_AXIS].homed= true; }
                 }
                 break;
 
@@ -562,9 +553,6 @@ void Endstops::on_gcode_received(Gcode *argument)
                     if(gcode->has_letter('X')) homing_axis[X_AXIS].homed= false;
                     if(gcode->has_letter('Y')) homing_axis[Y_AXIS].homed= false;
                     if(gcode->has_letter('Z')) homing_axis[Z_AXIS].homed= false;
-                    if(homing_axis.size() > A_AXIS && gcode->has_letter('A')) homing_axis[A_AXIS].homed= false;
-                    if(homing_axis.size() > B_AXIS && gcode->has_letter('B')) homing_axis[B_AXIS].homed= false;
-                    if(homing_axis.size() > C_AXIS && gcode->has_letter('C')) homing_axis[C_AXIS].homed= false;
                 }
                 break;
 
@@ -594,10 +582,10 @@ void Endstops::report_switches(Gcode *gcode)
         printk("%s:%d ", name.c_str(), h.pin_info->pin.get());
     }
     printk("pins- ");
-    for(auto& p : endstops) {
-        string str(1, p->axis);
-        if(p->limit_enable) str.append("L");
-        printk("(%s)P%d.%d:%d ", str.c_str(), p->pin.port_number, p->pin.pin, p->pin.get());
+    for (uint8_t k = 0; k < n_endstops; k++) {
+        const endstop_info_t &p = endstops[k];
+        printk("(%c%s)P%d.%d:%d ", p.axis, p.limit_enable ? "L" : "", p.pin.port_number, p.pin.pin,
+               p.pin.get());
     }
     printk(" Probe: %d", zprobe.getProbeStatus());
     printk("\n");
@@ -634,8 +622,9 @@ bool Endstops::is_homing() const
 void Endstops::get_endstop_states(char *data) const
 {
     int index = 0;
-    for(auto& i : endstops) {
-        if(index < 6 && i->limit_enable) data[index++] = (char)i->pin.get();
+    for (uint8_t k = 0; k < n_endstops; k++) {
+        if(index < 6 && endstops[k].limit_enable)
+            data[index++] = (char)endstops[k].pin.get();
     }
     data[5] = (char)this->cover_endstop_pin.get();
 }

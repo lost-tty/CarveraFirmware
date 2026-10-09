@@ -44,6 +44,7 @@ class Switch : public Module, public Killable {
         void kill() override;
         void cleanup() override;
         uint16_t get_name() const { return name_checksum; }
+        void set_name(uint16_t name) { name_checksum = name; }
         uint8_t get_subcode() const { return subcode; }
         uint16_t get_on_mcode() const { return mcode_of(on_command); }
         uint16_t get_off_mcode() const { return mcode_of(off_command); }

@@ -18,7 +18,6 @@
 #include <bitset>
 #include <array>
 #include <map>
-#include <vector>
 
 class StepperMotor;
 class Gcode;
@@ -117,14 +116,12 @@ class Endstops : public Module{
             };
         };
 
-        // array of endstops
-        std::vector<endstop_info_t *> endstops;
-
-        // array of motor alarm
-        std::vector<motor_alarm_info_t *> motor_alarms;
-
-        // axis that can be homed, 0,1,2 always there and optionally 3 is A, 4 is B, 5 is C
-        std::vector<homing_info_t> homing_axis;
+        static const uint8_t HOMED_AXES = 3;   // X, Y and Z
+        endstop_info_t endstops[2 * HOMED_AXES];
+        uint8_t n_endstops{0};
+        motor_alarm_info_t motor_alarms[HOMED_AXES];
+        uint8_t n_alarms{0};
+        homing_info_t homing_axis[HOMED_AXES];
 
         // its own byte: the service writes it from the timer task while homing drives the rest
         enum Status : char { NOT_HOMING, HOMING, BACK_OFF_HOME, LIMIT_TRIGGERED };

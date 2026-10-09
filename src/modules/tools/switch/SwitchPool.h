@@ -10,7 +10,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <vector>
 
 #include "libs/McodeRegistry.h"
 
@@ -24,6 +23,7 @@ extern const SwitchConfigT &switch_light_config();
 
 class SwitchPool{
     public:
+        static const uint8_t MAX_SWITCHES = 8;   // the names in SwitchConfig.h
         void load_tools();
 
         static Switch *find(uint16_t name);
@@ -36,10 +36,11 @@ class SwitchPool{
         void claim(uint16_t code, uint8_t subcode);
 
         // one slot per code spelling a switch answers to, on and off counted apart
-        std::vector<McodeRegistry::Mcode> codes;
+        McodeRegistry::Mcode codes[2 * MAX_SWITCHES];
         size_t used= 0;
 
-        static std::vector<Switch *> switches;
+        static Switch switches[MAX_SWITCHES];
+        static uint8_t n_switches;
 };
 
 #endif // SWITCHPOOL_H

@@ -22,6 +22,7 @@ using namespace std;
 CONFIG_KEYS(switch_config_keys, SwitchConfigT, SWITCH_CONFIG);
 
 static const int switch_count = sizeof(switch_names) / sizeof(switch_names[0]) - 1;
+static_assert(switch_count <= SwitchPool::MAX_SWITCHES, "every named switch has a slot");
 
 #define CMDS(on, off, pin) \
     CFG_SET(SwitchConfigT, input_on_command, on), \
@@ -85,12 +86,14 @@ const SwitchConfigT &switch_light_config()
     return ConfigTable::config<SwitchConfigT>(&switch_pool_config_groups[2]);
 }
 
-std::vector<Switch *> SwitchPool::switches;
+Switch SwitchPool::switches[SwitchPool::MAX_SWITCHES];
+uint8_t SwitchPool::n_switches= 0;
 
 Switch *SwitchPool::find(uint16_t name)
 {
-    for(Switch *s : switches) {
-        if(s->get_name() == name) return s;
+    for (uint8_t i = 0; i < n_switches; i++) {
+        if(switches[i].get_name() == name)
+            return &switches[i];
     }
     return nullptr;
 }
@@ -122,7 +125,8 @@ bool SwitchPool::set_state(uint16_t name, bool on, float value)
 // the same code may be one switch's on command and another's off command
 void SwitchPool::run_switch_gcode(Gcode *gcode)
 {
-    for(Switch *s : switches) {
+    for (uint8_t i = 0; i < n_switches; i++) {
+        Switch *s= &switches[i];
         if(s->get_subcode() != gcode->subcode()) continue;
         if(s->get_on_mcode() == gcode->m()) s->on_gcode(gcode);
         else if(s->get_off_mcode() == gcode->m()) s->off_gcode(gcode);
@@ -144,18 +148,18 @@ void SwitchPool::load_tools()
     for (int i = 0; i < switch_count; i++) {
         const SwitchConfigT &cfg = ConfigTable::config<SwitchConfigT>(&switch_pool_config_groups[i]);
         if (!cfg.enable) continue;
-        Switch *controller = new Switch(get_checksum(switch_names[i]));
-        switches.push_back(controller);
+        Switch *controller = &switches[n_switches++];
+        controller->set_name(get_checksum(switch_names[i]));
         THEKERNEL->add_module(controller);
         controller->load_config(cfg);
     }
 
-    // the registry holds the address of each slot, so the vector must never grow again
-    if(!codes.empty()) return;
-    codes.resize(switches.size() * 2);
-    for(Switch *s : switches) {
-        claim(s->get_on_mcode(), s->get_subcode());
-        claim(s->get_off_mcode(), s->get_subcode());
+    // the registry holds the address of each slot, so they are claimed once
+    if(used != 0)
+        return;
+    for (uint8_t i = 0; i < n_switches; i++) {
+        claim(switches[i].get_on_mcode(), switches[i].get_subcode());
+        claim(switches[i].get_off_mcode(), switches[i].get_subcode());
     }
 }
 
