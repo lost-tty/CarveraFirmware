@@ -140,7 +140,7 @@ Player player;
 WirelessProbe wireless_probe;
 MainButton mainbutton;
 ATCHandler atc_handler;
-Program program;
+Program __attribute__((section("AHBSRAM"))) program;
 extern const char _binary_macros_cpio_start[], _binary_macros_cpio_end[];
 MacroFS macro_fs(_binary_macros_cpio_start, _binary_macros_cpio_end);
 Endstops endstops;
