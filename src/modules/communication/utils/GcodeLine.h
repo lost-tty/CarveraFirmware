@@ -13,37 +13,25 @@ struct Word {
     float value;
 };
 
+// The words of one line, at most MAX of them: a longer line is refused.
 class Words {
 public:
-    static const size_t INLINE = 8;
-    Words() {}
-    Words(const Words &o) { assign(o.begin(), o.size()); }
-    Words(Words &&o) { take(o); }
-    Words &operator=(const Words &o) { if (this != &o) assign(o.begin(), o.size()); return *this; }
-    Words &operator=(Words &&o) { if (this != &o) { delete[] heap; take(o); } return *this; }
-    ~Words() { delete[] heap; }
+    static const size_t MAX = 16;
 
     void clear() { n = 0; }
-    void reserve(size_t want);
-    void push_back(const Word &w);
+    bool push_back(const Word &w);   // false: full
     size_t size() const { return n; }
     bool empty() const { return n == 0; }
-    const Word &operator[](size_t i) const { return data()[i]; }
-    Word &operator[](size_t i) { return data()[i]; }
-    const Word *begin() const { return data(); }
-    const Word *end() const { return data() + n; }
-    Word *begin() { return data(); }
-    Word *end() { return data() + n; }
+    const Word &operator[](size_t i) const { return fixed[i]; }
+    Word &operator[](size_t i) { return fixed[i]; }
+    const Word *begin() const { return fixed; }
+    const Word *end() const { return fixed + n; }
+    Word *begin() { return fixed; }
+    Word *end() { return fixed + n; }
 
 private:
-    const Word *data() const { return heap != nullptr ? heap : fixed; }
-    Word *data() { return heap != nullptr ? heap : fixed; }
-    void assign(const Word *from, size_t count);
-    void take(Words &o);
-
-    Word *heap = nullptr;
-    size_t n = 0, capacity = INLINE;
-    Word fixed[INLINE];
+    size_t n = 0;
+    Word fixed[MAX];
 };
 
 class ParamStore {
@@ -67,7 +55,9 @@ bool eval(const char *&p, float &out, const ParamStore *params, std::string &err
 bool operand(const char *&p, float &out, const ParamStore *params, std::string &err);
 
 // reads a #<name> at p (p on '<'), returns false if malformed
-bool named_param(const char *&p, std::string &name, std::string &err);
+static const size_t MAX_PARAM_NAME = 24;   // of a #<name>
+// p at the <, lowercased into name; past the > on return
+bool named_param(const char *&p, char *name, size_t room, std::string &err);
 
 // "#n = expr", "#<name> = expr" or "#[expr] = expr" with p on the '#'; a trailing comment is allowed
 bool assign(const char *p, ParamStore &store, std::string &err);

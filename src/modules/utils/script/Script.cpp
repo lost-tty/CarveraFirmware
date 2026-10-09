@@ -274,8 +274,10 @@ static bool split_control(const char *s, const char *&label, size_t &length, Kin
 {
     const char *p = s + 1;
     if (*p == '<') {
-        std::string name;
-        if (!gcode::named_param(p, name, err)) return false; // validates; p is past the >
+        char name[gcode::MAX_PARAM_NAME];
+        if (!gcode::named_param(p, name, sizeof(name), err))
+            return false;   // validates; p is past the >
+
         label = s + 2;
         length = p - label - 1;
     } else {
@@ -1017,11 +1019,13 @@ bool Runner::message(const char *text, std::string &out, std::string &err)
         }
         const char *p = text + i + 1;
         float v;
-        std::string name;
+        char name[gcode::MAX_PARAM_NAME];
         bool ok;
         if (*p == '<') {
-            ok = gcode::named_param(p, name, err) && store.get_named(name.c_str(), v);
-            if (!ok && err.empty()) err = "no value for parameter #<" + name + ">";
+            ok = gcode::named_param(p, name, sizeof(name), err) && store.get_named(name, v);
+            if (!ok && err.empty())
+                err = std::string("no value for parameter #<") + name + ">";
+
         } else {
             char *end;
             long n = strtol(p, &end, 10);

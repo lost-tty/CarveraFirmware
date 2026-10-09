@@ -10,40 +10,13 @@
 
 namespace gcode {
 
-void Words::reserve(size_t want)
+bool Words::push_back(const Word &w)
 {
-    if (want <= capacity) return;
-    Word *bigger = new Word[want];
-    std::copy(data(), data() + n, bigger);
-    delete[] heap;
-    heap = bigger;
-    capacity = want;
-}
+    if (n == MAX)
+        return false;
 
-void Words::push_back(const Word &w)
-{
-    if (n == capacity) reserve(capacity * 2);
-    data()[n++] = w;
-}
-
-void Words::assign(const Word *from, size_t count)
-{
-    n = 0;
-    reserve(count);
-    std::copy(from, from + count, data());
-    n = count;
-}
-
-// steal a heap buffer, copy an inline one: either way o is left empty
-void Words::take(Words &o)
-{
-    heap = o.heap;
-    n = o.n;
-    capacity = o.capacity;
-    if (heap == nullptr) std::copy(o.fixed, o.fixed + n, fixed);
-    o.heap = nullptr;
-    o.n = 0;
-    o.capacity = INLINE;
+    fixed[n++] = w;
+    return true;
 }
 
 
@@ -89,18 +62,25 @@ static bool is_alpha(char c)
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
 }
 
-bool named_param(const char *&p, std::string &name, std::string &err)
+bool named_param(const char *&p, char *name, size_t room, std::string &err)
 {
     if (*p++ != '<') {
         err = "bad parameter name";
         return false;
     }
-    name.clear();
+    size_t n = 0;
     while (*p && *p != '>') {
-        if (*p != ' ') name += tolower((unsigned char)*p);
+        if (*p != ' ') {
+            if (n + 1 >= room) {
+                err = "parameter name too long";
+                return false;
+            }
+            name[n++] = tolower((unsigned char)*p);
+        }
         p++;
     }
-    if (*p != '>' || name.empty()) {
+    name[n] = '\0';
+    if (*p != '>' || n == 0) {
         err = "bad parameter name";
         return false;
     }
@@ -133,19 +113,21 @@ static bool function(const char *name, const char *&p, float &out, const ParamSt
     if (strcasecmp(name, "EXISTS") == 0) {
         p++;
         skip_space(p);
-        std::string pname;
+        char pname[MAX_PARAM_NAME];
         if (*p != '#' || p[1] != '<') {
             err = "EXISTS needs #<name>";
             return false;
         }
         p++;
-        if (!named_param(p, pname, err)) return false;
+        if (!named_param(p, pname, sizeof(pname), err))
+            return false;
+
         skip_space(p);
         if (*p++ != ']') {
             err = "missing ]";
             return false;
         }
-        out = params != nullptr && params->has_named(pname.c_str()) ? 1 : 0;
+        out = params != nullptr && params->has_named(pname) ? 1 : 0;
         return true;
     }
     float a;
@@ -192,10 +174,21 @@ static bool primary(const char *&p, float &out, const ParamStore *params, std::s
     if (*p == '#') {
         p++;
         if (*p == '<') {
-            std::string name;
-            if (!named_param(p, name, err)) return false;
-            if (params == nullptr || !params->get_named(name.c_str(), out)) {
-                err = "no value for parameter #<" + name + ">";
+            char name[MAX_PARAM_NAME];
+            if (!named_param(p, name, sizeof(name), err))
+                return false;
+
+            if (params == nullptr) {
+                err = "no parameters";
+                return false;
+            }
+            if (!params->get_named(name, out)) {
+                // a refused read is tried again
+                if (params->behind())
+                    err = "not caught up";
+                else
+                    err = std::string("no value for parameter #<") + name + ">";
+
                 return false;
             }
             return true;
@@ -206,7 +199,15 @@ static bool primary(const char *&p, float &out, const ParamStore *params, std::s
             err = "bad parameter number";
             return false;
         }
-        if (params == nullptr || !params->get((int)n, out)) {
+        if (params == nullptr) {
+            err = "no parameters";
+            return false;
+        }
+        if (!params->get((int)n, out)) {
+            if (params->behind()) {
+                err = "not caught up";
+                return false;
+            }
             char buf[32];
             snprintf(buf, sizeof(buf), "no value for parameter #%d", (int)n);
             err = buf;
@@ -308,10 +309,12 @@ bool assign(const char *p, ParamStore &store, std::string &err)
         err = "expected #";
         return false;
     }
-    std::string name;
+    char name[MAX_PARAM_NAME] = "";
     float index = 0;
     if (*p == '<') {
-        if (!named_param(p, name, err)) return false;
+        if (!named_param(p, name, sizeof(name), err))
+            return false;
+
     } else if (!unary(p, index, &store, err, 1) || index < 0 || index != (int)index) {
         if (err.empty()) err = "bad parameter number";
         return false;
@@ -329,7 +332,7 @@ bool assign(const char *p, ParamStore &store, std::string &err)
         return false;
     }
     err.clear();
-    bool ok = name.empty() ? store.set((int)index, v) : store.set_named(name.c_str(), v, err);
+    bool ok = name[0] == '\0' ? store.set((int)index, v) : store.set_named(name, v, err);
     if (!ok && err.empty()) err = "parameter is read-only";
     return ok;
 }
@@ -416,7 +419,10 @@ bool Line::parse(const char *p, const ParamStore *params)
                 }
             }
         }
-        list.push_back(w);
+        if (!list.push_back(w)) {
+            err = "too many words";
+            return false;
+        }
     }
 }
 
