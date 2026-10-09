@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <cstdio>
 #include "StreamOutput.h"
-#include "quicklz.h"
 #include "md5.h"
 #include "UploadSink.h"
 #include "DownloadFrame.h"
@@ -32,7 +31,10 @@ public:
     bool done() const { return phase == IDLE; }
     bool sending() const { return framing && frame.busy; }
     // a step of hashing or unpacking (or its try for xbuff) is due at once
-    bool working() const { return phase == DOWN_HASH || phase == UP_UNPACK; }
+    bool working() const
+    {
+        return phase == DOWN_HASH || phase == UP_UNPACK || phase == UP_HASH;
+    }
 
     StreamOutput* const stream;
     const std::string filename;
@@ -42,7 +44,8 @@ private:
     enum Phase : uint8_t {
         IDLE,
         UP_MD5, UP_VIEW, UP_DATA,        // the client's md5, its file's view, its data
-        UP_UNPACK,                       // a .lz unpacked, a block per turn with xbuff
+        UP_UNPACK,                       // a .lz unpacked, a block per turn in the shared buffer
+        UP_HASH,                         // the file hashed, the sink's md5 having gone off
         DOWN_HASH, DOWN_WAIT,            // the file hashed, then the client's requests
     };
 
@@ -53,6 +56,7 @@ private:
     void up_poll();
     void up_frame(uint8_t type, const uint8_t* p, uint16_t plen);
     void last_packet();
+    void up_verified();
     bool start_unpack();
     void unpack_step();
     void unpack_finish(bool ok);
@@ -104,11 +108,11 @@ private:
     // a .lz upload's unpacking
     FILE* f_in = nullptr;
     FILE* f_out = nullptr;
-    qlz_state_decompress qlz;
     uint32_t unpack_off = 0, packed_size = 0, block_num = 0;
     uint16_t sum16 = 0;
 
     static constexpr const char *PART_SUFFIX = ".part";
+    static const size_t   BLOCK_HEAD      = 4;      // a .lz block's big-endian length
     static const uint32_t IDLE_TIMEOUT_MS = 500;    // a phase's silence before asking again
     static const int      MAX_RETRIES     = 20;     // asks before giving up (10 s idle)
     static const size_t   DOWNLOAD_CHUNK  = 4000;   // data bytes per FILE_DATA frame we send

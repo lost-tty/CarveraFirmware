@@ -1,14 +1,16 @@
 #include "Transfer.h"
 #include "FileTransfer.h"
+#include "Qlz.h"
 #include "libs/Frame.h"
 #include "libs/Kernel.h"
 #include "utils.h"
-#include "mbed.h"
+#include "us_ticker_api.h"
 #include "Program.h"
 
 #include <cstdarg>
 #include <cstring>
 #include <new>
+#include <unistd.h>
 
 using Frame::be32;
 
@@ -84,6 +86,7 @@ void Transfer::service()
             break;
 
         case DOWN_HASH:
+        case UP_HASH:
             hash_step();
             break;
 
@@ -168,6 +171,7 @@ void Transfer::start_upload()
 // the data frames itself.
 void Transfer::up_poll()
 {
+    sink.service();
     uint8_t type;
     uint8_t frame[UploadSink::SMALL_MAX];
     uint16_t len;
@@ -242,9 +246,11 @@ void Transfer::last_packet()
 {
     // the data is in: nothing more reaches the sink, and what it wrote is the file
     stream->detach_sink();
+    owner.shared.give(&sink);
     file_size = sink.size();
     // a .lz is hashed as it unpacks
-    if (!is_lz)
+    bool hashed = sink.md5_valid();
+    if (!is_lz && hashed)
         strcpy(file_md5, sink.md5_hex().c_str());
 
     fclose(fd);
@@ -256,6 +262,21 @@ void Transfer::last_packet()
         enter(UP_UNPACK);
         return;
     }
+    if (!hashed) {
+        fd = fopen(datafile.c_str(), "rb");
+        if (fd == nullptr) {
+            cancel("Error: file read error\r\n");
+            return;
+        }
+        setvbuf(fd, nullptr, _IONBF, 0);
+        enter(UP_HASH);
+        return;
+    }
+    up_verified();
+}
+
+void Transfer::up_verified()
+{
     if (strcmp(client_md5, file_md5) != 0) {
         cancel("Error: MD5 verification failed\r\n");
         return;
@@ -268,7 +289,7 @@ void Transfer::last_packet()
 bool Transfer::start_unpack()
 {
     packed_size = file_size;
-    if (packed_size < BLOCK_HEADER_SIZE + 2) {
+    if (packed_size < BLOCK_HEAD + 2) {
         stream->printf("Error: decompression failed\r\n");
         finish(false, true);
         return false;
@@ -280,7 +301,8 @@ bool Transfer::start_unpack()
         unpack_finish(false);
         return false;
     }
-    memset(&qlz, 0x00, sizeof(qlz));
+    setvbuf(f_in, nullptr, _IONBF, 0);
+    setvbuf(f_out, nullptr, _IONBF, 0);
     unpack_off = 0;
     block_num = 0;
     sum16 = 0;
@@ -289,17 +311,17 @@ bool Transfer::start_unpack()
 
 void Transfer::unpack_step()
 {
-    // xbuff is held for one block, so an upload's frame can take it in between
+    // the shared buffer is held for one block
     if (!owner.shared.take(this))
         return;
 
     if (f_in == nullptr && !start_unpack())
         return;
 
-    uint8_t hdr[BLOCK_HEADER_SIZE];
-    uint8_t tail[2];
+    int in = fileno(f_in);
+    uint8_t hdr[BLOCK_HEAD];
     if (unpack_off >= packed_size - 2) {
-        if (fread(tail, 1, 2, f_in) != 2 || sum16 != ((tail[0] << 8) + tail[1])) {
+        if (::read(in, hdr, 2) != 2 || sum16 != ((hdr[0] << 8) + hdr[1])) {
             unpack_finish(false);
             return;
         }
@@ -308,45 +330,41 @@ void Transfer::unpack_step()
         return;
     }
 
-    if (fread(hdr, 1, BLOCK_HEADER_SIZE, f_in) != BLOCK_HEADER_SIZE) {
+    if (::read(in, hdr, BLOCK_HEAD) != (int)BLOCK_HEAD) {
         unpack_finish(false);
         return;
     }
     uint32_t block_size = be32(hdr);
-    if (!block_size || block_size > FileTransfer::XBUFF_SIZE
-        || fread(owner.xbuff, 1, block_size, f_in) != block_size) {
-        unpack_finish(false);
-        return;
-    }
-    // qlz_decompress reads and writes what the block's own header claims
-    if (qlz_size_compressed((const char*)owner.xbuff) > block_size
-        || qlz_size_decompressed((const char*)owner.xbuff) > DCOMPRESS_BUFFER_SIZE) {
+    uint32_t rest = packed_size - 2 - unpack_off;
+    if (block_size == 0 || block_size > rest || rest - block_size < BLOCK_HEAD) {
         unpack_finish(false);
         return;
     }
 
-    uint32_t out = qlz_decompress((const char*)owner.xbuff, owner.lzbuff, &qlz);
-    if (!out) {
+    uint8_t* out = owner.shared.data;
+    size_t n = qlz_unpack_block(in, block_size, out, owner.shared.size);
+    if (n == 0) {
         unpack_finish(false);
         return;
     }
-    for (uint32_t j = 0; j < out; j++)
-        sum16 += owner.lzbuff[j];
+    for (size_t j = 0; j < n; j++)
+        sum16 += out[j];
 
-    md5.update(owner.lzbuff, out);
-    if (fwrite(owner.lzbuff, 1, out, f_out) != out) {
+    md5.update(out, n);
+    if (::write(fileno(f_out), out, n) != (int)n) {
         unpack_finish(false);
         return;
     }
 
     block_num++;
     stream->printf("#Info: decompart = %lu\r\n", (unsigned long)block_num);
-    unpack_off += BLOCK_HEADER_SIZE + block_size;
+    unpack_off += BLOCK_HEAD + block_size;
     owner.shared.give(this);
 }
 
 void Transfer::unpack_finish(bool ok)
 {
+    owner.shared.give(this);
     if (f_in != nullptr) {
         fclose(f_in);
         f_in = nullptr;
@@ -430,7 +448,10 @@ void Transfer::hash_step()
     strcpy(file_md5, md5.finalize().hexdigest().c_str());
     fclose(fd);
     fd = nullptr;
-    open_send_file();
+    if (is_download)
+        open_send_file();
+    else
+        up_verified();
 }
 
 void Transfer::open_send_file()

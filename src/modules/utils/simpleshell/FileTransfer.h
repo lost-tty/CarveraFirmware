@@ -5,7 +5,6 @@
 #include <string>
 #include <cstdint>
 #include "StreamOutput.h"
-#include "quicklz.h"
 #include "libs/SharedBuffer.h"
 #include "libs/SoftTimer.h"
 #include "md5.h"
@@ -31,14 +30,13 @@ public:
     // a download's request, from its stream's console decoder; false: not ours
     bool take_frame(StreamOutput* s, uint8_t type, const uint8_t* p, uint16_t len);
 
-    static const size_t XBUFF_SIZE = COMPRESS_BUFFER_SIZE + BUFFER_PADDING;
-    // holds one unpacked block, or one upload data frame until its CRC is checked; the card
-    // then writes the frame in one multi-block write instead of sector by sector
-    unsigned char xbuff[XBUFF_SIZE + DCOMPRESS_BUFFER_SIZE];
-    unsigned char* const lzbuff = xbuff + XBUFF_SIZE;
+    // an upload's data, in two halves: one goes to the card while the other fills; a frame
+    // (MakeraStudio's 4096-byte packet) is at most both. Or one unpacked .lz block.
+    static const size_t XBUFF_SIZE = 4096;
+    unsigned char xbuff[XBUFF_SIZE];
     SharedBuffer shared{xbuff, sizeof(xbuff)};
 
-    // The next piece of f into md5: 8 KB through xbuff while no one else holds it, else 512
+    // The next piece of f into md5: 4 KB through xbuff while no one else holds it, else 512
     // bytes. Bytes hashed, 0 at the end, < 0 on a read error.
     int hash_piece(FILE* f, MD5& md5, const void* who);
 
