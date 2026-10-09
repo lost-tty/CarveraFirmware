@@ -32,7 +32,7 @@ uint32_t us_ticker_read(void);
 #define configIDLE_SHOULD_YIELD         0
 #define configUSE_CO_ROUTINES           0
 #define configUSE_MUTEXES               1
-#define configUSE_RECURSIVE_MUTEXES     0
+#define configUSE_RECURSIVE_MUTEXES     1
 #define configCHECK_FOR_STACK_OVERFLOW  2
 
 #define configSAVED_PC(top)             ((unsigned long)(top)[14])

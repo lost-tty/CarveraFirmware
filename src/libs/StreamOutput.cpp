@@ -2,9 +2,10 @@
 #include "Frame.h"
 #include "FreeRTOS.h"
 #include "semphr.h"
+#include <new>
 
 static StaticSemaphore_t output_lock_store;
-static SemaphoreHandle_t output_lock = xSemaphoreCreateMutexStatic(&output_lock_store);
+static SemaphoreHandle_t output_lock = xSemaphoreCreateRecursiveMutexStatic(&output_lock_store);
 
 static StaticSemaphore_t broadcast_lock_store;
 static SemaphoreHandle_t broadcast_lock = xSemaphoreCreateMutexStatic(&broadcast_lock_store);
@@ -16,12 +17,12 @@ void StreamOutput::set_cwd(const std::string &path) { shared_cwd = path; }
 
 static void lock_output()
 {
-    xSemaphoreTake(output_lock, portMAX_DELAY);
+    xSemaphoreTakeRecursive(output_lock, portMAX_DELAY);
 }
 
 static void unlock_output()
 {
-    xSemaphoreGive(output_lock);
+    xSemaphoreGiveRecursive(output_lock);
 }
 
 void StreamOutput::console_lock() { lock_output(); }
@@ -31,7 +32,7 @@ void StreamOutput::lock_broadcast() { xSemaphoreTake(broadcast_lock, portMAX_DEL
 void StreamOutput::unlock_broadcast() { xSemaphoreGive(broadcast_lock); }
 
 // longer payloads are split into several frames of the same type
-static const size_t MAX_FRAME_PAYLOAD = 512;
+static const size_t MAX_FRAME_PAYLOAD = 256;   // with its framing, fits the wifi ring twice
 static uint8_t frame_buf[MAX_FRAME_PAYLOAD + Frame::OVERHEAD];
 
 // the gathered text sits at the payload offset of frame_buf, so encode() needs no copy
@@ -125,25 +126,30 @@ int StreamOutput::printf(const char *format, ...)
     return result;
 }
 
+// A message that fits a frame costs no heap: one static buffer, held under the output lock
+// through send(). A longer one takes a heap buffer, truncated only when there is none.
 int StreamOutput::vprintf(const char *format, va_list args)
 {
-    char b[64];
-    char *buffer;
-
-    int size = vsnprintf(b, sizeof(b), format, args) + 1; // +1 for the terminating \0
-
-    if (size <= static_cast<int>(sizeof(b))) {
-        buffer = b;
-    } else {
-        buffer = new char[size];
-        vsnprintf(buffer, size, format, args);
+    static char text[MAX_FRAME_PAYLOAD + 1];
+    va_list again;
+    va_copy(again, args);
+    lock_output();
+    int size = vsnprintf(text, sizeof(text), format, args);
+    char *buffer = text;
+    if (size >= (int)sizeof(text)) {
+        buffer = new (std::nothrow) char[size + 1];
+        if (buffer == nullptr) {
+            buffer = text;
+            size = sizeof(text) - 1;
+        } else {
+            vsnprintf(buffer, size + 1, format, again);
+        }
     }
-
-    send(Frame::INFO, buffer, size - 1);
-
-    if (buffer != b) {
+    send(Frame::INFO, buffer, size);
+    unlock_output();
+    va_end(again);
+    if (buffer != text)
         delete[] buffer;
-    }
 
-    return size - 1;
+    return size;
 }
