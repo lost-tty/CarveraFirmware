@@ -142,7 +142,9 @@ OBJECTS += $(patsubst $(TINYUSB_DIR)/%.c,$(OUTDIR)/tinyusb/%.o,$(TINYUSB_SRC))
 DEPFILES = $(patsubst %.o,%.d,$(OBJECTS))
 
 # Linker script to be used.  Indicates what code should be placed where in memory.
-LSCRIPT=$(MBED_DIR)/$(DEVICE)/GCC_ARM/$(DEVICE).ld
+# the linker script is generated per build: build/place.py packs the statics over the banks
+LSCRIPT=$(OUTDIR)/placed.ld
+PLACE_DEPS=$(BUILD_DIR)/LPC1768.ld.in $(BUILD_DIR)/place.py $(BUILD_DIR)/place.hot
 
 # Location of external library and header dependencies.
 MBED_DIR = $(BUILD_DIR)/../mbed/drop
@@ -273,7 +275,7 @@ endef
 endif
 
 #########################################################################
-.PHONY: all clean size
+.PHONY: all clean size placement
 
 all:: $(OUTDIR)/$(PROJECT).hex $(OUTDIR)/$(PROJECT).bin $(OUTDIR)/$(PROJECT).disasm size
 
@@ -291,6 +293,21 @@ $(OUTDIR)/$(PROJECT).disasm: $(OUTDIR)/$(PROJECT).elf
 	@echo Extracting disassembly to $@
 	$(Q) $(MKDIR) $(call convert-slash,$(dir $@)) $(QUIET)
 	$(Q) $(OBJDUMP) -d -f -M reg-names-std --demangle $< >$@
+
+# a probe link on the template, with main RAM made large enough for everything, shows what
+# the linker keeps; the placement is made from that
+LDFLAGS_PROBE=$(subst -T$(LSCRIPT),-T$(OUTDIR)/probe.ld,$(subst -Map=$(OUTDIR)/$(PROJECT).map,-Map=$(OUTDIR)/probe.map,$(LDFLAGS)))
+$(OUTDIR)/probe.ld: $(BUILD_DIR)/LPC1768.ld.in
+	$(Q) sed 's/LENGTH = (32K - 0xC8)/LENGTH = (512K - 0xC8)/' $< > $@
+$(OUTDIR)/probe.map: $(OBJECTS) $(OUTDIR)/probe.ld
+	$(Q) $(LD) $(LDFLAGS_PROBE) $(OBJECTS) $(LIBS) -o $(OUTDIR)/probe.elf
+
+$(LSCRIPT): $(OUTDIR)/probe.map $(PLACE_DEPS)
+	$(Q) python3 $(BUILD_DIR)/place.py --template $(BUILD_DIR)/LPC1768.ld.in --hot $(BUILD_DIR)/place.hot --map $(OUTDIR)/probe.map --out $@ --table $(OUTDIR)/placement.txt $(OBJECTS)
+
+# the table of what sits in which bank, as the last link placed it
+placement: $(LSCRIPT)
+	@cat $(OUTDIR)/placement.txt
 
 $(OUTDIR)/$(PROJECT).elf: $(LSCRIPT) $(OBJECTS)
 	@echo Linking $@

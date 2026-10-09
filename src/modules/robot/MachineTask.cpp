@@ -22,7 +22,7 @@ uint8_t Profile::used= 0;
 
 MachineTask machine_task;
 // in AHB RAM beside the main loop's: main RAM is full
-StackType_t MachineTask::stack[MachineTask::k_stack_words] __attribute__((section("AHBSRAM")));
+StackType_t MachineTask::stack[MachineTask::k_stack_words];
 
 void MachineTask::start()
 {

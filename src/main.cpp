@@ -117,7 +117,7 @@ void vApplicationGetTimerTaskMemory( StaticTask_t **ppxTimerTaskTCBBuffer,
 SDFileSystem sd (P0_18, P0_17, P0_15, P0_16, 12000000);
 
 // in the AHB SRAM, for DMA
-SDFAT mounter __attribute__((section("AHBSRAM"))) ("sd", &sd);
+SDFAT mounter("sd", &sd);
 
 GPIO leds[4] = {
     GPIO(P4_29),
@@ -129,18 +129,18 @@ GPIO leds[4] = {
 Watchdog watchdog (10000, WDT_RESET);  // 10 seconds default, WDT_RESET
 SerialConsole serial_console(P2_8, P2_9, DEFAULT_SERIAL_BAUD_RATE);
 Kernel kernel;
-Conveyor THECONVEYOR __attribute__((section("AHBSRAM")));   // the block queue: main RAM is full
+Conveyor THECONVEYOR;
 Robot THEROBOT;
 GcodeDispatch gcode_dispatch;
-SimpleShell simpleshell __attribute__((section("AHBSRAM")));
-WifiProvider wifi_provider __attribute__((section("AHBSRAM")));
+SimpleShell simpleshell;
+WifiProvider wifi_provider;
 WebServer web_server (&wifi_provider);
 
 Player player;
 WirelessProbe wireless_probe;
 MainButton mainbutton;
 ATCHandler atc_handler;
-Program __attribute__((section("AHBSRAM"))) program;
+Program program;
 extern const char _binary_macros_cpio_start[], _binary_macros_cpio_end[];
 MacroFS macro_fs(_binary_macros_cpio_start, _binary_macros_cpio_end);
 Endstops endstops;
@@ -308,7 +308,7 @@ void vTaskMainLoop(void *pvParameters) {
 #define MAINLOOP_STACK_SIZE 768
 #endif
 
-StackType_t mainLoopStackBuffer[MAINLOOP_STACK_SIZE] __attribute__((section("AHBSRAM")));
+StackType_t mainLoopStackBuffer[MAINLOOP_STACK_SIZE];
 StaticTask_t mainLoopTaskBuffer;
 
 int main() {

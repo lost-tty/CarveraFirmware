@@ -94,6 +94,10 @@ $(CLEAN_DEVICES): %.clean:
 	@echo Cleaning up for device $*
 	@$(MAKE) -f $(BUILD_DIR)/$*.mk clean
 
+# what sits in which RAM bank, as the last link placed it
+placement:
+	@$(MAKE) -f $(BUILD_DIR)/lpc1768.mk placement
+
 ifdef LPC_DEPLOY
 deploy deploy-lpc1768:
 	@echo Deploying to target.

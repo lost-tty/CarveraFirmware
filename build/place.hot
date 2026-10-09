@@ -1,0 +1,12 @@
+# .bss sections that stay in main RAM whatever their size: the motion path and what the ISRs touch.
+# One glob per line, matched against the input section's name.
+.bss.THEROBOT
+.bss.*step_stream*
+.bss.machine_task
+.bss.*curves*
+.bss.*memo*
+.bss.*leg*
+.bss.*cut_at_junction*
+.bss.gcode_dispatch
+.bss.kernel
+.bss.*frame_buf*

@@ -36,8 +36,6 @@ namespace {
         }
     }
 
-    // all of it in the AHB SRAM: the main RAM has no room to spare
-    #define AHB __attribute__((section("AHBSRAM")))
     // Worst case, from the image's call graph: a download's frame read as it goes out between
     // two receives, 464 bytes to the read of its chunk (run -> receive -> send_requested ->
     // send_peer -> send_locked -> the driver's send -> DownloadFrame::read), then 632 through
@@ -47,10 +45,9 @@ namespace {
     // frame, + 32 for a context switch, + 16 for the overflow check's pattern = 1176, with 232
     // bytes on top. The task never calls printk: its depth is open-ended.
     const uint16_t k_stack_words = 352;
-    StackType_t task_stack[k_stack_words] AHB;
-    StaticTask_t task_store AHB;
-    WifiRxBuf rx_buf AHB;
-    #undef AHB
+    StackType_t task_stack[k_stack_words];
+    StaticTask_t task_store;
+    WifiRxBuf rx_buf;
 
     // The buffer's contents and rx_ready pass between the task and the main loop: neither
     // side's accesses to the one may move past its write of the other.
