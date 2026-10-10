@@ -46,12 +46,19 @@ void initHeapRegions() {
     xHeapRegions[0].pucStartAddress = (uint8_t*)&__HeapBase;
     xHeapRegions[0].xSizeInBytes = (uintptr_t)&__StackTop - (uintptr_t)&__HeapBase - __STACK_SIZE - 32;
 
-    xHeapRegions[1].pucStartAddress = (uint8_t*)&__AHB_dyn_start;
-    xHeapRegions[1].xSizeInBytes = (uintptr_t)&__AHB_end - (uintptr_t)&__AHB_dyn_start;
+    // heap_5 reads a size of 0 as the end of the list, and aligns a region's start up, so what
+    // the statics leave of the AHB bank is a region only if a block fits after that
+    size_t ahb = (uintptr_t)&__AHB_end - (uintptr_t)&__AHB_dyn_start;
+    int n = 1;
+    if (ahb >= 64) {
+        xHeapRegions[n].pucStartAddress = (uint8_t*)&__AHB_dyn_start;
+        xHeapRegions[n].xSizeInBytes = ahb;
+        n++;
+    }
 
     // Terminator entry
-    xHeapRegions[2].pucStartAddress = NULL;
-    xHeapRegions[2].xSizeInBytes = 0;
+    xHeapRegions[n].pucStartAddress = NULL;
+    xHeapRegions[n].xSizeInBytes = 0;
 
     vPortDefineHeapRegions(xHeapRegions);
 }
