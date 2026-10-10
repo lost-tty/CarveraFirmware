@@ -19,7 +19,7 @@ struct pad_switch;
 struct SwitchConfigT;
 
 // MainButton follows the light's startup state.
-extern const SwitchConfigT &switch_light_config();
+extern SwitchConfigT switch_light_config();
 
 class SwitchPool{
     public:

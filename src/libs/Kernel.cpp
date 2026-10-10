@@ -111,7 +111,7 @@ void Kernel::init()
     // Match up the SerialConsole to MRI UART. This makes it easy to use only one UART for both debug and actual commands.
     NVIC_SetPriorityGrouping(0);
 
-    configure(&ConfigTable::config<KernelConfig>(kernel_config_groups));
+    configure(ConfigTable::block(kernel_config_groups));
 
     this->add_module( this->serial );
 

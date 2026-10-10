@@ -122,7 +122,7 @@ CONFIG_GROUPS(robot_config_groups,
     CFG_GROUP_OV("epsilon_", robot_actuator_config_keys, RobotActuatorConfigT, epsilon_ov,
                  robot_config_changed));
 
-template<class T> static const T &robot_config(int group)
+template<class T> static T robot_config(int group)
 {
     return ConfigTable::config<T>(&robot_config_groups[group]);
 }

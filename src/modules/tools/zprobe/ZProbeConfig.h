@@ -26,7 +26,7 @@ CONFIG_STRUCT(ZProbeConfigT, ZPROBE_CONFIG);
     X(bool, save_plane,      "save_plane",      false)
 CONFIG_STRUCT(ThreePointConfigT, THREE_POINT_CONFIG);
 extern const ConfigTable::Group three_point_strategy_config_groups[];
-inline const ThreePointConfigT &threepoint_cfg()
+inline ThreePointConfigT threepoint_cfg()
 {
     return ConfigTable::config<ThreePointConfigT>(three_point_strategy_config_groups);
 }
@@ -52,7 +52,7 @@ inline const ThreePointConfigT &threepoint_cfg()
     X(floats, mount_position,     "mount_position",       "0,0,50", 3)
 CONFIG_STRUCT(CartGridConfigT, CART_GRID_CONFIG);
 extern const ConfigTable::Group cart_grid_strategy_config_groups[];
-inline const CartGridConfigT &cartgrid_cfg()
+inline CartGridConfigT cartgrid_cfg()
 {
     return ConfigTable::config<CartGridConfigT>(cart_grid_strategy_config_groups);
 }

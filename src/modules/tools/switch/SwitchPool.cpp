@@ -81,7 +81,7 @@ static void switch_config_changed(const ConfigTable::Group *g, const void *cfg)
     if(s != nullptr) s->configure(*(const SwitchConfigT *)cfg);
 }
 
-const SwitchConfigT &switch_light_config()
+SwitchConfigT switch_light_config()
 {
     return ConfigTable::config<SwitchConfigT>(&switch_pool_config_groups[2]);
 }

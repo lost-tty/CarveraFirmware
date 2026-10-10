@@ -38,7 +38,7 @@ CONFIG_STRUCT(SpindleConfigT, SPINDLE_CONFIG);
 
 extern const ConfigTable::Group spindle_maker_config_groups[];
 // Only valid while the config is built: at boot and during a change notification.
-inline const SpindleConfigT &spindle_cfg()
+inline SpindleConfigT spindle_cfg()
 {
     return ConfigTable::config<SpindleConfigT>(spindle_maker_config_groups);
 }

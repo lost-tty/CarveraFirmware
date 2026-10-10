@@ -61,7 +61,7 @@ void WirelessProbe::on_module_loaded() {
 
 	static mbed::Serial probe_serial( USBTX, USBRX );
 	this->serial = &probe_serial;
-    configure(&ConfigTable::config<WirelessProbeConfig>(wireless_probe_config_groups));
+    configure(ConfigTable::block(wireless_probe_config_groups));
     this->serial->baud(ConfigTable::config<UartConfig>(&wireless_probe_config_groups[1]).baud_rate);
 
     // We want to be called every time a new char is received

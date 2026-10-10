@@ -5,8 +5,9 @@
 #include <cstring>
 #include <cstdlib>
 
-// Each module describes its config as a struct and a key table in flash. The structs exist
-// only between build() and release(); modules copy the values they keep into their members.
+// Each module describes its config as a struct and a key table in flash. A struct is built
+// when it is read, one group at a time from the file, into the caller's copy; the last one
+// built is kept in a block of MAX_BLOCK bytes for block() and the change hooks.
 class ConfigTable {
 public:
     enum Type : uint8_t { FLOAT, INT, BOOL, STR, PIN, ENUM, GCODE, FLOATS };
@@ -63,16 +64,23 @@ public:
         Changed changed;
     };
 
-    // Builds every struct from the defaults and path. Calls nest, so a build/release pair may
-    // run while the boot build is up. Returns false when out of memory.
+    static const size_t MAX_BLOCK = 160;        // Largest group struct, in bytes.
+
+    // Opens a session reading path. Calls nest, so a build/release pair may run while the
+    // boot session is up.
     static bool build(const char *path);
     static void release();
 
-    // Only valid between build() and release().
-    static const void *block(const Group *group);
-    template<class T> static const T &config(const Group *group) {
-        return *(const T *)block(group);
+    // The group's struct, built from the defaults and the file. False: out is not its size.
+    static bool read(const Group *group, void *out, size_t size);
+    template<class T> static T config(const Group *group) {
+        T out;
+        read(group, &out, sizeof(T));
+        return out;
     }
+    // The group's struct in the block, valid until the next build of another group; nullptr
+    // outside a session.
+    static const void *block(const Group *group);
 
     // Writes the key's line into path and notifies the owning module. Any key may be stored.
     static bool set(const char *path, const char *name, const char *value);
@@ -94,9 +102,6 @@ public:
     using EachFn = void (*)(const char *name, const Group *group, const Key *key, void *user);
     static void for_each(EachFn fn, void *user, const char *prefix = "");
 
-    // A missing file is not an error.
-    static void load(const char *path);
-
     // Sets setting's line to "setting value", keeping a trailing comment and dropping later
     // duplicates. A missing key is appended. Returns false on I/O failure.
     static bool rewrite(const char *path, const char *setting, const char *value);
@@ -105,8 +110,10 @@ public:
     static bool remove_key(const char *path, const char *setting);
 
 private:
-    static char *base(const Group *group);
-    static void parse_line(const char *line);
+    static const Group *owner_of(const Group *group);
+    static bool fill(const Group *owner, void *out);
+    static bool in_block(const Group *group);
+    static void parse_line(char *line, const Group *owner, void *out);
     static void set_field(void *base, const Key *key, const char *text);
     static void set_value(void *base, const Key *key, Value v);
     static void notify(const char *name);

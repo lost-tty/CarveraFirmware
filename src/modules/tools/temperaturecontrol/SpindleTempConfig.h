@@ -29,11 +29,11 @@ CONFIG_STRUCT(TempSwitchConfigT, TEMP_SWITCH_CONFIG);
 
 // Only valid while the config is built: at boot and during a change notification.
 extern const ConfigTable::Group temperature_control_pool_config_groups[];
-inline const SpindleTempConfigT &spindle_temp_cfg()
+inline SpindleTempConfigT spindle_temp_cfg()
 {
     return ConfigTable::config<SpindleTempConfigT>(temperature_control_pool_config_groups);
 }
-inline const TempSwitchConfigT &temp_switch_cfg()
+inline TempSwitchConfigT temp_switch_cfg()
 {
     return ConfigTable::config<TempSwitchConfigT>(&temperature_control_pool_config_groups[1]);
 }

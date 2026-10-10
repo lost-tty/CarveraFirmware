@@ -57,11 +57,11 @@ CONFIG_GROUPS(endstops_config_groups,
                  endstops_config_changed),
     CFG_GROUP("", endstops_global_config_keys, EndstopsGlobalConfigT, endstops_config_changed));
 
-static const EndstopAxisConfigT &axis_config(int i)
+static EndstopAxisConfigT axis_config(int i)
 {
     return ConfigTable::config<EndstopAxisConfigT>(&endstops_config_groups[i]);
 }
-static const EndstopsGlobalConfigT &global_config()
+static EndstopsGlobalConfigT global_config()
 {
     return ConfigTable::config<EndstopsGlobalConfigT>(&endstops_config_groups[3]);
 }

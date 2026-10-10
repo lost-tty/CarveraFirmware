@@ -48,7 +48,7 @@ void Planner::init()
 {
     memset(this->previous_unit_vec, 0, sizeof this->previous_unit_vec);
     memset(this->previous_curvature, 0, sizeof this->previous_curvature);
-    config_load(&ConfigTable::config<PlannerConfig>(planner_config_groups));
+    config_load(ConfigTable::block(planner_config_groups));
 }
 
 void Planner::config_load(const void *cfg)

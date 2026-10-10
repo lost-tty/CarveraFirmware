@@ -4,6 +4,7 @@
 #include <cstring>
 #include <string>
 #include <cmath>
+#include "ff.h"
 
 // A copy of remove_non_number() from utils.cpp, so ConfigTable builds alone in host tests.
 static std::string strip_non_number(const char *text)
@@ -18,11 +19,98 @@ static std::string strip_non_number(const char *text)
     return s;
 }
 
-static char *arena;       // The built structs, or nullptr.
-static int arena_users;   // Depth of nested build() calls.
+static int sessions;                         // Depth of nested build() calls.
 static const char *source = "/sd/config.txt";   // The path build() was last given.
+alignas(8) static char room[ConfigTable::MAX_BLOCK];   // The struct of `built`.
+static const ConfigTable::Group *built;      // The owner group in room, or nullptr.
 
-static size_t aligned(size_t n) { return (n + 3) & ~(size_t)3; }
+static const char *fat_path(const char *path)
+{
+    return strncmp(path, "/sd/", 4) == 0 ? path + 3 : path;
+}
+
+// The file's bytes, 32 at a time: f_read takes the volume's mutex per call.
+struct Reader {
+    FIL_t f;
+    char chunk[32];
+    size_t have = 0, at = 0;
+    bool done = false;
+
+    bool open(const char *path)
+    {
+        done = false;
+        have = at = 0;
+        return f_open(&f, fat_path(path), FA_READ) == FR_OK;
+    }
+    int get()
+    {
+        if (at == have) {
+            UINT n = 0;
+            if (done || f_read(&f, chunk, sizeof(chunk), &n) != FR_OK || n == 0) {
+                done = true;
+                return -1;
+            }
+            have = n;
+            at = 0;
+        }
+        return (unsigned char)chunk[at++];
+    }
+    void close()
+    {
+        f_close(&f);
+    }
+};
+
+// Static, as the Main task's stack has no room for them. fill() and edit_file() never nest.
+static Reader in;
+static FIL_t out;
+static bool out_failed;
+static const size_t PATH_ROOM = 160;         // a path with its .tmp or .bak
+
+// Like fgets: the line with its newline, or the first n - 1 bytes of a longer one.
+static bool gets(char *line, size_t n)
+{
+    size_t i = 0;
+    int c = -1;
+    while (i + 1 < n && (c = in.get()) >= 0) {
+        line[i++] = (char)c;
+        if (c == '\n')
+            break;
+    }
+    line[i] = '\0';
+    return i > 0;
+}
+
+static void put(const char *s, size_t n)
+{
+    UINT w = 0;
+    if (f_write(&out, s, n, &w) != FR_OK || w != n)
+        out_failed = true;
+}
+
+static void put(const char *s)
+{
+    put(s, strlen(s));
+}
+
+static bool exists(const char *path)
+{
+    if (!in.open(path))
+        return false;
+
+    in.close();
+    return true;
+}
+
+static bool move(const char *from, const char *to)
+{
+    return f_rename(fat_path(from), fat_path(to)) == FR_OK;
+}
+
+static void erase(const char *path)
+{
+    f_unlink(fat_path(path));
+}
 
 #define FOR_EACH_GROUP(g) \
     for (const ConfigTable::Group *const *m_ = config_groups; *m_ != nullptr; m_++) \
@@ -34,7 +122,31 @@ static bool joins_flat(const char *prefix)
     return n > 0 && prefix[n - 1] == '_';
 }
 
-// A root group (empty prefix) matches the whole name.
+// The group's key for name, or nullptr. A root group (empty prefix) matches the whole name.
+static const ConfigTable::Key *key_in(const ConfigTable::Group *g, const char *name, size_t *plen)
+{
+    *plen = strlen(g->prefix);
+    const char *rest;
+    if (*plen == 0) {
+        rest = name;
+    } else if (joins_flat(g->prefix)) {
+        if (strncmp(name, g->prefix, *plen) != 0)
+            return nullptr;
+
+        rest = name + *plen;
+    } else {
+        if (strncmp(name, g->prefix, *plen) != 0 || name[*plen] != '.')
+            return nullptr;
+
+        rest = name + *plen + 1;
+    }
+    for (uint8_t i = 0; i < g->n; i++) {
+        if (strcmp(g->keys[i].name, rest) == 0)
+            return &g->keys[i];
+    }
+    return nullptr;
+}
+
 bool ConfigTable::find(const char *name, const Group **out_group, const Key **out_key)
 {
     const Group *best_group = nullptr;
@@ -42,27 +154,13 @@ bool ConfigTable::find(const char *name, const Group **out_group, const Key **ou
     size_t best_prefix_len = 0;
 
     FOR_EACH_GROUP(g) {
-        size_t plen = strlen(g->prefix);
-        const char *rest;
-        if (plen == 0) {
-            rest = name;
-        } else if (joins_flat(g->prefix)) {
-            if (strncmp(name, g->prefix, plen) != 0) continue;
-            rest = name + plen;
-        } else {
-            if (strncmp(name, g->prefix, plen) != 0) continue;
-            if (name[plen] != '.') continue;
-            rest = name + plen + 1;
-        }
-        for (uint8_t i = 0; i < g->n; i++) {
-            if (strcmp(g->keys[i].name, rest) == 0) {
-                // The longest matching prefix wins, so a switch key is never taken for a root key.
-                if (plen >= best_prefix_len) {
-                    best_group = g;
-                    best_key = &g->keys[i];
-                    best_prefix_len = plen;
-                }
-            }
+        size_t plen;
+        const Key *k = key_in(g, name, &plen);
+        // The longest matching prefix wins, so a switch key is never taken for a root key.
+        if (k != nullptr && plen >= best_prefix_len) {
+            best_group = g;
+            best_key = k;
+            best_prefix_len = plen;
         }
     }
 
@@ -230,20 +328,17 @@ void ConfigTable::set_value(void *base, const Key *key, Value v)
 
 
 // A group with size 0 shares the struct of the last sized group before it.
-char *ConfigTable::base(const Group *group)
+const ConfigTable::Group *ConfigTable::owner_of(const Group *group)
 {
-    if (arena == nullptr) return nullptr;
-    size_t off = 0, cur = 0;
+    const Group *cur = nullptr;
     FOR_EACH_GROUP(g) {
-        if (g->size != 0) { cur = off; off += aligned(g->size); }
-        if (g == group) return arena + cur;
+        if (g->size != 0)
+            cur = g;
+
+        if (g == group)
+            return cur;
     }
     return nullptr;
-}
-
-const void *ConfigTable::block(const Group *group)
-{
-    return base(group);
 }
 
 // An instance override takes precedence over the key table's default.
@@ -257,47 +352,145 @@ static ConfigTable::Value default_value(const ConfigTable::Group *group,
     return v;
 }
 
+// The group is the owner itself or one of the size-0 groups after it in its table.
+static bool shares(const ConfigTable::Group *owner, const ConfigTable::Group *group)
+{
+    for (const ConfigTable::Group *g = owner; g->prefix != nullptr; g++) {
+        if (g != owner && g->size != 0)
+            return false;
+
+        if (g == group)
+            return true;
+    }
+    return false;
+}
+
+bool ConfigTable::fill(const Group *owner, void *out)
+{
+    if (owner == nullptr || owner->size > MAX_BLOCK)
+        return false;
+
+    memset(out, 0, owner->size);
+    for (const Group *g = owner; g->prefix != nullptr && (g == owner || g->size == 0); g++) {
+        for (uint8_t i = 0; i < g->n; i++) {
+            set_value(out, &g->keys[i], default_value(g, &g->keys[i]));
+        }
+    }
+    // A missing file is not an error.
+    if (!in.open(source))
+        return true;
+
+    char line[132];
+    while (gets(line, sizeof(line))) {
+        // An over-long line keeps its key and value in the buffer; the rest is skipped.
+        size_t n = strlen(line);
+        if (n > 0 && line[n - 1] != '\n') {
+            int c;
+            while ((c = in.get()) >= 0 && c != '\n') { }
+        }
+        parse_line(line, owner, out);
+    }
+    in.close();
+    return true;
+}
+
+bool ConfigTable::in_block(const Group *group)
+{
+    const Group *owner = owner_of(group);
+    if (owner == nullptr)
+        return false;
+
+    // Between sessions the file may change under the block, so only a session reuses it.
+    if (built == owner && sessions > 0)
+        return true;
+
+    built = nullptr;
+    if (!fill(owner, room))
+        return false;
+
+    built = owner;
+    return true;
+}
+
+bool ConfigTable::read(const Group *group, void *out, size_t size)
+{
+    const Group *owner = owner_of(group);
+    if (owner == nullptr || size != owner->size || !in_block(group))
+        return false;
+
+    memcpy(out, room, size);
+    return true;
+}
+
+const void *ConfigTable::block(const Group *group)
+{
+    if (sessions == 0 || !in_block(group))
+        return nullptr;
+
+    return room;
+}
+
+// path with suffix appended, in side; nullptr when it does not fit.
+static const char *beside(char *side, size_t room, const char *path, const char *suffix)
+{
+    if (strlen(path) + strlen(suffix) >= room)
+        return nullptr;
+
+    strcpy(side, path);
+    strcat(side, suffix);
+    return side;
+}
+
+// Takes back <path>.bak left by an edit that lost power between its two renames.
+static void recover(const char *path)
+{
+    char side[PATH_ROOM];
+    if (exists(path) || beside(side, sizeof(side), path, ".bak") == nullptr)
+        return;
+
+    move(side, path);
+}
+
 bool ConfigTable::build(const char *path)
 {
     source = path;
-    if (arena_users++ > 0) return true;
-    size_t total = 0;
-    FOR_EACH_GROUP(g) total += aligned(g->size);
-    arena = (char *)calloc(total ? total : 1, 1);
-    if (arena == nullptr) { arena_users = 0; return false; }
-    FOR_EACH_GROUP(g) {
-        char *b = base(g);
-        for (uint8_t i = 0; i < g->n; i++) set_value(b, &g->keys[i], default_value(g, &g->keys[i]));
-    }
-    load(path);
+    built = nullptr;
+    if (sessions++ == 0)
+        recover(path);
+
     return true;
 }
 
 void ConfigTable::release()
 {
-    if (arena_users == 0 || --arena_users > 0) return;
-    free(arena);
-    arena = nullptr;
+    if (sessions == 0 || --sessions > 0)
+        return;
+
+    built = nullptr;
 }
 
 void ConfigTable::notify(const char *name)
 {
     const Group *g; const Key *k;
     if (!find(name, &g, &k) || g->changed == nullptr) return;
-    g->changed(g, base(g));
+    built = nullptr;
+    if (in_block(g))
+        g->changed(g, room);
 }
 
 bool ConfigTable::set(const char *path, const char *name, const char *value)
 {
     if (!rewrite(path, name, value)) return false;
-    if (build(path)) { notify(name); release(); }
+    source = path;
+    notify(name);
     return true;
 }
 
 bool ConfigTable::unset(const char *path, const char *name)
 {
     if (!remove_key(path, name)) return false;
-    if (build(path)) { notify(name); release(); }
+    source = path;
+    notify(name);
     return true;
 }
 
@@ -312,19 +505,24 @@ void ConfigTable::format_default(const Group *group, const Key *key, char *buf, 
 bool ConfigTable::get(const char *name, char *buf, size_t bufsize)
 {
     const Group *g; const Key *k;
-    if (!find(name, &g, &k) || !build(source)) return false;
-    format(g, k, buf, bufsize);
-    release();
+    if (!find(name, &g, &k) || !in_block(g))
+        return false;
+
+    format_field(room + k->off, k, buf, bufsize);
     return true;
 }
 
 void ConfigTable::format(const Group *group, const Key *key, char *buf, size_t bufsize)
 {
-    format_field(base(group) + key->off, key, buf, bufsize);
+    if (!in_block(group)) {
+        buf[0] = '\0';
+        return;
+    }
+    format_field(room + key->off, key, buf, bufsize);
 }
 
-// A value ends at whitespace, '#' or the end of the line.
-void ConfigTable::parse_line(const char *line)
+// A value ends at whitespace, '#' or the end of the line. Only the owner's keys are set.
+void ConfigTable::parse_line(char *line, const Group *owner, void *out)
 {
     if (line[0] == '#') return;
     size_t len = strlen(line);
@@ -341,66 +539,46 @@ void ConfigTable::parse_line(const char *line)
 
     size_t end_value = begin_value + strcspn(line + begin_value, "\r\n# \t");
 
-    char key[132];
-    size_t klen = end_key - begin_key;
-    if (klen >= sizeof(key)) klen = sizeof(key) - 1;
-    memcpy(key, line + begin_key, klen);
-    key[klen] = '\0';
+    // The key and the value are cut out of the line itself.
+    line[end_key] = '\0';
+    line[end_value] = '\0';
+    const char *key = line + begin_key;
+    const char *value = line + begin_value;
 
-    char value[132];
-    size_t vlen = end_value - begin_value;
-    if (vlen >= sizeof(value)) vlen = sizeof(value) - 1;
-    memcpy(value, line + begin_value, vlen);
-    value[vlen] = '\0';
+    // Only a key of the owner's groups can be meant, and the file's other lines (among them
+    // MakeraStudio's settings) are not looked up at all. A hit is confirmed by find(), whose
+    // longest-prefix rule may give the key to another group.
+    bool hit = false;
+    for (const Group *g = owner; g->prefix != nullptr && (g == owner || g->size == 0); g++) {
+        size_t plen;
+        if (key_in(g, key, &plen) != nullptr) {
+            hit = true;
+            break;
+        }
+    }
+    if (!hit)
+        return;
 
     const Group *g; const Key *k;
-    // Unregistered keys are ignored; config.txt also holds MakeraStudio's settings.
-    if (find(key, &g, &k)) set_field(base(g), k, value);
+    if (find(key, &g, &k) && shares(owner, g))
+        set_field(out, k, value);
 }
 
 // Copies the rest of an over-long line, including its newline.
-static void copy_rest(FILE *in, FILE *out)
+static void copy_rest()
 {
     int c;
-    while ((c = fgetc(in)) != EOF) {
-        fputc(c, out);
+    while ((c = in.get()) >= 0) {
+        char ch = (char)c;
+        put(&ch, 1);
         if (c == '\n') return;
     }
 }
 
-static void skip_rest(FILE *in)
+static void skip_rest()
 {
     int c;
-    while ((c = fgetc(in)) != '\n' && c != EOF) { }
-}
-
-// Takes back <path>.bak left by an edit that lost power between its two renames.
-static void recover(const char *path)
-{
-    char bak_path[160];
-    snprintf(bak_path, sizeof(bak_path), "%s.bak", path);
-    FILE *fp = fopen(path, "r");
-    if (fp != nullptr) { fclose(fp); return; }
-    rename(bak_path, path);
-}
-
-void ConfigTable::load(const char *path)
-{
-    recover(path);
-    FILE *fp = fopen(path, "r");
-    if (fp == nullptr) return;
-
-    char line[132];
-    while (fgets(line, sizeof(line), fp) != nullptr) {
-        // An over-long line keeps its key and value in the buffer; the rest is skipped.
-        size_t n = strlen(line);
-        if (n > 0 && line[n - 1] != '\n' && !feof(fp)) {
-            int c;
-            while ((c = fgetc(fp)) != '\n' && c != EOF) { /* discard */ }
-        }
-        parse_line(line);
-    }
-    fclose(fp);
+    while ((c = in.get()) >= 0 && c != '\n') { }
 }
 
 void ConfigTable::for_each(EachFn fn, void *user, const char *prefix)
@@ -420,21 +598,36 @@ void ConfigTable::for_each(EachFn fn, void *user, const char *prefix)
     }
 }
 
+static void put_line(const char *setting, const char *value, const char *tail)
+{
+    put(setting);
+    put("\t", 1);
+    put(value);
+    put(tail);
+}
+
 static bool edit_file(const char *path, const char *setting, const char *value)
 {
-    char tmp_path[160], bak_path[160];
-    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
-    snprintf(bak_path, sizeof(bak_path), "%s.bak", path);
+    // One buffer serves the .tmp and the .bak name in turn.
+    char side[PATH_ROOM];
+    if (beside(side, sizeof(side), path, ".tmp") == nullptr)
+        return false;
+
     recover(path);
 
-    FILE *in = fopen(path, "r");
-    FILE *out = fopen(tmp_path, "w");
-    if (out == nullptr) { if (in) fclose(in); return false; }
+    bool have_in = in.open(path);
+    out_failed = false;
+    if (f_open(&out, fat_path(side), FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) {
+        if (have_in)
+            in.close();
+
+        return false;
+    }
 
     bool found = false;
     char line[132];
-    if (in != nullptr) {
-        while (fgets(line, sizeof(line), in) != nullptr) {
+    if (have_in) {
+        while (gets(line, sizeof(line))) {
             // An over-long line continues in the stream; its key is always in this part.
             size_t n = strlen(line);
             bool partial = n > 0 && line[n - 1] != '\n';
@@ -448,13 +641,17 @@ static bool edit_file(const char *path, const char *setting, const char *value)
                 && strlen(setting) == end_key - begin_key;
 
             if (!match) {
-                fputs(line, out);
-                if (partial) copy_rest(in, out);
+                put(line);
+                if (partial)
+                    copy_rest();
+
                 continue;
             }
             if (value == nullptr || found) {
                 found = true;
-                if (partial) skip_rest(in);
+                if (partial)
+                    skip_rest();
+
                 continue;
             }
             found = true;
@@ -462,44 +659,48 @@ static bool edit_file(const char *path, const char *setting, const char *value)
             size_t comment_at = begin_value + strcspn(line + begin_value, "#\r\n");
             int c = line[comment_at];
             if (c == '#') {
-                fprintf(out, "%s\t%s\t%s", setting, value, line + comment_at);
-                if (partial) copy_rest(in, out);
+                put_line(setting, value, "\t");
+                put(line + comment_at);
+                if (partial)
+                    copy_rest();
+
             } else if (c == '\0' && partial) {
                 // The old value runs past the buffer, and its comment may follow.
-                while ((c = fgetc(in)) != EOF && c != '#' && c != '\n') { }
+                while ((c = in.get()) >= 0 && c != '#' && c != '\n') { }
                 if (c == '#') {
-                    fprintf(out, "%s\t%s\t#", setting, value);
-                    copy_rest(in, out);
+                    put_line(setting, value, "\t#");
+                    copy_rest();
                 } else {
-                    fprintf(out, "%s\t%s\n", setting, value);
+                    put_line(setting, value, "\n");
                 }
             } else {
-                fprintf(out, "%s\t%s\n", setting, value);
-                if (partial) skip_rest(in);
+                put_line(setting, value, "\n");
+                if (partial)
+                    skip_rest();
             }
         }
-        fclose(in);
+        in.close();
     }
 
     if (!found && value != nullptr) {
-        fprintf(out, "%s\t%s\t# added\n", setting, value);
+        put_line(setting, value, "\t# added\n");
     }
-    bool written = !ferror(out);
-    if (fclose(out) != 0) written = false;
-    if (!written) {
-        remove(tmp_path);
+    if (f_close(&out) != FR_OK || out_failed) {
+        erase(side);
         return false;
     }
 
     // FAT cannot rename over an existing file, so the old one is moved aside first.
-    remove(bak_path);
-    bool moved = rename(path, bak_path) == 0;
-    if (rename(tmp_path, path) != 0) {
-        if (moved) rename(bak_path, path);
-        remove(tmp_path);
+    erase(beside(side, sizeof(side), path, ".bak"));
+    bool moved = move(path, side);
+    if (!move(beside(side, sizeof(side), path, ".tmp"), path)) {
+        if (moved)
+            move(beside(side, sizeof(side), path, ".bak"), path);
+
+        erase(beside(side, sizeof(side), path, ".tmp"));
         return false;
     }
-    remove(bak_path);
+    erase(beside(side, sizeof(side), path, ".bak"));
     return true;
 }
 
