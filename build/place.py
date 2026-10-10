@@ -121,10 +121,19 @@ def main():
     is_hot = lambda n: any(fnmatch.fnmatch(n, h) for h in hot)
     movable = [n for n in size_of if n.startswith('.bss.') and kind_of[n] == 'NOBITS' and not is_hot(n)]
     movable.sort(key=lambda n: (-align_of[n], -size_of[n], n))
-    base = pinned_end(args.map)
-    top = max([align_of[n] for n in movable] + [4])
-    base = (base + top - 1) // top * top
-    placed = pack(movable, AHB_SIZE - base, size_of, align_of)
+    # the packed block starts at the alignment of its first object, the largest among the
+    # chosen: each alignment present is tried as the base's, over the objects it can lead, and
+    # the fullest fit whose largest alignment is that one wins
+    end = pinned_end(args.map)
+    best = None
+    for top in sorted(set([align_of[n] for n in movable] + [4])):
+        at = (end + top - 1) // top * top
+        chosen = pack([n for n in movable if align_of[n] <= top], AHB_SIZE - at, size_of, align_of)
+        if max([align_of[n] for n in chosen] + [4]) != top:
+            continue
+        if best is None or at + used(chosen) > best[0] + used(best[1]):
+            best = (at, chosen)
+    base, placed = best
 
     tpl = open(args.template).read()
     lines = ''.join('        *(%s)\n' % n for n in placed)
