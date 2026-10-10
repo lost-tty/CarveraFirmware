@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #include <fcntl.h>
 
 namespace {
@@ -137,8 +138,50 @@ private:
 
 }
 
+const MacroFS *MacroFS::instance = nullptr;
+
 MacroFS::MacroFS(const char *blob, const char *blob_end)
-    : FileSystemLike(MACROFS_MOUNT), blob(blob), blob_end(blob_end) {}
+    : FileSystemLike(MACROFS_MOUNT), blob(blob), blob_end(blob_end)
+{
+    instance = this;
+}
+
+bool MacroFS::find(const char *name, const char *&data, size_t &size)
+{
+    if (instance == nullptr)
+        return false;
+
+    Entry f;
+    for (const char *p = instance->blob; next_entry(p, instance->blob_end, f);) {
+        if (strcasecmp(name, f.name) == 0) {
+            data = f.data;
+            size = f.size;
+            return true;
+        }
+    }
+    return false;
+}
+
+void MacroFS::each(void (*fn)(const char *name, void *ctx), void *ctx)
+{
+    if (instance == nullptr)
+        return;
+
+    Entry f;
+    for (const char *p = instance->blob; next_entry(p, instance->blob_end, f);) {
+        size_t n = strlen(f.name);
+        if (n <= 4 || strcmp(f.name + n - 4, ".ngc") != 0)
+            continue;
+
+        char name[64];
+        if (n - 4 >= sizeof(name))
+            continue;
+
+        memcpy(name, f.name, n - 4);
+        name[n - 4] = '\0';
+        fn(name, ctx);
+    }
+}
 
 mbed::FileHandle *MacroFS::open(const char *filename, int flags)
 {

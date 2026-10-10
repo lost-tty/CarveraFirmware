@@ -24,6 +24,13 @@ public:
     SimpleShell::Registered trace_slot, macro_slot;
 
     Macros &macros() { return files; }
+    void file_changed(const char *path);
+    // the runner, the job's sources and the macro names change on the player task and the
+    // main loop and are read on both; it is held across the job's file reads
+    struct Guard {
+        Guard();
+        ~Guard();
+    };
     bool load_job(const std::string &path, std::string &err);   // waits for resume
     bool call(const char *sub, const float *args, unsigned nargs, StreamOutput *reply,
               std::string &err);
@@ -76,7 +83,7 @@ public:
 
 private:
     bool can_call(std::string &err) const;
-    bool called(const std::string &sub, StreamOutput *reply, bool on_job);
+    bool called(const char *sub, StreamOutput *reply, bool on_job);
     Next advance(SerialMessage &msg);
     bool frozen() const { return pause == ALL || (pause == JOB && !in_sub()); }
     void finish();
@@ -109,7 +116,7 @@ private:
     script::Library library;
     script::Runner *runner= nullptr;
     StreamOutput *reply= nullptr;       // caller waiting for ok/error
-    std::string name;                   // what runs, for messages
+    char name[script::Source::MAX_PATH];   // what runs, for messages
     unsigned played= 0;
     // the calls by number, a mark's top byte; 0 is the job
     struct Call {

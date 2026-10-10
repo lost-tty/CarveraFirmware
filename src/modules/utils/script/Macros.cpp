@@ -1,77 +1,52 @@
 #include "Macros.h"
 
-#include <algorithm>
+#include "MacroFS.h"
+#include "ScriptsPublicAccess.h"
+
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
-#include <strings.h>
 
-#if defined(__arm__)
-#include "DirHandle.h"
-#else
-#include <dirent.h>
-#endif
+const char *const Macros::DIRS[] = {SCRIPTS_DIR, "/" MACROFS_MOUNT "/", nullptr};
 
-// the .ngc files' names, without .ngc: the key index_of() looks up
-std::vector<std::string> Macros::list(const char *dir)
+static bool on_card(const char *dir)
 {
-    std::vector<std::string> names;
-    if (DIR *d = opendir(dir)) {
-        while (struct dirent *e = readdir(d)) {
-            std::string name = e->d_name;
-            bool ngc = name.size() >= 5 && name.compare(name.size() - 4, 4, ".ngc") == 0;
-            if (ngc) names.push_back(name.substr(0, name.size() - 4));
-        }
-        closedir(d);
-    }
-    std::sort(names.begin(), names.end());
-    return names;
+    return strncmp(dir, "/sd/", 4) == 0;
 }
 
-void Macros::load(const std::vector<std::string> &search)
+// m6, g81, m496.3: the letter, the number and the subcode in 16 bits
+bool Macros::code_of(const char *sub, uint16_t &key)
 {
-    dirs = search;
-    std::vector<std::string> files;
-    for (const std::string &dir : dirs) {
-        std::vector<std::string> in = list(dir.c_str());
-        files.insert(files.end(), in.begin(), in.end());
-    }
-    std::sort(files.begin(), files.end(), [](const std::string &a, const std::string &b) {
-        return strcasecmp(a.c_str(), b.c_str()) < 0;
-    });
-    index.clear();
-    pool.clear();
-    for (unsigned i = 0; i < files.size(); i++) {
-        if (i > 0 && strcasecmp(files[i].c_str(), files[i - 1].c_str()) == 0)
-            continue;
+    char letter = tolower((unsigned char)sub[0]);
+    if ((letter != 'm' && letter != 'g') || !isdigit((unsigned char)sub[1]))
+        return false;
 
-        index.push_back(pool.size());
-        pool += files[i];
-        pool += '\0';
+    char *p;
+    unsigned long number = strtoul(sub + 1, &p, 10);
+    unsigned long subcode = 0;
+    if (*p == '.') {
+        if (!isdigit((unsigned char)p[1]))
+            return false;
+
+        subcode = strtoul(p + 1, &p, 10);
     }
-    index.shrink_to_fit();
-    pool.shrink_to_fit();
+    if (*p != '\0' || number > 2047 || subcode > 15)
+        return false;
+
+    key = uint16_t((letter == 'g') << 15 | number << 4 | subcode);
+    return true;
 }
 
-void Macros::file_changed(const char *path)
+int Macros::index_of(uint16_t key) const
 {
-    for (const std::string &dir : dirs) {
-        if (strncmp(path, dir.c_str(), dir.size()) == 0) {
-            load(dirs);
-            return;
-        }
-    }
-}
-
-int Macros::index_of(const char *sub) const
-{
-    unsigned lo = 0, hi = index.size();
+    unsigned lo = 0, hi = n_codes;
     while (lo < hi) {
         unsigned mid = (lo + hi) / 2;
-        int c = strcasecmp(name(mid), sub);
-        if (c == 0)
+        if (codes[mid] == key)
             return mid;
 
-        if (c < 0) {
+        if (codes[mid] < key) {
             lo = mid + 1;
         } else {
             hi = mid;
@@ -80,29 +55,149 @@ int Macros::index_of(const char *sub) const
     return -1;
 }
 
+void Macros::insert(uint16_t key)
+{
+    if (index_of(key) >= 0 || n_codes == MAX_CODES)
+        return;
+
+    unsigned i = n_codes++;
+    while (i > 0 && codes[i - 1] > key) {
+        codes[i] = codes[i - 1];
+        i--;
+    }
+    codes[i] = key;
+}
+
+void Macros::erase(uint16_t key)
+{
+    int i = index_of(key);
+    if (i < 0)
+        return;
+
+    for (unsigned j = i + 1; j < n_codes; j++)
+        codes[j - 1] = codes[j];
+    n_codes--;
+}
+
+bool Macros::exists(const char *dir, const char *sub)
+{
+    char path[script::Source::MAX_PATH];
+    if (snprintf(path, sizeof(path), "%s%s.ngc", dir, sub) >= (int)sizeof(path))
+        return false;
+
+    if (!on_card(dir)) {
+        const char *data;
+        size_t size;
+        return MacroFS::find(path + strlen(dir), data, size);
+    }
+    FILINFO info;
+    return f_stat(path + 3, &info) == FR_OK && !(info.fattrib & AM_DIR);
+}
+
+// the .ngc files' names, without .ngc
+void Macros::scan(const char *dir, Visitor fn, void *ctx)
+{
+    if (!on_card(dir)) {
+        MacroFS::each(fn, ctx);
+        return;
+    }
+    DIR_t d;
+    if (f_opendir(&d, dir + 3) != FR_OK)
+        return;
+
+    FILINFO info;
+    while (f_readdir(&d, &info) == FR_OK && info.fname[0] != '\0') {
+        size_t n = strlen(info.fname);
+        if (n > 4 && strcasecmp(info.fname + n - 4, ".ngc") == 0) {
+            info.fname[n - 4] = '\0';
+            fn(info.fname, ctx);
+        }
+    }
+    f_closedir(&d);
+}
+
+void Macros::index(const char *name, void *ctx)
+{
+    uint16_t key;
+    if (code_of(name, key))
+        static_cast<Macros *>(ctx)->insert(key);
+}
+
+void Macros::tally(const char *, void *ctx)
+{
+    (*static_cast<unsigned *>(ctx))++;
+}
+
+void Macros::load()
+{
+    n_codes = 0;
+    for (const char *const *dir = DIRS; *dir != nullptr; dir++)
+        scan(*dir, index, this);
+}
+
+void Macros::each(Visitor fn, void *ctx) const
+{
+    for (const char *const *dir = DIRS; *dir != nullptr; dir++)
+        scan(*dir, fn, ctx);
+}
+
+unsigned Macros::count() const
+{
+    unsigned n = 0;
+    each(tally, &n);
+    return n;
+}
+
+void Macros::file_changed(const char *path)
+{
+    for (const char *const *dir = DIRS; *dir != nullptr; dir++) {
+        size_t n = strlen(*dir);
+        if (strncmp(path, *dir, n) != 0)
+            continue;
+
+        char name[script::MAX_LABEL + 8];
+        size_t len = strlen(path + n);
+        if (len <= 4 || len >= sizeof(name) || strcasecmp(path + n + len - 4, ".ngc") != 0)
+            return;
+
+        memcpy(name, path + n, len - 4);
+        name[len - 4] = '\0';
+        uint16_t key;
+        if (!code_of(name, key))
+            return;
+
+        bool anywhere = false;
+        for (const char *const *d = DIRS; *d != nullptr && !anywhere; d++)
+            anywhere = exists(*d, name);
+        if (anywhere) {
+            insert(key);
+        } else {
+            erase(key);
+        }
+        return;
+    }
+}
+
 bool Macros::has(const char *sub) const
 {
-    return index_of(sub) >= 0;
+    uint16_t key;
+    if (code_of(sub, key))
+        return index_of(key) >= 0;
+
+    for (const char *const *dir = DIRS; *dir != nullptr; dir++) {
+        if (exists(*dir, sub))
+            return true;
+    }
+    return false;
 }
 
-std::vector<std::string> Macros::paths(const char *sub) const
+bool Macros::resolve(const char *sub, char *path, size_t room) const
 {
-    std::vector<std::string> out;
-    int i = index_of(sub);
-    if (i < 0)
-        return out;
+    for (const char *const *dir = DIRS; *dir != nullptr; dir++) {
+        if (!exists(*dir, sub))
+            continue;
 
-    for (const std::string &dir : dirs) {
-        out.push_back(dir + name(i) + ".ngc");
+        return snprintf(path, room, "%s%s.ngc", *dir, sub) < (int)room;
     }
-    return out;
-}
-
-std::vector<std::string> Macros::names() const
-{
-    std::vector<std::string> out;
-    for (unsigned i = 0; i < index.size(); i++) {
-        out.push_back(name(i));
-    }
-    return out;
+    return false;
 }

@@ -1,5 +1,7 @@
 #include "Script.h"
 
+#include "MacroFS.h"
+
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -10,58 +12,130 @@ namespace script {
 
 using gcode::skip_space;
 
+// the card's files are "/sd/..." to the firmware, "/..." to FatFs; the embedded ones "/macros/..."
+static const char *fat_path(const char *path)
+{
+    return strncmp(path, "/sd/", 4) == 0 ? path + 3 : path;
+}
+
+static const char *blob_name(const char *path)
+{
+    static const char PREFIX[] = "/" MACROFS_MOUNT "/";
+    return strncmp(path, PREFIX, sizeof(PREFIX) - 1) == 0 ? path + sizeof(PREFIX) - 1 : nullptr;
+}
+
 void Source::clear()
 {
-    release();
-    for (Segment &s : segments) free(s.path);
-    segments.clear();
+    for (unsigned i = 0; i < MAX_SEGMENTS; i++) {
+        if (segments[i].used)
+            remove(i);
+    }
+    pinned = 0;
 }
 
-bool Source::add(const std::string &path)
+bool Source::room() const
 {
-    FILE *f = fopen(path.c_str(), "r");
-    if (f == nullptr)
-        return false;
-
-    // for its length only: the seek would otherwise allocate the 1 KB stdio buffer
-    setvbuf(f, nullptr, _IONBF, 0);
-    long length = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : 0;
-    fclose(f);
-    segments.push_back(Segment{size(), uint32_t(length), strdup(path.c_str()), false});
-    return true;
+    for (unsigned i = 0; i < MAX_SEGMENTS; i++) {
+        if (!segments[i].used)
+            return true;
+    }
+    return false;
 }
 
-bool Source::add_job(const std::string &path)
+int Source::add(const char *path)
+{
+    int slot = -1;
+    for (unsigned i = 0; i < MAX_SEGMENTS && slot < 0; i++) {
+        if (!segments[i].used)
+            slot = i;
+    }
+    if (slot < 0 || strlen(path) >= MAX_PATH)
+        return -1;
+
+    Segment &s = segments[slot];
+    const char *name = blob_name(path);
+    size_t size;
+    if (name != nullptr) {
+        if (!MacroFS::find(name, s.data, size))
+            return -1;
+    } else {
+        FILINFO info;
+        if (f_stat(fat_path(path), &info) != FR_OK || (info.fattrib & AM_DIR))
+            return -1;
+
+        s.data = nullptr;
+        size = info.fsize;
+    }
+    s.base = this->size();
+    s.size = size;
+    strcpy(s.path, path);
+    s.used = true;
+    s.open = false;
+    s.job = false;
+    touch(slot);
+    return slot;
+}
+
+bool Source::add_job(const char *path)
 {
     remove_job();
-    if (!add(path))
+    int i = add(path);
+    if (i < 0)
         return false;
 
-    segments.back().job = true;
+    segments[i].job = true;
     return true;
 }
 
 void Source::remove_job()
 {
     int i = job();
-    if (i < 0)
-        return;
+    if (i >= 0)
+        remove(i);
+}
 
-    release();
-    free(segments[i].path);
-    segments.erase(segments.begin() + i);
+void Source::remove(int i)
+{
+    close(i);
+    segments[i].used = false;
+    segments[i].job = false;
+    pinned &= ~uint16_t(1u << i);
 }
 
 int Source::job() const
 {
-    for (unsigned i = 0; i < segments.size(); i++) {
-        if (segments[i].job)
+    for (unsigned i = 0; i < MAX_SEGMENTS; i++) {
+        if (segments[i].used && segments[i].job)
             return i;
     }
     return -1;
 }
 
-std::string Source::basename(unsigned segment) const
+int Source::evictable() const
+{
+    int oldest = -1;
+    for (unsigned i = 0; i < MAX_SEGMENTS; i++) {
+        const Segment &s = segments[i];
+        if (!s.used || s.job || (pinned & (1u << i)))
+            continue;
+
+        if (oldest < 0 || s.stamp < segments[oldest].stamp)
+            oldest = i;
+    }
+    return oldest;
+}
+
+unsigned Source::size() const
+{
+    unsigned end = 0;
+    for (unsigned i = 0; i < MAX_SEGMENTS; i++) {
+        if (segments[i].used && segments[i].base + segments[i].size > end)
+            end = segments[i].base + segments[i].size;
+    }
+    return end;
+}
+
+const char *Source::basename(unsigned segment) const
 {
     const char *slash = strrchr(segments[segment].path, '/');
     return slash != nullptr ? slash + 1 : segments[segment].path;
@@ -76,65 +150,74 @@ std::string Source::located(const std::string &err, unsigned offset) const
 
     char buf[16];
     snprintf(buf, sizeof(buf), ":%u:", n);
-    return basename(segment) + buf + err.substr(err.find(':') + 1);
+    return std::string(basename(segment)) + buf + err.substr(err.find(':') + 1);
 }
 
-void Source::release()
+void Source::close(int i)
 {
-    if (fd != nullptr) fclose(fd);
-    fd = nullptr;
-    opened = -1;
-    window_len = 0;
+    Segment &s = segments[i];
+    if (s.open && s.data == nullptr)
+        f_close(&s.fil);
+
+    s.open = false;
+    if (window_segment == i)
+        window_segment = -1;
 }
 
 int Source::segment_of(unsigned offset) const
 {
-    for (int i = segments.size() - 1; i >= 0; i--) if (offset >= segments[i].base) return i;
+    for (unsigned i = 0; i < MAX_SEGMENTS; i++) {
+        const Segment &s = segments[i];
+        if (s.used && offset >= s.base && offset < s.base + s.size)
+            return i;
+    }
     return -1;
 }
 
-bool Source::open(int segment)
+bool Source::open(int i)
 {
-    if (opened == segment)
+    Segment &s = segments[i];
+    if (s.open)
         return true;
 
-    release();
-    fd = fopen(segments[segment].path, "r");
-    if (fd == nullptr)
+    if (s.data == nullptr && f_open(&s.fil, fat_path(s.path), FA_READ) != FR_OK)
         return false;
 
-    setvbuf(fd, nullptr, _IONBF, 0);
-    opened = segment;
-    read_at = 0;
+    s.open = true;
     return true;
 }
 
 const char *Source::chunk(unsigned offset, unsigned &length, unsigned need)
 {
     int i = segment_of(offset);
-    if (i < 0 || offset >= this->size())
+    if (i < 0)
         return nullptr;
 
-    const Segment &s = segments[i];
+    Segment &s = segments[i];
     unsigned end = s.base + s.size;
-    bool inside = opened == i && offset >= window_at && offset < window_at + window_len
+    touch(i);
+    if (s.data != nullptr) {
+        length = end - offset;
+        return s.data + (offset - s.base);
+    }
+    bool inside = window_segment == i && offset >= window_at && offset < window_at + window_len
                   && (offset + need <= window_at + window_len || window_at + window_len >= end);
     if (!inside) {
         if (!open(i))
             return nullptr;
 
-        if (read_at != offset - s.base) {
-            if (fseek(fd, offset - s.base, SEEK_SET) != 0)
-                return nullptr;
-
-            read_at = offset - s.base;
-        }
-        unsigned want = end - offset < sizeof(window) ? end - offset : sizeof(window);
-        window_len = fread(window, 1, want, fd);
-        window_at = offset;
-        read_at += window_len;
-        if (window_len == 0)
+        if (f_tell(&s.fil) != offset - s.base && f_lseek(&s.fil, offset - s.base) != FR_OK)
             return nullptr;
+
+        unsigned want = end - offset < sizeof(window) ? end - offset : sizeof(window);
+        UINT got = 0;
+        if (f_read(&s.fil, window, want, &got) != FR_OK || got == 0) {
+            window_segment = -1;
+            return nullptr;
+        }
+        window_segment = i;
+        window_at = offset;
+        window_len = got;
     }
     unsigned stop = window_at + window_len < end ? window_at + window_len : end;
     length = stop - offset;
@@ -150,28 +233,6 @@ bool Source::read(unsigned offset, char *out, size_t length)
 
     memcpy(out, p, length);
     return true;
-}
-
-// the line at offset without its newline; next is the following line, which may start the next segment
-bool Source::line_at(unsigned offset, std::string &out, unsigned &next)
-{
-    out.clear();
-    for (unsigned at = offset;;) {
-        unsigned avail;
-        const char *p = chunk(at, avail);
-        if (p == nullptr) {
-            next = at;
-            return at > offset; // the last line of the source has no newline
-        }
-        const char *e = (const char *)memchr(p, '\n', avail);
-        unsigned len = e ? unsigned(e - p) : avail;
-        out.append(p, len);
-        at += len + (e != nullptr);
-        if (e != nullptr || segment_of(at) != segment_of(offset)) { // a segment end also ends the line
-            next = at;
-            return true;
-        }
-    }
 }
 
 // Copies the line at offset into out, ended by a '\0'. If the line is longer than out can hold,
@@ -241,19 +302,6 @@ unsigned Source::line_of(unsigned offset)
     return n;
 }
 
-// returns how many leading characters went
-static unsigned trim(std::string &s)
-{
-    size_t b = s.find_first_not_of(" \t\r");
-    if (b == std::string::npos) {
-        s.clear();
-        return 0;
-    }
-    s.erase(s.find_last_not_of(" \t\r") + 1);
-    s.erase(0, b);
-    return b;
-}
-
 // cuts blanks off both ends of a line of len characters; returns where it starts now
 static char *trim(char *s, size_t &len)
 {
@@ -274,12 +322,14 @@ static bool split_control(const char *s, const char *&label, size_t &length, Kin
 {
     const char *p = s + 1;
     if (*p == '<') {
-        char name[gcode::MAX_PARAM_NAME];
-        if (!gcode::named_param(p, name, sizeof(name), err))
-            return false;   // validates; p is past the >
-
-        label = s + 2;
-        length = p - label - 1;
+        label = ++p;
+        while (isalnum((unsigned char)*p) || *p == '_')
+            p++;
+        if (*p != '>' || p == label) {
+            err = "bad o-word name";
+            return false;
+        }
+        length = p++ - label;
     } else {
         label = p;
         strtol(p, const_cast<char **>(&p), 10);
@@ -301,36 +351,61 @@ static bool split_control(const char *s, const char *&label, size_t &length, Kin
 }
 
 // label points into text
-static bool o_word(const std::string &text, const char *&label, size_t &length, Kind &kind)
+static bool o_word(const char *text, const char *&label, size_t &length, Kind &kind)
 {
     uint8_t arg;
     std::string e;
-    return is_control(text.c_str()) && split_control(text.c_str(), label, length, kind, arg, e);
+    return is_control(text) && split_control(text, label, length, kind, arg, e);
+}
+
+static long label_number(const char *s, size_t n)
+{
+    char buf[16];
+    if (n >= sizeof(buf))
+        n = sizeof(buf) - 1;
+    memcpy(buf, s, n);
+    buf[n] = '\0';
+    return strtol(buf, nullptr, 10);
 }
 
 // numeric labels compare by value, so o1 and o01 are the same block
 static bool label_equal(const char *a, size_t alen, const char *b, size_t blen)
 {
-    if (isdigit((unsigned char)a[0]) && isdigit((unsigned char)b[0])) {
-        return strtol(std::string(a, alen).c_str(), nullptr, 10) == strtol(std::string(b, blen).c_str(), nullptr, 10);
-    }
+    if (isdigit((unsigned char)a[0]) && isdigit((unsigned char)b[0]))
+        return label_number(a, alen) == label_number(b, blen);
+
     return alen == blen && strncasecmp(a, b, alen) == 0;
 }
 
-// the blocks open at a line: o-words pair by label, a branch takes the place of its if or elseif
-struct Blocks {
-    struct Open { Kind kind; std::string label; unsigned line; uint32_t offset; };
-    std::vector<Open> open;
-    bool take(Kind kind, const std::string &label, unsigned line, uint32_t offset,
-              std::string &err);
-};
+static void copy_label(char *out, const char *label, size_t length)
+{
+    if (length > MAX_LABEL)
+        length = MAX_LABEL;
+    memcpy(out, label, length);
+    out[length] = '\0';
+}
 
-bool Blocks::take(Kind kind, const std::string &label, unsigned line, uint32_t offset,
+bool Blocks::push(Kind kind, const char *label, size_t length, unsigned line, uint32_t offset,
                   std::string &err)
 {
-    Open *top = open.empty() ? nullptr : &open.back();
+    if (n == MAX_OPEN) {
+        err = "blocks nested too deep";
+        return false;
+    }
+    Open &o = open[n++];
+    o.kind = kind;
+    o.line = line;
+    o.offset = offset;
+    copy_label(o.label, label, length);
+    return true;
+}
+
+bool Blocks::take(Kind kind, const char *label, size_t length, unsigned line, uint32_t offset,
+                  std::string &err)
+{
+    Open *top = n == 0 ? nullptr : &open[n - 1];
     auto ours = [&](const Open &o) {
-        return label_equal(o.label.data(), o.label.size(), label.data(), label.size());
+        return label_equal(o.label, strlen(o.label), label, length);
     };
     bool in_if = top != nullptr && top->kind >= IF && top->kind <= ELSE && ours(*top);
     switch (kind) {
@@ -339,11 +414,9 @@ bool Blocks::take(Kind kind, const std::string &label, unsigned line, uint32_t o
                 err = std::string("sub inside ") + KEYWORDS[top->kind];
                 return false;
             }
-            open.push_back(Open{kind, label, line, offset});
-            return true;
+            return push(kind, label, length, line, offset, err);
         case IF: case WHILE: case REPEAT:
-            open.push_back(Open{kind, label, line, offset});
-            return true;
+            return push(kind, label, length, line, offset, err);
         case ELSEIF: case ELSE:
             if (!in_if) {
                 err = "no matching if";
@@ -353,14 +426,17 @@ bool Blocks::take(Kind kind, const std::string &label, unsigned line, uint32_t o
                 err = "branch after else";
                 return false;
             }
-            *top = Open{kind, label, line, offset};
+            top->kind = kind;
+            top->line = line;
+            top->offset = offset;
+            copy_label(top->label, label, length);
             return true;
         case ENDIF:
             if (!in_if) {
                 err = "no matching if";
                 return false;
             }
-            open.pop_back();
+            n--;
             return true;
         case ENDWHILE: case ENDREPEAT: case ENDSUB: {
             Kind want = kind == ENDWHILE ? WHILE : kind == ENDREPEAT ? REPEAT : SUB;
@@ -368,18 +444,18 @@ bool Blocks::take(Kind kind, const std::string &label, unsigned line, uint32_t o
                 err = std::string("no matching ") + KEYWORDS[want];
                 return false;
             }
-            open.pop_back();
+            n--;
             return true;
         }
         case BREAK: case CONTINUE:
-            for (const Open &o : open) {
-                if ((o.kind == WHILE || o.kind == REPEAT) && ours(o))
+            for (unsigned i = 0; i < n; i++) {
+                if ((open[i].kind == WHILE || open[i].kind == REPEAT) && ours(open[i]))
                     return true;
             }
             err = "no matching loop";
             return false;
         case RETURN: case ABORT:
-            if (open.empty() || open[0].kind != SUB) {
+            if (n == 0 || open[0].kind != SUB) {
                 err = std::string(KEYWORDS[kind]) + " outside sub";
                 return false;
             }
@@ -418,65 +494,58 @@ public:
     bool set_named(const char *, float, std::string &) override { return true; }
 };
 
-bool Library::load(Source &src, std::string &err)
+bool Library::evict(std::string &err)
 {
-    source = &src;
-    std::vector<Sub>().swap(subs);
-    std::string().swap(names);
-    error_offset = 0;
-    Calls calls;
-    for (unsigned i = 0; i < src.segments.size(); i++) {
-        if (!check(i, calls, err))
-            return false;
+    int s = source->evictable();
+    if (s < 0) {
+        err = "too many scripts at once";
+        return false;
     }
-    for (const std::pair<std::string, uint32_t> &c : calls) {
-        if (find_sub(c.first.c_str()) < 0) {
-            char buf[24];
-            error_offset = c.second;
-            snprintf(buf, sizeof(buf), "line %u: ", src.line_of(c.second));
-            err = buf + std::string("call to unknown sub ") + c.first;
-            return false;
-        }
-    }
-    subs.shrink_to_fit();
-    names.shrink_to_fit();
-    src.release();
+    forget(s);
+    source->remove(s);
     return true;
 }
 
-bool Library::check(unsigned segment, Calls &calls, std::string &err)
+bool Library::check(int segment, std::string &err)
 {
     Source &src = *source;
-    Blocks blocks;
+    blocks.n = 0;
     Permissive permissive;
-    std::string text, e;
+    std::string e;
     float args[Runner::MAX_ARGS];
-    unsigned end = src.segments[segment].base + src.segments[segment].size, n = 0;
-    error_offset = src.segments[segment].base;
+    const Source::Segment &seg = src.segment(segment);
+    unsigned end = seg.base + seg.size, n = 0;
+    error_offset = seg.base;
 
     auto unclosed = [&]() {
         char buf[48];
-        error_offset = blocks.open.back().offset;
-        snprintf(buf, sizeof(buf), "line %u: unclosed %s", blocks.open.back().line,
-                 KEYWORDS[blocks.open.back().kind]);
+        error_offset = blocks.open[blocks.n - 1].offset;
+        snprintf(buf, sizeof(buf), "line %u: unclosed %s", blocks.open[blocks.n - 1].line,
+                 KEYWORDS[blocks.open[blocks.n - 1].kind]);
         err = buf;
         return false;
     };
 
-    for (unsigned at = src.segments[segment].base, next; at < end && src.line_at(at, text, next);
+    size_t size;
+    for (unsigned at = seg.base, next; at < end && src.line_at(at, text, sizeof(text), size, next);
          at = next, n++) {
-        trim(text);
         char lbuf[24];
         snprintf(lbuf, sizeof(lbuf), "line %u: ", n + 1);
-        std::string lineno = lbuf;
         error_offset = at;
-        if (text.empty() || text[0] == ';') continue;
+        if (size >= sizeof(text)) {
+            err = std::string(lbuf) + "line too long";
+            return false;
+        }
+        const char *t = trim(text, size);
+        if (size == 0 || t[0] == ';')
+            continue;
 
-        if (!is_control(text.c_str())) {
+
+        if (!is_control(t)) {
             gcode::Line l;
-            bool ok = text[0] == '#' ? gcode::assign(text.c_str(), permissive, e) : l.parse(text.c_str(), &permissive);
+            bool ok = t[0] == '#' ? gcode::assign(t, permissive, e) : l.parse(t, &permissive);
             if (!ok) {
-                err = lineno + (text[0] == '#' ? e : l.error_text());
+                err = lbuf + (t[0] == '#' ? e : l.error_text());
                 return false;
             }
             continue;
@@ -486,17 +555,17 @@ bool Library::check(unsigned segment, Calls &calls, std::string &err)
         size_t length;
         Kind kind;
         uint8_t arg;
-        if (!split_control(text.c_str(), label, length, kind, arg, e)) {
-            err = lineno + e;
+        if (!split_control(t, label, length, kind, arg, e)) {
+            err = lbuf + e;
             return false;
         }
         if (length > MAX_LABEL) {
-            err = lineno + "label too long";
+            err = std::string(lbuf) + "label too long";
             return false;
         }
         unsigned nargs;
-        if (!parse_args(text.c_str() + arg, args, nargs, &permissive, e)) {
-            err = lineno + e;
+        if (!parse_args(t + arg, args, nargs, &permissive, e)) {
+            err = lbuf + e;
             return false;
         }
         bool needs_one = kind == IF || kind == ELSEIF || kind == WHILE || kind == REPEAT
@@ -504,30 +573,34 @@ bool Library::check(unsigned segment, Calls &calls, std::string &err)
         bool any = kind == RETURN || kind == CALL;
         if ((needs_one && nargs != 1) || (kind == RETURN && nargs > 1)
             || (!needs_one && !any && nargs != 0)) {
-            err = lineno + (needs_one ? "expected one [condition]" : "unexpected argument");
+            err = lbuf + std::string(needs_one ? "expected one [condition]"
+                                               : "unexpected argument");
             return false;
         }
 
-        std::string name(label, length);
-        if (kind == SUB && find_sub(name.c_str()) >= 0) {
-            err = lineno + "duplicate sub " + name;
+        char name[MAX_LABEL + 1];
+        copy_label(name, label, length);
+        if (kind == SUB && find_sub(name) >= 0) {
+            err = std::string(lbuf) + "duplicate sub " + name;
             return false;
         }
-        if (!blocks.take(kind, name, n + 1, at, e)) {
-            err = lineno + e;
+        if (!blocks.take(kind, label, length, n + 1, at, e)) {
+            err = lbuf + e;
             return false;
         }
         if (kind == SUB) {
-            if (names.size() + length >= 0xFFFF) {
-                err = lineno + "too many subs";
+            if (n_subs == MAX_SUBS && !evict(e)) {
+                err = lbuf + e;
                 return false;
             }
-            subs.push_back(Sub{at, n + 1, uint16_t(names.size())});
-            names.append(name.c_str(), name.size() + 1);
+            Sub &s = subs[n_subs++];
+            s.offset = at;
+            s.line = n + 1;
+            s.segment = segment;
+            strcpy(s.name, name);
         }
-        if (kind == CALL) calls.push_back(std::make_pair(name, at));
     }
-    if (!blocks.open.empty())
+    if (blocks.n != 0)
         return unclosed(); // a block ends in the file that opened it
 
     return true;
@@ -535,51 +608,59 @@ bool Library::check(unsigned segment, Calls &calls, std::string &err)
 
 int Library::find_sub(const char *name) const
 {
-    for (unsigned i = 0; i < subs.size(); i++) {
-        if (label_equal(this->name(i), strlen(this->name(i)), name, strlen(name)))
+    for (unsigned i = 0; i < n_subs; i++) {
+        if (label_equal(subs[i].name, strlen(subs[i].name), name, strlen(name)))
             return i;
     }
     return -1;
 }
 
+void Library::forget(int segment)
+{
+    unsigned kept = 0;
+    for (unsigned i = 0; i < n_subs; i++) {
+        if (subs[i].segment != segment)
+            subs[kept++] = subs[i];
+    }
+    n_subs = kept;
+}
+
 int Library::find(const char *name, std::string &err)
 {
     int i = find_sub(name);
-    if (i >= 0)
+    if (i >= 0) {
+        source->touch(subs[i].segment);
         return i;
-
-    std::string path;
-    if (resolver != nullptr) {
-        for (const std::string &p : resolver->paths(name)) {
-            if (source->add(p)) {
-                path = p;
-                break;
-            }
-        }
     }
-    if (path.empty()) {
+
+    char path[Source::MAX_PATH];
+    if (resolver == nullptr || !resolver->resolve(name, path, sizeof(path))) {
         err = std::string("no sub ") + name;
         return -1;
     }
-    size_t had = subs.size(), named = names.size();
-    Calls calls;
-    bool ok = check(source->segments.size() - 1, calls, err);
-    source->release();
+    if (!source->room() && !evict(err))
+        return -1;
+
+    int segment = source->add(path);
+    if (segment < 0) {
+        err = std::string("cannot read ") + path;
+        return -1;
+    }
+    source->pin_also(segment);
+    bool ok = check(segment, err);
     if (ok && (i = find_sub(name)) >= 0)
         return i;
 
-    err = ok ? path + " holds no o<" + name + "> sub" : source->located(err, error_offset);
-    subs.resize(had);
-    names.resize(named);
-    free(source->segments.back().path);
-    source->segments.pop_back();
+    err = ok ? std::string(path) + " holds no o<" + name + "> sub"
+             : source->located(err, error_offset);
+    forget(segment);
+    source->remove(segment);
     return -1;
 }
 
 void Library::reset()
 {
-    std::vector<Sub>().swap(subs);
-    std::string().swap(names);
+    n_subs = 0;
     if (source != nullptr)
         source->clear();
 }
@@ -587,22 +668,32 @@ void Library::reset()
 Runner::Runner(Library &library, gcode::ParamStore &machine)
     : library(library), machine(machine), store(*this)
 {
-    frames.reserve(MAX_DEPTH);
-    named.push_back(Named{GLOBAL, "_value", 0});
-    named.push_back(Named{GLOBAL, "_value_returned", 0});
+    named[0] = Named{GLOBAL, "_value", 0};
+    named[1] = Named{GLOBAL, "_value_returned", 0};
+    n_named = 2;
 }
 
 Runner::Named *Runner::find_named(const char *name, uint8_t depth)
 {
-    for (Named &n : named) if (n.depth == depth && n.name == name) return &n;
+    for (unsigned i = 0; i < n_named; i++) {
+        if (named[i].depth == depth && strcmp(named[i].name, name) == 0)
+            return &named[i];
+    }
     return nullptr;
+}
+
+const Runner::Named *Runner::find_named(const char *name, uint8_t depth) const
+{
+    return const_cast<Runner *>(this)->find_named(name, depth);
 }
 
 bool Runner::Store::get(int n, float &v) const
 {
     if (n >= 1 && n <= (int)MAX_ARGS && !r.at_main()) {
-        if (r.frames.empty()) return false;
-        const Frame &f = r.frames.back();
+        if (r.n_frames == 0)
+            return false;
+
+        const Frame &f = r.top();
         if (!(f.has_arg & (1u << (n - 1)))) return false;
         v = r.args[f.base + n - 1];
         return true;
@@ -613,8 +704,14 @@ bool Runner::Store::get(int n, float &v) const
 bool Runner::Store::set(int n, float v)
 {
     if (n >= 1 && n <= (int)MAX_ARGS && !r.at_main()) {
-        Frame &f = r.frames.back();
-        if (r.args.size() < size_t(f.base + n)) r.args.resize(f.base + n, 0);
+        Frame &f = r.top();
+        if (r.n_args < f.base + n) {
+            if (f.base + n > MAX_ARG_POOL)
+                return false;
+
+            while (r.n_args < f.base + n)
+                r.args[r.n_args++] = 0;
+        }
         r.args[f.base + n - 1] = v;
         f.has_arg |= 1u << (n - 1);
         return true;
@@ -625,7 +722,7 @@ bool Runner::Store::set(int n, float v)
 bool Runner::Store::get_named(const char *name, float &v) const
 {
     if (name[0] == '_' && r.machine.get_named(name, v)) return true;
-    const Named *n = r.find_named(name, name[0] == '_' ? GLOBAL : r.frames.size() - 1);
+    const Named *n = r.find_named(name, name[0] == '_' ? GLOBAL : r.n_frames - 1);
     if (n == nullptr) return false;
     v = n->value;
     return true;
@@ -634,7 +731,7 @@ bool Runner::Store::get_named(const char *name, float &v) const
 bool Runner::Store::has_named(const char *name) const
 {
     if (name[0] == '_' && r.machine.has_named(name)) return true;
-    return r.find_named(name, name[0] == '_' ? GLOBAL : r.frames.size() - 1) != nullptr;
+    return r.find_named(name, name[0] == '_' ? GLOBAL : r.n_frames - 1) != nullptr;
 }
 
 bool Runner::Store::set_named(const char *name, float v, std::string &err)
@@ -643,27 +740,37 @@ bool Runner::Store::set_named(const char *name, float v, std::string &err)
         if (r.machine.set_named(name, v, err)) return true;
         if (r.machine.has_named(name)) return false;
     }
-    uint8_t depth = name[0] == '_' ? GLOBAL : r.frames.size() - 1;
+    uint8_t depth = name[0] == '_' ? GLOBAL : r.n_frames - 1;
     if (Named *n = r.find_named(name, depth)) {
         n->value = v;
         return true;
     }
-    if (r.named.size() >= MAX_NAMED) {
+    if (r.n_named >= MAX_NAMED) {
         err = "too many named parameters";
         return false;
     }
-    r.named.push_back(Named{depth, name, v});
+    if (strlen(name) > MAX_NAME) {
+        err = "parameter name too long";
+        return false;
+    }
+    Named &n = r.named[r.n_named++];
+    n.depth = depth;
+    strcpy(n.name, name);
+    n.value = v;
     return true;
 }
 
 bool Runner::push(int sub, const float *args, unsigned nargs, std::string &err)
 {
-    if (frames.size() >= MAX_DEPTH) {
+    if (n_frames >= MAX_DEPTH) {
         err = "call too deep";
         return false;
     }
-    frames.emplace_back();
-    Frame &f = frames.back();
+    if (n_args + nargs > MAX_ARG_POOL) {
+        err = "too many arguments in flight";
+        return false;
+    }
+    Frame &f = frames[n_frames++];
     f.at = sub < 0 ? 0 : library.source->next(library.subs[sub].offset);
     f.line = sub < 0 ? 1 : library.subs[sub].line + 1;
     f.origin = sub < 0 ? 0 : library.subs[sub].offset;
@@ -674,33 +781,54 @@ bool Runner::push(int sub, const float *args, unsigned nargs, std::string &err)
 
         f.entered = last_entered;
     }
-    f.base = this->args.size();
+    f.base = n_args;
     f.testing = false;
     f.main = sub < 0;
     f.has_arg = nargs == 0 ? 0 : (nargs >= 32 ? ~0u : (1u << nargs) - 1);
-    this->args.insert(this->args.end(), args, args + nargs);
+    f.n_loops = 0;
+    memcpy(this->args + n_args, args, nargs * sizeof(float));
+    n_args += nargs;
     return true;
 }
 
 void Runner::pop()
 {
-    uint8_t depth = frames.size() - 1;
-    if (frames.back().main) main_ended = Place{frames.back().at, frames.back().line};
-    for (unsigned i = 0; i < named.size();) {
-        if (named[i].depth == depth) named.erase(named.begin() + i);
-        else i++;
+    uint8_t depth = n_frames - 1;
+    Frame &f = top();
+    if (f.main)
+        main_ended = Place{f.at, f.line};
+
+    unsigned kept = 0;
+    for (unsigned i = 0; i < n_named; i++) {
+        if (named[i].depth != depth)
+            named[kept++] = named[i];
     }
-    args.resize(frames.back().base);
-    frames.pop_back();
+    n_named = kept;
+    n_args = f.base;
+    n_frames--;
+}
+
+uint16_t Runner::standing_in() const
+{
+    uint16_t mask = 0;
+    for (unsigned i = 0; i < n_frames; i++) {
+        int s = library.source->segment_of(frames[i].main ? frames[i].at : frames[i].origin);
+        if (s >= 0)
+            mask |= uint16_t(1u << s);
+    }
+    return mask;
 }
 
 bool Runner::call(const char *sub, const float *args, unsigned nargs, std::string &err)
 {
-    if (frames.empty()) reset();
+    if (n_frames == 0)
+        reset();
+
     if (nargs > MAX_ARGS) {
         err = "too many arguments";
         return false;
     }
+    library.source->pin(standing_in());
     int index = library.find(sub, err);
     if (index < 0)
         return false;
@@ -712,7 +840,7 @@ std::string Runner::frame_args(unsigned level) const
 {
     const Frame &f = frames[level];
     std::string out;
-    char buf[Library::MAX_LABEL + 24];
+    char buf[MAX_NAME + 24];
     for (unsigned n = 0; n < MAX_ARGS; n++) {
         if (!(f.has_arg & (1u << n)))
             continue;
@@ -721,12 +849,12 @@ std::string Runner::frame_args(unsigned level) const
                  (double)args[f.base + n]);
         out += buf;
     }
-    for (const Named &v : named) {
+    for (unsigned i = 0; i < n_named; i++) {
+        const Named &v = named[i];
         if (v.depth != level)
             continue;
 
-        snprintf(buf, sizeof(buf), "%s%s=%g", out.empty() ? "" : " ", v.name.c_str(),
-                 (double)v.value);
+        snprintf(buf, sizeof(buf), "%s%s=%g", out.empty() ? "" : " ", v.name, (double)v.value);
         out += buf;
     }
     return out;
@@ -749,23 +877,27 @@ bool Runner::goto_main(unsigned line, std::string &err)
         return false;
     }
     Source &src = *library.source;
-    const Source::Segment &s = src.segments[src.segment_of(main_start)];
-    Blocks blocks;
-    std::string text, e;
+    const Source::Segment &s = src.segment(src.segment_of(main_start));
+    Blocks &blocks = library.blocks;
+    blocks.n = 0;
+    std::string e;
     unsigned at = s.base, end = s.base + s.size, n = 1;
-    for (unsigned next; n < line && at < end && src.line_at(at, text, next); at = next, n++) {
-        trim(text);
+    size_t size;
+    char *text = library.text;
+    for (unsigned next; n < line && at < end && src.line_at(at, text, MAX_TEXT, size, next);
+         at = next, n++) {
+        const char *t = trim(text, size);
         const char *label;
         size_t length;
         Kind kind;
-        if (o_word(text, label, length, kind)) {
-            blocks.take(kind, std::string(label, length), n, at, e);
+        if (o_word(t, label, length, kind)) {
+            blocks.take(kind, label, length, n, at, e);
         }
     }
-    if (!blocks.open.empty()) {
+    if (blocks.n != 0) {
         char buf[64];
         snprintf(buf, sizeof(buf), "line %u is inside a block opened at line %u", line,
-                 blocks.open.back().line);
+                 blocks.open[blocks.n - 1].line);
         err = buf;
         return false;
     }
@@ -773,14 +905,14 @@ bool Runner::goto_main(unsigned line, std::string &err)
     f.at = at;
     f.line = n;
     f.testing = false;
-    f.loops.clear();
+    f.n_loops = 0;
     return true;
 }
 
 bool Runner::set_local(const char *name, float v)
 {
     std::string ignored;
-    return !frames.empty() && name[0] != '_' && store.set_named(name, v, ignored);
+    return n_frames != 0 && name[0] != '_' && store.set_named(name, v, ignored);
 }
 
 // the line stays where it is, to be read again
@@ -797,7 +929,7 @@ Runner::Result Runner::refused(std::string &err, const std::string &msg, bool co
 
 Runner::Result Runner::fail(std::string &err, const std::string &msg)
 {
-    last_place = frames.empty() ? Place{0, 0} : Place{frames.back().at, frames.back().line};
+    last_place = n_frames == 0 ? Place{0, 0} : Place{top().at, top().line};
     err = msg;
     stop();
     return ERROR;
@@ -808,50 +940,77 @@ bool Runner::arguments(const char *p, float *out, unsigned &n, std::string &err)
     return parse_args(p, out, n, &store, err);
 }
 
-bool Runner::call_line(const std::string &line, std::string &sub, std::string &err)
+// whether the loop's line carries this label
+bool Runner::loop_is(const Loop &l, const char *label, size_t length)
 {
-    std::string text = line;
-    trim(text);
+    char *text = library.text;
+    size_t size;
+    unsigned next;
+    const char *at;
+    size_t n;
+    Kind kind;
+    return library.source->line_at(l.at, text, MAX_TEXT, size, next) && size < MAX_TEXT
+           && o_word(trim(text, size), at, n, kind) && label_equal(at, n, label, length);
+}
+
+bool Runner::call_line(const char *text, char *sub, size_t room, std::string &err)
+{
+    while (*text == ' ' || *text == '\t')
+        text++;
+
     const char *label;
     size_t length;
     Kind kind;
     uint8_t arg;
-    if (!split_control(text.c_str(), label, length, kind, arg, err))
+    if (!split_control(text, label, length, kind, arg, err))
         return false;
 
     if (kind != CALL) {
         err = "only a call runs from here";
         return false;
     }
-    sub.assign(label, length);
+    if (length >= room) {
+        err = "sub name too long";
+        return false;
+    }
+    memcpy(sub, label, length);
+    sub[length] = '\0';
     float v[MAX_ARGS];
     unsigned n;
-    return arguments(text.c_str() + arg, v, n, err) && call(sub.c_str(), v, n, err);
+    return arguments(text + arg, v, n, err) && call(sub, v, n, err);
 }
 
 bool Runner::find(const Mark &from, const char *label, size_t length, unsigned kinds, Mark &out,
                   std::string &err)
 {
     Source &src = *library.source;
+    char *text = library.text;   // this->line holds the line the search starts from
+    Blocks &blocks = library.blocks;
+    blocks.n = 0;
     int segment = src.segment_of(from.at);
     unsigned line = from.line + 1;
-    Blocks blocks;
-    std::string text, e;
+    std::string e;
     unsigned next;
-    for (unsigned at = from.next; src.segment_of(at) == segment && src.line_at(at, text, next);
+    size_t size;
+    for (unsigned at = from.next;
+         src.segment_of(at) == segment && src.line_at(at, text, MAX_TEXT, size, next);
          at = next, line++) {
-        trim(text);
+        if (size >= MAX_TEXT) {
+            next = src.next(at);
+            continue;
+        }
+        const char *t = trim(text, size);
         const char *l;
         size_t n;
         Kind kind;
-        if (!o_word(text, l, n, kind))
+        if (!o_word(t, l, n, kind))
             continue;
 
-        if (blocks.open.empty() && (kinds & (1u << kind)) && label_equal(l, n, label, length)) {
+        if (blocks.n == 0 && (kinds & (1u << kind)) && label_equal(l, n, label, length)) {
             out = Mark{at, line, next};
             return true;
         }
-        blocks.take(kind, std::string(l, n), line, at, e);
+        blocks.take(kind, l, n, line, at, e);
     }
     err = "no end to o" + std::string(label, length);
     return false;
@@ -868,7 +1027,7 @@ bool Runner::control(const Mark &here, const char *text, std::string &err)
         return false;
 
     const char *rest = text + arg;
-    Frame &f = frames.back();
+    Frame &f = top();
     float v[MAX_ARGS];
     unsigned n;
     Mark end;
@@ -898,12 +1057,12 @@ bool Runner::control(const Mark &here, const char *text, std::string &err)
             stop();
             return true;
         case CALL: {
-            unsigned caller = frames.size() - 1;
-            std::string sub;
-            if (!call_line(std::string(text), sub, err))
+            unsigned caller = n_frames - 1;
+            char sub[MAX_LABEL + 1];
+            if (!call_line(text, sub, sizeof(sub), err))
                 return false;
 
-            frames[caller].at = here.next; // by index: push may reallocate
+            frames[caller].at = here.next;
             frames[caller].line = here.line + 1;
             return true;
         }
@@ -936,7 +1095,7 @@ bool Runner::control(const Mark &here, const char *text, std::string &err)
             jump_after(here);
             return true;
         case WHILE: case REPEAT: {
-            bool entered = !f.loops.empty() && f.loops.back().at == here.at;
+            bool entered = f.n_loops != 0 && f.loops[f.n_loops - 1].at == here.at;
             if (!entered || kind == WHILE) {
                 if (!arguments(rest, v, n, err)) return false;
                 if (kind == REPEAT && v[0] < 0) {
@@ -945,16 +1104,25 @@ bool Runner::control(const Mark &here, const char *text, std::string &err)
                 }
             }
             if (!entered) {
-                uint32_t left = kind == REPEAT ? uint32_t(v[0]) : 0;
-                f.loops.push_back(Loop{here.at, here.line, left, std::string(label, length)});
+                if (f.n_loops == MAX_LOOPS) {
+                    err = "loops nested too deep";
+                    return false;
+                }
+                Loop &l = f.loops[f.n_loops++];
+                l.at = here.at;
+                l.line = here.line;
+                l.left = kind == REPEAT ? uint32_t(v[0]) : 0;
             }
-            bool more = kind == WHILE ? v[0] != 0 : f.loops.back().left > 0;
+            Loop &loop = f.loops[f.n_loops - 1];
+            bool more = kind == WHILE ? v[0] != 0 : loop.left > 0;
             if (more) {
-                if (kind == REPEAT) f.loops.back().left--;
+                if (kind == REPEAT)
+                    loop.left--;
+
                 jump_after(here);
                 return true;
             }
-            f.loops.pop_back();
+            f.n_loops--;
             unsigned ends = kind == WHILE ? 1u << ENDWHILE : 1u << ENDREPEAT;
             if (!find(here, label, length, ends, end, err))
                 return false;
@@ -963,22 +1131,24 @@ bool Runner::control(const Mark &here, const char *text, std::string &err)
             return true;
         }
         case ENDWHILE: case ENDREPEAT: case CONTINUE: case BREAK: {
-            // loops opened inside this one sit above it on the stack
+            // loops opened inside this one sit above it on the stack; the file was checked, so
+            // an end closes the innermost and a break names one that is open
             auto ours = [&]() {
-                const std::string &l = f.loops.back().label;
-                return label_equal(l.data(), l.size(), label, length);
+                return f.n_loops == 1 || loop_is(f.loops[f.n_loops - 1], label, length);
             };
             bool leaving = kind == BREAK || kind == CONTINUE;
-            while (leaving && !f.loops.empty() && !ours()) f.loops.pop_back();
-            if (f.loops.empty() || !ours()) {
+            while (leaving && f.n_loops != 0 && !ours())
+                f.n_loops--;
+
+            if (f.n_loops == 0 || !ours()) {
                 err = std::string(KEYWORDS[kind]) + " outside its loop";
                 return false;
             }
             if (kind != BREAK) {
-                jump_to(f.loops.back().at, f.loops.back().line);
+                jump_to(f.loops[f.n_loops - 1].at, f.loops[f.n_loops - 1].line);
                 return true;
             }
-            f.loops.pop_back();
+            f.n_loops--;
             if (!find(here, label, length, 1u << ENDWHILE | 1u << ENDREPEAT, end, err)) {
                 return false;
             }
@@ -1019,13 +1189,22 @@ bool Runner::message(const char *text, std::string &out, std::string &err)
         }
         const char *p = text + i + 1;
         float v;
-        char name[gcode::MAX_PARAM_NAME];
         bool ok;
         if (*p == '<') {
-            ok = gcode::named_param(p, name, sizeof(name), err) && store.get_named(name, v);
-            if (!ok && err.empty())
-                err = std::string("no value for parameter #<") + name + ">";
-
+            char name[MAX_NAME + 1];
+            const char *e = strchr(++p, '>');
+            size_t n = e != nullptr ? size_t(e - p) : 0;
+            ok = n != 0 && n <= MAX_NAME;
+            if (ok) {
+                memcpy(name, p, n);
+                name[n] = '\0';
+                ok = store.get_named(name, v);
+                p = e + 1;
+            }
+            if (!ok) {
+                err = n == 0 ? "bad parameter name"
+                             : "no value for parameter #<" + std::string(name, n) + ">";
+            }
         } else {
             char *end;
             long n = strtol(p, &end, 10);
@@ -1047,8 +1226,8 @@ bool Runner::message(const char *text, std::string &out, std::string &err)
 
 Runner::Result Runner::step(std::string &out, std::string &err)
 {
-    while (!frames.empty()) {
-        Frame &f = frames.back();
+    while (n_frames != 0) {
+        Frame &f = top();
         unsigned at = f.at, next;
         size_t size;
         if (!library.source->line_at(at, line, sizeof(line), size, next)) {
@@ -1085,11 +1264,11 @@ Runner::Result Runner::step(std::string &out, std::string &err)
             return fail(err, "script does not progress");
         }
         if (ctl) {
-            size_t depth = frames.size();
+            size_t depth = n_frames;
             if (!control(Mark{at, f.line, next}, text, e))
                 return refused(err, e, true);
 
-            if (frames.size() < depth && at_main())
+            if (n_frames < depth && at_main())
                 return RETURNED;
         } else if (text[0] == '#') {
             if (!gcode::assign(text, store, e))

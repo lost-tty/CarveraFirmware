@@ -264,7 +264,7 @@ bool GcodeDispatch::buffer(const std::string &line, StreamOutput *stream, std::s
 void GcodeDispatch::init()
 {
     Parameters::init();
-    program_line.message.reserve(script::Runner::MAX_TEXT);
+    program_line.message.reserve(script::MAX_TEXT);
     modal_motion= 0;
     modal_cycle= 0;
     cycle_initial= 0;

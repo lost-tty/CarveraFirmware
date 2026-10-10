@@ -369,7 +369,7 @@ void SimpleShell::rm_command( string parameters, StreamOutput *stream )
     } else {
     	remove(absolute_from_relative(md5_path, stream).c_str());
     	remove(absolute_from_relative(lz_path, stream).c_str());
-    	program.macros().file_changed(toRemove.c_str());
+    	program.file_changed(toRemove.c_str());
     	stream->send(Frame::LOAD_FINISH, "ok\r\n", 4);
     }
 }
@@ -392,8 +392,8 @@ void SimpleShell::mv_command( string parameters, StreamOutput *stream )
     } else  {
     	rename(md5_from.c_str(), md5_to.c_str());
         rename(lz_from.c_str(), lz_to.c_str());
-        program.macros().file_changed(from.c_str());
-        program.macros().file_changed(to.c_str());
+        program.file_changed(from.c_str());
+        program.file_changed(to.c_str());
         stream->send(Frame::LOAD_FINISH, "ok\r\n", 4);
 		stream->printf("renamed %s to %s\r\n", from.c_str(), to.c_str());
     }

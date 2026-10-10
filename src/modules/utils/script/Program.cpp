@@ -15,13 +15,29 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include "semphr.h"
 
-static const std::vector<std::string> MACRO_PATHS= {SCRIPTS_DIR, "/" MACROFS_MOUNT "/"};
+
+static SemaphoreHandle_t guard;
+static StaticSemaphore_t guard_store;
+
+Program::Guard::Guard()
+{
+    if(guard != nullptr)
+        xSemaphoreTakeRecursive(guard, portMAX_DELAY);
+}
+
+Program::Guard::~Guard()
+{
+    if(guard != nullptr)
+        xSemaphoreGiveRecursive(guard);
+}
 
 void Program::on_module_loaded()
 {
-    files.load(MACRO_PATHS);
-    printk("%u macros found\n", unsigned(files.names().size()));
+    guard= xSemaphoreCreateRecursiveMutexStatic(&guard_store);
+    files.load();
+    printk("%u macros found\n", files.count());
     library.source= &source;
     library.resolver= &files;
     static script::Runner the_runner(library, gcode_dispatch.parameters());
@@ -34,6 +50,7 @@ void Program::on_module_loaded()
 
 bool Program::remap(const char *sub, const gcode::Words &words, std::string &err)
 {
+    Guard g;
     // a sub's own lines keep the codes' built-in meaning
     if(in_sub() || !files.has(sub))
         return false;
@@ -50,6 +67,7 @@ bool Program::remap(const char *sub, const gcode::Words &words, std::string &err
 
 bool Program::run_sub(const char *sub)
 {
+    Guard g;
     if(!files.has(sub))
         return false;
 
@@ -61,19 +79,27 @@ bool Program::run_sub(const char *sub)
     return false;
 }
 
+void Program::file_changed(const char *path)
+{
+    Guard g;
+    files.file_changed(path);
+}
+
 bool Program::load_job(const std::string &path, std::string &err)
 {
+    Guard g;
     script::Source &src= source;
     library.reset();
-    if(!src.add_job(path)) {
+    if(!src.add_job(path.c_str())) {
         err= "File not found: " + path;
         return false;
     }
-    if(!runner->start_main(src.segments[src.job()].base, err)) {
+    if(!runner->start_main(src.segment(src.job()).base, err)) {
         src.remove_job();
         return false;
     }
-    name= path;
+    strncpy(name, path.c_str(), sizeof(name) - 1);
+    name[sizeof(name) - 1]= '\0';
     played= 0;
     pause= JOB;
     waiting= true;
@@ -94,10 +120,11 @@ bool Program::can_call(std::string &err) const
     return false;
 }
 
-bool Program::called(const std::string &sub, StreamOutput *stream, bool on_job)
+bool Program::called(const char *sub, StreamOutput *stream, bool on_job)
 {
     nested= on_job;
-    name= sub;
+    strncpy(name, sub, sizeof(name) - 1);
+    name[sizeof(name) - 1]= '\0';
     reply= stream;
     return true;
 }
@@ -105,19 +132,23 @@ bool Program::called(const std::string &sub, StreamOutput *stream, bool on_job)
 bool Program::call(const char *sub, const float *args, unsigned nargs, StreamOutput *stream,
                    std::string &err)
 {
+    Guard g;
     bool on_job= runner->at_main();
     return can_call(err) && runner->call(sub, args, nargs, err) && called(sub, stream, on_job);
 }
 
 bool Program::call_line(const std::string &text, StreamOutput *stream, std::string &err)
 {
+    Guard g;
     bool on_job= runner->at_main();
-    std::string sub;
-    return can_call(err) && runner->call_line(text, sub, err) && called(sub, stream, on_job);
+    char sub[script::MAX_LABEL + 1];
+    return can_call(err) && runner->call_line(text.c_str(), sub, sizeof(sub), err)
+           && called(sub, stream, on_job);
 }
 
 Program::Next Program::step(SerialMessage &msg)
 {
+    Guard g;
     follow_fence();
     if(!busy() || frozen())
         return NOTHING;
@@ -153,6 +184,7 @@ unsigned Program::played_line()
 
 unsigned Program::heads(Head *out)
 {
+    Guard g;
     uint32_t at[script::Runner::MAX_DEPTH];
     unsigned depth= shown_chain(at), n= 0;
     for (unsigned i= depth; i-- > 0;) {
@@ -162,7 +194,7 @@ unsigned Program::heads(Head *out)
         if(segment < 0)
             continue;
 
-        const script::Source::Segment &s= source.segments[segment];
+        const script::Source::Segment &s= source.segment(segment);
         unsigned line= line_of(at[i]);
         out[n++]= Head{s.path, s.size, line, job ? runner->main().line - 1 : line, job,
                        job ? 0 : frame_of(at[i])};
@@ -212,7 +244,7 @@ int Program::frame_of(uint32_t at) const
 int Program::file_of(uint32_t at) const
 {
     int segment= call_of(at) == 0 ? source.job() : calls[call_of(at) % CALLS].segment;
-    return at != 0 && segment >= 0 && unsigned(segment) < source.segments.size() ? segment : -1;
+    return at != 0 && source.valid(segment) ? segment : -1;
 }
 
 std::string Program::file_line(int segment, unsigned line) const
@@ -222,7 +254,7 @@ std::string Program::file_line(int segment, unsigned line) const
 
     char buf[16];
     snprintf(buf, sizeof(buf), ":%u", line);
-    return source.basename(segment) + buf;
+    return std::string(source.basename(segment)) + buf;
 }
 
 std::string Program::place(uint32_t at) const
@@ -247,11 +279,13 @@ void Program::note_calls()
 
 void Program::park(const SerialMessage &msg)
 {
+    Guard g;
     stepper.held= msg;
 }
 
 void Program::refused(uint32_t at)
 {
+    Guard g;
     // a halt inside stops everything, so nothing is left to stop here
     if(!busy())
         return;
@@ -312,7 +346,7 @@ Program::Next Program::advance(SerialMessage &msg)
         case script::Runner::RETURNED:
             if(nested) {
                 finish();
-                name= job_name();
+                strncpy(name, job_name(), sizeof(name) - 1);
             }
             return MORE;
         case script::Runner::DONE: {
@@ -320,7 +354,7 @@ Program::Next Program::advance(SerialMessage &msg)
             finish();
             ending= playing();
             if(reason != 0) {
-                printk("error:script %s aborted (%d)\n", name.c_str(), (int)reason);
+                printk("error:script %s aborted (%d)\n", name, (int)reason);
                 halt(reason > 0 && reason < 255 ? (int)reason : SCRIPT);
             }
             return MORE;
@@ -331,7 +365,7 @@ Program::Next Program::advance(SerialMessage &msg)
             std::string where= file_line(source.segment_of(runner->last().offset),
                                          runner->last().line) + ": " + err;
             finish();
-            printk("error:script %s %s\n", name.c_str(), where.c_str());
+            printk("error:script %s %s\n", name, where.c_str());
             halt(SCRIPT);
             return NOTHING;
         }
@@ -341,34 +375,39 @@ Program::Next Program::advance(SerialMessage &msg)
 
 const char *Program::job_name() const
 {
+    Guard g;
     const script::Source &src= source;
-    return playing() ? src.segments[src.job()].path : "";
+    return playing() ? src.segment(src.job()).path : "";
 }
 
 unsigned Program::job_size() const
 {
+    Guard g;
     const script::Source &src= source;
-    return playing() ? src.segments[src.job()].size : 0;
+    return playing() ? src.segment(src.job()).size : 0;
 }
 
 unsigned Program::job_read() const
 {
+    Guard g;
     if(!playing())
         return 0;
 
     const script::Source &src= source;
-    return runner->main().offset - src.segments[src.job()].base;
+    return runner->main().offset - src.segment(src.job()).base;
 }
 
 // the hold brakes on the path and keeps the queue, so resuming carries on from where it stood
 void Program::suspend()
 {
+    Guard g;
     pause= playing() ? JOB : ALL;
     machine_task.hold(true);
 }
 
 void Program::resume()
 {
+    Guard g;
     lift_fence();
     stepper.stop_depth= 0;
     pause= NONE;
@@ -409,6 +448,7 @@ bool Program::step_running() const
 // lines queued before the suspend pass the conveyor's fence one by one
 bool Program::step(Step how)
 {
+    Guard g;
     if(step_running()) {
         if(!THEKERNEL->get_feed_hold())
             return false;
@@ -460,6 +500,7 @@ bool Program::cancel_pause()
 
 bool Program::jump(unsigned to, std::string &err)
 {
+    Guard g;
     if(!runner->goto_main(to, err))
         return false;
 
@@ -486,9 +527,12 @@ bool Program::stop_after_queued(uint32_t at)
 
 void Program::stop()
 {
+    Guard g;
     if(runner->running()) {
         runner->stop();
-        if(reply != nullptr) reply->printf("error:script %s stopped\r\n", name.c_str());
+        if(reply != nullptr)
+            reply->printf("error:script %s stopped\r\n", name);
+
         finish();
     }
     end_job();
@@ -521,6 +565,7 @@ void Program::finish()
 // an SD file may change before the next program
 void Program::forget()
 {
+    Guard g;
     if(!runner->running() && !playing())
         library.reset();
 }
@@ -529,6 +574,7 @@ void Program::forget()
 // coolant go off as after M2
 void Program::end_job()
 {
+    Guard g;
     Outcome how= ending ? DONE : machine_task.is_halted() ? HALTED : STOPPED;
     ending= false;
     if(!playing())
@@ -543,7 +589,7 @@ void Program::end_job()
 
 void Program::halt(int reason)
 {
-    machine_task.halt(reason, name.empty() ? "script aborted" : name.c_str());
+    machine_task.halt(reason, name[0] == '\0' ? "script aborted" : name);
 }
 
 void Program::trace_shell(void *self, const char *, std::string cmd, StreamOutput *stream)
@@ -572,9 +618,9 @@ void Program::macro_shell(void *self, const char *cmd, std::string args, StreamO
 
 void Program::macro_list(std::string, StreamOutput *stream)
 {
-    for (const std::string &n : files.names()) {
-        stream->printf("%s\n", n.c_str());
-    }
+    files.each([](const char *n, void *ctx) {
+        static_cast<StreamOutput *>(ctx)->printf("%s\n", n);
+    }, stream);
 }
 
 void Program::macro_params(std::string, StreamOutput *stream)

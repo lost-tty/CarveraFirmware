@@ -632,7 +632,7 @@ void Transfer::finish(bool ok, bool keep_data, bool quiet)
             stream->printf(ok ? "Info: Download success: %s.\r\n"
                               : "Download failed for file: %s.\r\n", filename.c_str());
         } else if (ok) {
-            program.macros().file_changed(filename.c_str());
+            program.file_changed(filename.c_str());
             stream->printf("Info: upload success: %s.\r\n", filename.c_str());
         } else {
             stream->printf("Upload failed for file: %s.\r\n", filename.c_str());
