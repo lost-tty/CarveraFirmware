@@ -48,6 +48,26 @@ def kept_sections(path):
             pending = None
     return kept
 
+def pinned_end(path):
+    import re
+    text = open(path).read()
+    text = text[text.index('Linker script and memory map'):]
+    start = None
+    end = 0
+    for line in text.splitlines():
+        head = re.match(r'^\.AHBSRAM\s+0x([0-9a-f]+)', line)
+        if head:
+            start = int(head.group(1), 16)
+            continue
+        if start is None:
+            continue
+        if line and not line.startswith(' '):
+            break
+        one = re.match(r'^ (\.ohci_data|AHBSRAM)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)', line)
+        if one:
+            end = max(end, int(one.group(2), 16) + int(one.group(3), 16) - start)
+    return end
+
 def pack(names, room, size_of, align_of):
     weight = {n: (size_of[n] + align_of[n] - 1) // align_of[n] * align_of[n] for n in names}
     unit = 4
@@ -101,7 +121,10 @@ def main():
     is_hot = lambda n: any(fnmatch.fnmatch(n, h) for h in hot)
     movable = [n for n in size_of if n.startswith('.bss.') and kind_of[n] == 'NOBITS' and not is_hot(n)]
     movable.sort(key=lambda n: (-align_of[n], -size_of[n], n))
-    placed = pack(movable, AHB_SIZE - used(pinned_ahb) - 8, size_of, align_of)
+    base = pinned_end(args.map)
+    top = max([align_of[n] for n in movable] + [4])
+    base = (base + top - 1) // top * top
+    placed = pack(movable, AHB_SIZE - base, size_of, align_of)
 
     tpl = open(args.template).read()
     lines = ''.join('        *(%s)\n' % n for n in placed)
@@ -110,7 +133,7 @@ def main():
 
     main_names = [n for n in size_of if n not in placed and n not in pinned_ahb]
     main_static = sum(size_of[n] for n in main_names)
-    ahb_static = used(pinned_ahb + placed)
+    ahb_static = base + used(placed)
     with open(args.table, 'w') as t:
         t.write('main RAM: %d static, about %d for the heap after the %d reserved\n' % (main_static, MAIN_SIZE - MAIN_RESERVED - main_static, MAIN_RESERVED))
         t.write('AHB RAM:  %d static, %d free\n\n' % (ahb_static, AHB_SIZE - ahb_static))
