@@ -10,18 +10,12 @@ o<m495> sub
   #<zprobe> = EXISTS[#<o>]
   #<leveling> = [EXISTS[#<a>] AND EXISTS[#<b>] AND EXISTS[#<i>] AND EXISTS[#<j>] AND EXISTS[#<h>]]
   o6 if [#<margin> OR #<zprobe> OR #<leveling>]
-    o7 if [#<_active_tool> NE 0]
-      o8 if [#<_active_tool> GT 0]
-        o<atc_drop> call [#<_active_tool>]
-      o8 endif
-      o<atc_pick> call [0] [#<_active_tool> LE 0]
-      o<calibrate_at> call [#<_atc_safe_z>] [1]
-      M493.2 T0
-    o7 endif
+    o<atc_change> call [0]
     o9 if [#<margin>]
       o<margin> call [#<x>] [#<y>] [#<c>] [#<d>]
     o9 endif
     o10 if [#<zprobe>]
+      M370
       o11 if [EXISTS[#<f>]]
         o<z_probe> call [#<x> + #<o>] [#<y> + #<f>]
       o11 else
@@ -29,11 +23,14 @@ o<m495> sub
       o11 endif
     o10 endif
     o12 if [#<leveling>]
+      M370
       o<auto_level> call [#<x>] [#<y>] [#<a>] [#<b>] [#<i>] [#<j>] [#<h>]
     o12 endif
   o6 endif
   o13 if [EXISTS[#<p>]]
-    G53 G0 Z#<_clearance_z>
-    G90 G0 X#<x> Y#<y>
+    o14 if [#<p> NE 0]
+      G53 G0 Z#<_clearance_z>
+      G90 G0 X#<x> Y#<y>
+    o14 endif
   o13 endif
 o<m495> endsub
