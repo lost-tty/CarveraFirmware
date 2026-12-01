@@ -52,4 +52,26 @@ struct StepPlayer {
         --left[m];
         return true;
     }
+
+    // Same as motor(m), plus exact Q0.16 crossing fraction u16 in [0, 65535] within the path step.
+    bool motor(uint8_t m, uint32_t &u16)
+    {
+        if(left[m] == 0)
+            return false;
+
+        uint32_t was= frac[m];
+        uint32_t v= vel[m];
+        frac[m]+= v;
+        vel[m]+= (uint32_t)acc[m];
+        acc[m]+= jrk[m];
+        if(frac[m] >= was)
+            return false;
+
+        --left[m];
+        uint32_t rem= 0U - was;
+        uint32_t lz= __builtin_clz(v);
+        uint32_t den= ((v << lz) >> 16) + 1U;
+        u16= (rem << lz) / den;
+        return true;
+    }
 };

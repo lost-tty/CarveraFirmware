@@ -494,9 +494,12 @@ uint32_t StepCompress::plateau(StepStream &out, float v, const Span &s, uint32_t
             if(n <= 2)
                 break;
 
+            float qslope= (float)add / (float)(1 << StepStream::k_add_shift);
             uint32_t m= n / 2;
-            float played= (float)ticks + (float)(m - 1) * slope;
-            if(within(played, per_mm * s.step(k + m - 1), half))
+            float played_mid= (float)ticks + (float)(m - 1) * qslope;
+            float played_end= (float)ticks + (float)(n - 1) * qslope;
+            if(within(played_mid, per_mm * s.step(k + m - 1), half) &&
+               within(played_end, per_mm * s.step(k + n - 1), half))
                 break;
 
             n= n * 5 / 8;

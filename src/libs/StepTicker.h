@@ -105,10 +105,10 @@ class StepTicker{
 
         bool start_next_block();
         void arm(uint32_t ticks);
+        void arm_at(uint32_t target);
         __attribute__((always_inline)) inline uint32_t run_tick(void);
         __attribute__((always_inline)) inline bool poll(uint32_t ticks, Motion &motion);
-        __attribute__((always_inline)) inline uint32_t after_step(uint32_t ticks, Motion motion);
-        __attribute__((always_inline)) inline void plan_step();
+        __attribute__((always_inline)) inline uint32_t schedule_step(uint32_t ticks, Motion motion);
         __attribute__((always_inline)) inline void send(uint32_t fire);
         void end_block(Motion motion);
         bool played_out() const
@@ -135,6 +135,13 @@ class StepTicker{
         volatile uint32_t step_sink{0};
         volatile uint32_t *step_out{&step_sink};   // FIOSET, or FIOCLR for inverted pins
         uint32_t due{0}, due_last{0};         // the next step's pins, and its motors' last steps
+        struct SubEvent { uint32_t fire, last, at; };
+        SubEvent sub[k_max_actuators];
+        uint8_t sub_idx{0}, sub_count{0};
+        uint32_t step_origin{0};              // logical start of the current path-step interval
+        uint32_t last_armed_at{0};            // target time of the most recently armed event
+        uint32_t min_gap_ticks{75};           // min spacing between distinct sub-step pulses
+        bool origin_valid{false};
         ProbeLatch latch_;
         Limit    limits[k_max_actuators * 2];
         uint8_t  n_limits{0};

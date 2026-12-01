@@ -38,6 +38,8 @@ StepTicker *StepTicker::instance;
 static StepStream step_stream;
 
 static const uint32_t k_min_lead= 32;
+static const uint32_t k_min_split_ticks= 500;   // 20 us at 25 MHz: coalesce above 50 kHz path rate
+static const uint32_t k_armed= 0xFFFFFFFFU;     // sentinel: run_tick() already armed MR0
 
 StepTicker::StepTicker() : stream(step_stream)
 {
@@ -131,15 +133,20 @@ void StepTicker::start()
         step_out= step_inv ? &step_port->FIOCLR : &step_port->FIOSET;
 }
 
-void StepTicker::arm(uint32_t ticks)
+void StepTicker::arm_at(uint32_t target)
 {
-    uint32_t next= LPC_TIM0->MR0 + ticks;
+    uint32_t next= target;
     if((int32_t)(next - LPC_TIM0->TC) < (int32_t)k_min_lead) next= LPC_TIM0->TC + k_min_lead;
     LPC_TIM0->MR0= next;
     // MR0 matches TC on equality: a write that lands at or behind the count fires after the 32-bit wrap
     while((int32_t)(LPC_TIM0->TC - LPC_TIM0->MR0) >= 0 && !(LPC_TIM0->IR & 1)) {
         LPC_TIM0->MR0= LPC_TIM0->TC + k_min_lead;
     }
+}
+
+void StepTicker::arm(uint32_t ticks)
+{
+    arm_at(LPC_TIM0->MR0 + ticks);
 }
 
 // Set the base stepping frequency
@@ -158,6 +165,8 @@ void StepTicker::set_unstep_time( float microseconds )
 {
     uint32_t delay = floorf(timer_hz * (microseconds / 1000000.0F));
     LPC_TIM1->MR0 = delay;
+    uint32_t gap = delay + (uint32_t)(timer_hz * 2e-6F);
+    min_gap_ticks = gap > 75 ? gap : 75;
 
     // TODO check that the unstep time is less than the step period, if not slow down step ticker
 }
@@ -173,14 +182,16 @@ void StepTicker::unstep_tick()
 // The actual interrupt handler where we do all the work
 void StepTicker::_TIMER0_isr(void)
 {
-    // Reset interrupt register
-    LPC_TIM0->IR |= 1 << 0;
+    if(!(LPC_TIM0->IR & 1)) return;
+    // Reset interrupt register (write-1-to-clear)
+    LPC_TIM0->IR = 1 << 0;
     instance->step_tick();
 }
 
 void StepTicker::_TIMER1_isr(void)
 {
-    LPC_TIM1->IR |= 1 << 0;
+    if(!(LPC_TIM1->IR & 1)) return;
+    LPC_TIM1->IR = 1 << 0;
     instance->unstep_tick();
 }
 
@@ -338,6 +349,8 @@ void StepTicker::stand()
 {
     if(state_ != MOVING && state_ != BRAKING) return;
     for (uint8_t m = 0; m < num_motors; m++) motor[m]->stop_moving();
+    sub_idx= sub_count= 0;
+    origin_valid= false;
     resumable_= false;
     current_tick= 0;
     state_= HELD;
@@ -363,6 +376,8 @@ void StepTicker::release(bool resume)
 
     held_block= resume ? current_block : nullptr;
     current_block= nullptr;
+    sub_idx= sub_count= 0;
+    origin_valid= false;
     if(!resume) {
         player.reset();
     }
@@ -391,10 +406,13 @@ void StepTicker::step_tick (void)
     due= 0;
     uint32_t closed= (gate_port->FIOPIN ^ gate_idle) & gate_pins;
     fire&= ~(uint32_t)((int32_t)(closed | (0U - closed)) >> 31);
+    if(closed != 0) {
+        sub_idx= sub_count= 0;
+    }
     *step_out= fire;
     if(fire != 0) {
-        unstep|= fire;
         LPC_TIM1->TCR = 3;
+        unstep|= fire;
         LPC_TIM1->TCR = 1;
         send(fire);
     }
@@ -403,8 +421,19 @@ void StepTicker::step_tick (void)
     IsrClock clock(*this);
 #endif
 
+    if(sub_idx < sub_count && !machine_task.is_halted()) {
+        const SubEvent &e= sub[sub_idx++];
+        due= e.fire;
+        due_last= e.last;
+        arm_at(e.at);
+        return;
+    }
+
     uint32_t next= run_tick();
-    arm(next != 0 ? next : period);
+    if(next != k_armed) {
+        origin_valid= false;
+        arm(next != 0 ? next : period);
+    }
 }
 
 // returns the ticks until the next step, or 0 to come back at the polling interval
@@ -418,6 +447,8 @@ inline uint32_t StepTicker::run_tick (void)
         current_block= nullptr;
         held_block= nullptr;
         player.reset();
+        sub_idx= sub_count= 0;
+        origin_valid= false;
         current_tick= 0;
         state_= IDLE;
         THECONVEYOR.drop_queue();
@@ -489,7 +520,6 @@ inline uint32_t StepTicker::run_tick (void)
         if(!poll(last_interval, motion)) {
             return 0;
         }
-        plan_step();
         uint32_t ticks= stream.take();
         if(dir_lead != 0) {
             if(ticks > dir_lead + 1)
@@ -497,7 +527,7 @@ inline uint32_t StepTicker::run_tick (void)
             dir_lead= 0;
         }
         last_interval= ticks;
-        return after_step(ticks, motion);
+        return schedule_step(ticks, motion);
     }
 
     // 0 is the stream saying it has nothing: a real interval is never 0, take() floors it at
@@ -533,37 +563,21 @@ inline uint32_t StepTicker::run_tick (void)
         brake_v2-= brake_d0 + (brake_dv2 * brake_scale - brake_d0) * 16.0F * w * w;
         if(brake_v2 <= 0.0F || tau >= 1.0F) {
             for (uint8_t m = 0; m < num_motors; m++) motor[m]->stop_moving();
+            sub_idx= sub_count= 0;
             current_tick= 0;
             state_= HELD;
             defer_wake();
             return 0;
         }
+        brake_c*= (3.0F - brake_v2 * brake_c * brake_c * inv_timer_hz2) * 0.5F;
+        ticks= (uint32_t)brake_c;
+        if(ticks < 1) ticks= 1;
     }
     last_interval= ticks;
     if(!poll(ticks, motion)) {
         return 0;
     }
-    plan_step();
-    return after_step(ticks, motion);
-}
-
-// the motors that step at the next tick, sent by step_tick in one write
-inline void StepTicker::plan_step()
-{
-    if(!player.tick())
-        return;
-
-    uint32_t fire= 0, last= 0;
-    for (uint8_t m = 0; m < num_motors; m++) {
-        if(!player.motor(m))
-            continue;
-
-        fire|= step_bit[m];
-        if(player.left[m] == 0)
-            last|= step_bit[m];
-    }
-    due= fire;
-    due_last= last;
+    return schedule_step(ticks, motion);
 }
 
 // TIMER1 takes the pins down again after the pulse
@@ -582,6 +596,7 @@ inline void StepTicker::send(uint32_t fire)
 void StepTicker::end_block(Motion motion)
 {
     for (uint8_t m = 0; m < num_motors; m++) motor[m]->stop_moving();
+    sub_idx= sub_count= 0;
     current_tick= 0;
     if(current_block != nullptr) THECONVEYOR.block_finished();
     current_block= nullptr;
@@ -603,22 +618,18 @@ inline bool StepTicker::poll(uint32_t ticks, Motion &motion)
             motion= check_limits();
         }
         if(state_ == HELD || limit_tripped) {
+            sub_idx= sub_count= 0;
             return false;
         }
     }
     return true;
 }
 
-inline uint32_t StepTicker::after_step(uint32_t ticks, Motion motion)
+// Stage the path step's motor pulses at their exact sub-interval crossing times within
+// [step_origin, step_origin + ticks], coalescing pulses closer than min_gap_ticks.
+inline uint32_t StepTicker::schedule_step(uint32_t ticks, Motion motion)
 {
     current_tick++;
-
-    if(motion == BRAKING && braking_written) {
-        brake_c*= (3.0F - brake_v2 * brake_c * brake_c * inv_timer_hz2) * 0.5F;
-        ticks= (uint32_t)brake_c;
-        if(ticks < 1) ticks= 1;
-        last_interval= ticks;
-    }
 
     // woken by the time left in the ring, not by its entries: a plateau is a few long entries,
     // written only its margin ahead
@@ -628,10 +639,80 @@ inline uint32_t StepTicker::after_step(uint32_t ticks, Motion motion)
     }
     ring_low= low;
 
-    if(played_out() && due == 0) end_block(motion);
+    if(!origin_valid) {
+        step_origin= LPC_TIM0->MR0;
+        last_armed_at= step_origin;
+        origin_valid= true;
+    }
 
-    // the last step still needs the tick that sends it
-    return stream.empty() && due == 0 ? 0 : ticks;
+    const bool split= motion != BRAKING && ticks >= k_min_split_ticks;
+    uint32_t arm_target= step_origin + ticks;
+    bool have_events= false;
+
+    if(player.tick()) {
+        struct Cand { uint32_t dt, fire, last; };
+        Cand cands[k_max_actuators];
+        uint8_t n= 0;
+        for (uint8_t m = 0; m < num_motors; m++) {
+            uint32_t u16= 0;
+            if(!player.motor(m, u16))
+                continue;
+            uint32_t dt= split
+                ? (uint32_t)(((uint64_t)ticks * u16 + 0x8000U) >> 16)
+                : (ticks >> 1);
+            uint32_t fbit= step_bit[m];
+            uint32_t lbit= player.left[m] == 0 ? fbit : 0;
+            uint8_t j= n++;
+            while(j > 0 && cands[j - 1].dt > dt) {
+                cands[j]= cands[j - 1];
+                j--;
+            }
+            cands[j]= {dt, fbit, lbit};
+        }
+        if(n > 0) {
+            have_events= true;
+            SubEvent grp[k_max_actuators];
+            uint8_t g= 0;
+            for (uint8_t i = 0; i < n; i++) {
+                uint32_t t= step_origin + cands[i].dt;
+                if(g == 0) {
+                    uint32_t earliest= last_armed_at + min_gap_ticks;
+                    if((int32_t)(t - earliest) < 0) t= earliest;
+                    grp[g++]= {cands[i].fire, cands[i].last, t};
+                } else if((int32_t)(t - grp[g - 1].at) < (int32_t)min_gap_ticks) {
+                    grp[g - 1].fire|= cands[i].fire;
+                    grp[g - 1].last|= cands[i].last;
+                } else {
+                    grp[g++]= {cands[i].fire, cands[i].last, t};
+                }
+            }
+            due= grp[0].fire;
+            due_last= grp[0].last;
+            arm_target= grp[0].at;
+            sub_idx= 0;
+            sub_count= g - 1;
+            for (uint8_t i = 1; i < g; i++)
+                sub[i - 1]= grp[i];
+            last_armed_at= grp[g - 1].at;
+        }
+    }
+    step_origin+= ticks;
+
+    if(!have_events) {
+        sub_idx= sub_count= 0;
+        if(played_out() && due == 0) {
+            end_block(motion);
+            return 0;
+        }
+        if(stream.empty() && due == 0) return 0;
+        arm_target= step_origin - (ticks >> 1);
+        if((int32_t)(arm_target - (last_armed_at + min_gap_ticks)) < 0)
+            arm_target= last_armed_at + min_gap_ticks;
+        last_armed_at= arm_target;
+    }
+
+    arm_at(arm_target);
+    return k_armed;
 }
 
 // only called from the step tick ISR (single consumer)
