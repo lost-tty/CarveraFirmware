@@ -364,6 +364,8 @@ struct Leg {
             if(fabsf(move) <= 4e-7F * u)
                 break;
         }
+        if(u > T - tf && T > tf)
+            u= T - tf;
         return u > 0.0F ? u : d / (v > 1e-3F ? v : 1e-3F);
     }
 

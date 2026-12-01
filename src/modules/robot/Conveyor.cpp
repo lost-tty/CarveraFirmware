@@ -292,10 +292,18 @@ static void solve(const Block *b, float top2, float entry2, float &exit2, StepCo
     s.down= down;
     s.flat= total - up - down;
 
-    // plateau
+    // plateau: never exceed what the (possibly floored) ramps can reach from entry2 / to exit2
     float most= dp;
-    if(!slows_in && up != 0 && de + (float)up / per_mm < most)
+    if(!slows_in && de + (float)up / per_mm < most)
         most= de + (float)up / per_mm;
+    if(down == 0 && dx < most) {
+        if(s.flat > 0) {
+            down= s.down= 1;
+            s.flat--;
+        } else {
+            exit2= c.speed2(most);
+        }
+    }
     if(down != 0 && dx + (float)down / per_mm < most)
         most= dx + (float)down / per_mm;
     if(most < dp)
