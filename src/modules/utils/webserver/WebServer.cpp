@@ -247,7 +247,7 @@ namespace {
 
     bool being_played(const char* path)
     {
-        return program.playing() && strcmp(program.job_name(), path) == 0;
+        return program.playing() && strcasecmp(program.job_name(), path) == 0;
     }
 
     bool drained(const WebPeer& p)
@@ -506,19 +506,28 @@ void WebServer::on_line(WebPeer* p)
         while (*digits == ' ')
             digits++;
 
+        if (!isdigit((unsigned char)*digits)) {
+            fail(p, 400);
+            return;
+        }
         char* end;
+        errno = 0;
         unsigned long v = strtoul(digits, &end, 10);
         while (*end == ' ')
             end++;
 
-        if (end == digits || *end != 0) {
+        if (end == digits || *end != 0 || errno == ERANGE) {
             fail(p, 400);
             return;
         }
         p->content_length = v;
         p->have_length = true;
     } else if (strncasecmp(p->line, "expect:", 7) == 0) {
-        p->expect_continue = strstr(p->line + 7, "100-continue") != nullptr;
+        const char* val = p->line + 7;
+        while (*val == ' ')
+            val++;
+
+        p->expect_continue = strncasecmp(val, "100-continue", 12) == 0;
     }
 }
 
@@ -563,6 +572,9 @@ bool WebServer::parse_request(WebPeer* p)
 
             char hex[3] = { s[1], s[2], 0 };
             c = (char)strtoul(hex, nullptr, 16);
+            if (c == 0)
+                return false;
+
             s += 2;
         } else if (c == '+' && p->query != 0) {
             c = ' ';
@@ -576,7 +588,8 @@ bool WebServer::parse_request(WebPeer* p)
     if (p->query == n + 1)
         p->query = 0;
 
-    return strstr(p->path, "..") == nullptr;
+    return strstr(p->path, "..") == nullptr && strchr(p->path, '\\') == nullptr
+           && strstr(p->path, "//") == nullptr;
 }
 
 void WebServer::dispatch(WebPeer* p)
@@ -793,6 +806,8 @@ void WebServer::dispatch_fs(WebPeer* p)
                 fail(p, 411);
             else if (being_played(path))
                 fail(p, 409, "being played");
+            else if (path_busy(p, path))
+                fail(p, 409, "busy");
             else
                 put_file(p);
 
@@ -803,6 +818,8 @@ void WebServer::dispatch_fs(WebPeer* p)
                 fail(p, 400);
             else if (being_played(path))
                 fail(p, 409, "being played");
+            else if (path_busy(p, path))
+                fail(p, 409, "busy");
             else
                 delete_file(p);
 
@@ -871,6 +888,18 @@ void WebServer::put_file(WebPeer* p)
     p->state = WebPeer::UPLOAD;
 }
 
+bool WebServer::path_busy(const WebPeer* self, const char* path) const
+{
+    for (const auto& p : peers) {
+        if (&p == self)
+            continue;
+        if ((p.state == WebPeer::UPLOAD || p.state == WebPeer::DOWNLOAD)
+            && strcasecmp(p.path, path) == 0)
+            return true;
+    }
+    return false;
+}
+
 void WebServer::finish_upload(WebPeer* p, bool ok)
 {
     if (p->attached)
@@ -879,6 +908,10 @@ void WebServer::finish_upload(WebPeer* p, bool ok)
     p->attached = false;
     close(p->fd);
     p->fd = -1;
+    // re-check after detach: the final write may have failed after the last poll
+    if (ok && p->up.failed())
+        ok = false;
+
     char part[WEB_PATH_MAX + 8];
     part_name(part, p->path);
     if (!ok) {
@@ -888,6 +921,11 @@ void WebServer::finish_upload(WebPeer* p, bool ok)
         else
             fail(p, 408);
 
+        return;
+    }
+    if (being_played(p->path)) {
+        remove(part);
+        fail(p, 409, "being played");
         return;
     }
     remove(p->path);

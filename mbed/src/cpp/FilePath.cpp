@@ -47,7 +47,7 @@ const char* FilePath::fileName(void) {
 }
 
 bool FilePath::isFileSystem(void) {
-    return (fb->getPathType() == FileSystemPathType);
+    return (fb != NULL && fb->getPathType() == FileSystemPathType);
 }
 
 FileSystemLike* FilePath::fileSystem(void) {
@@ -58,7 +58,7 @@ FileSystemLike* FilePath::fileSystem(void) {
 }
 
 bool FilePath::isFile(void) {
-    return (fb->getPathType() == FilePathType);
+    return (fb != NULL && fb->getPathType() == FilePathType);
 }
 
 FileLike* FilePath::file(void) {

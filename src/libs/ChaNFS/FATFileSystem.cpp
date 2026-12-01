@@ -109,8 +109,12 @@ FATFileSystem::~FATFileSystem() {
 
 FileHandle *FATFileSystem::open(const char* name, int flags) {
     FFSDEBUG("open(%s) on filesystem [%s], drv [%d]\n", name, _name, _fsid);
-    char n[64];
-    sprintf(n, "%d:/%s", _fsid, name);
+    char n[128];
+    int len = snprintf(n, sizeof(n), "%d:/%s", _fsid, name);
+    if(len < 0 || (size_t)len >= sizeof(n)) {
+        errno = ENAMETOOLONG;
+        return NULL;
+    }
 
     /* POSIX flags -> FatFS open mode */
     BYTE openmode;
@@ -164,8 +168,12 @@ int FATFileSystem::rename(const char *filename1, const char *filename2) {
 }
 
 DirHandle *FATFileSystem::opendir(const char *name) {
-    char n[64];
-    sprintf(n, "%d:/%s", _fsid, name);
+    char n[128];
+    int len = snprintf(n, sizeof(n), "%d:/%s", _fsid, name);
+    if(len < 0 || (size_t)len >= sizeof(n)) {
+        errno = ENAMETOOLONG;
+        return NULL;
+    }
     DIR_t dir;
     FRESULT res = f_opendir(&dir, n);
     if(res != 0) {

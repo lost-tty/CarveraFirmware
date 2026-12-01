@@ -33,7 +33,7 @@ public:
     void settle() override;
 
     // the main loop's side
-    bool done() const { return received >= expect && !holding; }
+    bool done() const { return received >= expect && !holding && !write_failed; }
     bool failed() const { return write_failed; }
     int error() const { return err; }    // the first failed write's errno
     uint32_t got() const { return received; }

@@ -122,6 +122,7 @@ private:
     void finish_upload(WebPeer* p, bool ok);
     void list_dir(WebPeer* p);
     void delete_file(WebPeer* p);
+    bool path_busy(const WebPeer* self, const char* path) const;
     bool head(WebPeer* p, int code, const char* type, long length, const char* extra);
     void fail(WebPeer* p, int code, const char* why = nullptr);
     // a file call's errno as the status; creating: a PUT, where a missing parent is 409

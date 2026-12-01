@@ -263,8 +263,12 @@ bool WifiLink::send_tail()
     bool ours = p != nullptr && p->tx.gen == e.gen;
     bool stuck = ours && now - p->tx.moved_at >= pdMS_TO_TICKS(WIFI_TX_STUCK_MS);
     if (!ours || !p->live() || stuck) {
-        if (ours)
-            p->tx.queued = p->tx.queued - e.len;
+        if (ours) {
+            taskENTER_CRITICAL();
+            if (p->tx.gen == e.gen && p->tx.queued >= e.len)
+                p->tx.queued = p->tx.queued - e.len;
+            taskEXIT_CRITICAL();
+        }
 
         ring_tail = ring_tail + sizeof(e) + e.len;
         ring_sent = 0;
@@ -285,7 +289,10 @@ bool WifiLink::send_tail()
         p->tx.moved_at = now;
 
     if (ring_sent == e.len) {
-        p->tx.queued = p->tx.queued - e.len;
+        taskENTER_CRITICAL();
+        if (p->tx.gen == e.gen && p->tx.queued >= e.len)
+            p->tx.queued = p->tx.queued - e.len;
+        taskEXIT_CRITICAL();
         ring_tail = ring_tail + sizeof(e) + e.len;
         ring_sent = 0;
         ring_moved_at = now;
@@ -301,12 +308,12 @@ bool WifiLink::send_tail()
 bool WifiLink::send_source(WifiPeer* p)
 {
     TxRing& q = p->tx;
-    TxSource* src = q.source;
-    if (src == nullptr || (int32_t)(ring_tail - q.source_at) < 0)
+    if (q.source == nullptr || (int32_t)(ring_tail - q.source_at) < 0)
         return false;
 
     ModuleLock lock;
-    if (!p->live())
+    TxSource* src = q.source;
+    if (src == nullptr || !p->live())
         return false;
 
     char ip_str[16];
@@ -337,11 +344,13 @@ bool WifiLink::send_source(WifiPeer* p)
 void WifiLink::discard(WifiPeer* p)
 {
     TxRing& q = p->tx;
+    taskENTER_CRITICAL();
     if (q.queued != 0 || q.source != nullptr)
         q.dropped = q.dropped + 1;
 
     q.gen++;
     q.queued = 0;
+    taskEXIT_CRITICAL();
     q.moved_at = xTaskGetTickCount();
     if (TxSource* src = q.source) {
         q.source = nullptr;
@@ -429,11 +438,13 @@ bool WifiLink::attach(WifiPeer* p, RxSink* sink)
     slot->sink = sink;
     if (WifiRxBuf* h = rx_head()) {
         WifiRxBuf& b = *h;
-        if (b.link == p->link && p->is(b.ip, b.port) && b.off < b.len) {
-            p->rx_bytes += b.len - b.off;
-            sink->take(b.data + b.off, b.len - b.off);
-            sink->settle();
-            b.off = b.len;
+        if (b.link == p->link && p->is(b.ip, b.port)) {
+            if (b.off < b.len) {
+                p->rx_bytes += b.len - b.off;
+                sink->take(b.data + b.off, b.len - b.off);
+                sink->settle();
+                b.off = b.len;
+            }
             rx_release();
         }
     }
@@ -505,10 +516,12 @@ int WifiLink::write(WifiPeer* s, const uint8_t* data, size_t len)
                 ring_moved_at = xTaskGetTickCount();
 
             if (WIFI_TX_RING - used >= need) {
+                taskENTER_CRITICAL();
                 Entry e{q.slot, q.gen, (uint16_t)len};
+                q.queued = q.queued + len;
+                taskEXIT_CRITICAL();
                 ring_put(head, &e, sizeof(e));
                 ring_put(head + sizeof(e), data, len);
-                q.queued = q.queued + len;
                 ordered();
                 ring_head = head + need;
                 queued = true;
@@ -522,8 +535,11 @@ int WifiLink::write(WifiPeer* s, const uint8_t* data, size_t len)
             xSemaphoreTake(tx_room, pdMS_TO_TICKS(10));
         }
     }
-    if (!queued)
+    if (!queued) {
+        taskENTER_CRITICAL();
         q.dropped = q.dropped + 1;
+        taskEXIT_CRITICAL();
+    }
 
     ring_writer = nullptr;
     xTaskNotifyGive(task);

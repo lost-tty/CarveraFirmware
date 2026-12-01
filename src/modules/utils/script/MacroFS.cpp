@@ -1,5 +1,7 @@
 #include "MacroFS.h"
 
+#include <cerrno>
+
 #include "DirHandle.h"
 #include "FileHandle.h"
 
@@ -185,18 +187,25 @@ void MacroFS::each(void (*fn)(const char *name, void *ctx), void *ctx)
 
 mbed::FileHandle *MacroFS::open(const char *filename, int flags)
 {
-    if (flags & (O_WRONLY | O_RDWR))
+    if (flags & (O_WRONLY | O_RDWR)) {
+        errno = EROFS;
         return nullptr;
+    }
 
     Entry f;
     for (const char *p = blob; next_entry(p, blob_end, f);) {
         if (strcmp(filename, f.name) == 0)
             return new FlashFile(f.data, f.size);
     }
+    errno = ENOENT;
     return nullptr;
 }
 
-mbed::DirHandle *MacroFS::opendir(const char *)
+mbed::DirHandle *MacroFS::opendir(const char *name)
 {
+    if (name != nullptr && name[0] != '\0' && strcmp(name, "/") != 0) {
+        errno = ENOENT;
+        return nullptr;
+    }
     return new FlashDir(blob, blob_end);
 }
