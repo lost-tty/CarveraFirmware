@@ -512,17 +512,51 @@ uint8_t Robot::get_plane_code() const
     return 17;
 }
 
+void Robot::set_compensation(compensation_fn fn)
+{
+    vTaskSuspendAll();
+    compensationTransform= fn;
+    xTaskResumeAll();
+}
+
+void Robot::clear_compensation()
+{
+    vTaskSuspendAll();
+    compensationTransform= nullptr;
+    xTaskResumeAll();
+}
+
+bool Robot::is_compensating() const
+{
+    vTaskSuspendAll();
+    bool on= compensationTransform != nullptr;
+    xTaskResumeAll();
+    return on;
+}
+
 void Robot::get_real_machine_position(float *pos, bool debug) const
 {
     get_current_machine_position(pos);
-    if(compensationTransform) compensationTransform(pos, true, debug);
+    vTaskSuspendAll();
+    compensation_fn fn= compensationTransform;
+    xTaskResumeAll();
+    if(fn) fn(pos, true, debug);
 }
 
 Robot::compensation_fn Robot::take_compensation()
 {
+    vTaskSuspendAll();
     compensation_fn fn= compensationTransform;
     compensationTransform= nullptr;
+    xTaskResumeAll();
     return fn;
+}
+
+void Robot::put_compensation(compensation_fn fn)
+{
+    vTaskSuspendAll();
+    compensationTransform= fn;
+    xTaskResumeAll();
 }
 
 bool  Robot::any_motor_moving() const
@@ -607,7 +641,10 @@ uint8_t Robot::get_position(position_source src, float *pos) const
 
     float mpos[3];
     get_current_machine_position(mpos);
-    if(compensationTransform) compensationTransform(mpos, true, false);
+    vTaskSuspendAll();
+    compensation_fn fn= compensationTransform;
+    xTaskResumeAll();
+    if(fn) fn(mpos, true, false);
 
     if(src == REALTIME_WCS) {
         wcs_t wpos= mcs2wcs(mpos);
@@ -1708,7 +1745,8 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
     memcpy(transformed_target, target, n_motors*sizeof(float));
 
     // check function pointer and call if set to transform the target to compensate for bed
-    if(compensationTransform) {
+    // G53 machine-coordinate moves (ATC, clearance, parking) bypass workpiece compensation
+    if(compensationTransform && (gcode == nullptr || !gcode->mcs)) {
         // some compensation strategies can transform XYZ, some just change Z
         compensationTransform(transformed_target, false, false);
     }

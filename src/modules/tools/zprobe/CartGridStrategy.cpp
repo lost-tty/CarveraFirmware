@@ -204,147 +204,81 @@ bool CartGridStrategy::handleConfig()
     return true;
 }
 
+struct GridFileHeader {
+    uint32_t magic;
+    uint8_t nx, ny;
+    float x_start, y_start, x_size, y_size, max_delta;
+};
+static constexpr uint32_t GRID_MAGIC = 0x43475232u; // "CGR2"
+
 void CartGridStrategy::save_grid()
 {
-    if(only_by_two_corners){
-        printk("error:Unable to save grid in only_by_two_corners mode\n");
-        return;
-    }
-
-    if(std::isnan(grid[0])) {
+    if(std::isnan(grid[0]) || current_grid_x_size < 2 || current_grid_y_size < 2) {
         printk("error:No grid to save\n");
         return;
     }
 
-    if((current_grid_x_size != configured_grid_x_size) || (current_grid_y_size != configured_grid_y_size)) {
-        printk("error:Unable to save grid with size different from configured\n");
-        return;
-    }
-
-    // we use a different file format depending on whether it is square or not
-    const char *filename= (this->new_file_format) ? GRIDFILE_NM : GRIDFILE;
-    FILE *fp = fopen(filename, "w");
+    const char *filename = (this->new_file_format) ? GRIDFILE_NM : GRIDFILE;
+    FILE *fp = fopen(filename, "wb");
     if(fp == NULL) {
         printk("error:Failed to open grid file %s\n", filename);
         return;
     }
-    uint8_t tmp_configured_grid_size = configured_grid_x_size;
-    if(fwrite(&tmp_configured_grid_size, sizeof(uint8_t), 1, fp) != 1) {
-        printk("error:Failed to write grid x size\n");
-        fclose(fp);
-        return;
-    }
-
-    if(this->new_file_format){
-        tmp_configured_grid_size = configured_grid_y_size;
-        if(fwrite(&tmp_configured_grid_size, sizeof(uint8_t), 1, fp) != 1) {
-            printk("error:Failed to write grid y size\n");
-            fclose(fp);
-            return;
-        }
-    }
-
-    if(fwrite(&x_size, sizeof(float), 1, fp) != 1)  {
-        printk("error:Failed to write x_size\n");
-        fclose(fp);
-        return;
-    }
-
-    if(fwrite(&y_size, sizeof(float), 1, fp) != 1)  {
-        printk("error:Failed to write y_size\n");
-        fclose(fp);
-        return;
-    }
-
-    for (int y = 0; y < configured_grid_y_size; y++) {
-        for (int x = 0; x < configured_grid_x_size; x++) {
-            if(fwrite(&grid[x + (configured_grid_x_size * y)], sizeof(float), 1, fp) != 1) {
-                printk("error:Failed to write grid\n");
-                fclose(fp);
-                return;
-            }
-        }
-    }
-    printk("grid saved to %s\n", filename);
+    GridFileHeader hdr{GRID_MAGIC, current_grid_x_size, current_grid_y_size,
+                       x_start, y_start, x_size, y_size, THEROBOT.get_max_delta()};
+    size_t count = (size_t)current_grid_x_size * current_grid_y_size;
+    bool ok = fwrite(&hdr, sizeof(hdr), 1, fp) == 1 &&
+              fwrite(grid, sizeof(float), count, fp) == count;
     fclose(fp);
+    if(!ok) {
+        printk("error:Failed to write grid\n");
+        return;
+    }
+    printk("grid saved to %s (%dx%d)\n", filename, current_grid_x_size, current_grid_y_size);
 }
 
 bool CartGridStrategy::load_grid()
 {
-    if(only_by_two_corners){
-        printk("error:Unable to load grid in only_by_two_corners mode\n");
-        return false;
-    }
-
-    // we use a different file format depending on whether it is square or not
-    const char *filename= (this->new_file_format) ? GRIDFILE_NM : GRIDFILE;
-
-    FILE *fp = fopen(filename, "r");
+    const char *filename = (this->new_file_format) ? GRIDFILE_NM : GRIDFILE;
+    FILE *fp = fopen(filename, "rb");
     if(fp == NULL) {
         printk("error:Failed to open grid %s\n", filename);
         return false;
     }
 
-    uint8_t load_grid_x_size, load_grid_y_size;
-    float x, y;
-
-    if(fread(&load_grid_x_size, sizeof(uint8_t), 1, fp) != 1) {
-        printk("error:Failed to read grid size\n");
+    GridFileHeader hdr{};
+    if(fread(&hdr, sizeof(hdr), 1, fp) != 1 || hdr.magic != GRID_MAGIC) {
+        printk("error:Invalid or incompatible grid file %s\n", filename);
+        fclose(fp);
+        return false;
+    }
+    size_t count = (size_t)hdr.nx * hdr.ny;
+    size_t max_count = (size_t)configured_grid_x_size * configured_grid_y_size;
+    if(hdr.nx < 2 || hdr.ny < 2 || count > max_count || hdr.x_size == 0 || hdr.y_size == 0) {
+        printk("error:Grid dimensions invalid (%dx%d)\n", hdr.nx, hdr.ny);
         fclose(fp);
         return false;
     }
 
-    if(load_grid_x_size != configured_grid_x_size) {
-        printk("error:grid size x is different read %d - config %d\n", load_grid_x_size, configured_grid_x_size);
+    setAdjustFunction(false);
+    reset_bed_level();
+    if(fread(grid, sizeof(float), count, fp) != count) {
+        printk("error:Failed to read grid\n");
+        reset_bed_level();
         fclose(fp);
         return false;
     }
-
-    load_grid_y_size = load_grid_x_size;
-
-    if(this->new_file_format){
-        if(fread(&load_grid_y_size, sizeof(uint8_t), 1, fp) != 1) {
-            printk("error:Failed to read grid size\n");
-            fclose(fp);
-            return false;
-        }
-
-        if(load_grid_y_size != configured_grid_y_size) {
-            printk("error:grid size y is different read %d - config %d\n", load_grid_y_size, configured_grid_x_size);
-            fclose(fp);
-            return false;
-        }
-    }
-
-    if(fread(&x, sizeof(float), 1, fp) != 1) {
-        printk("error:Failed to read grid x size\n");
-        fclose(fp);
-        return false;
-    }
-
-    if(fread(&y, sizeof(float), 1, fp) != 1) {
-        printk("error:Failed to read grid y size\n");
-        fclose(fp);
-        return false;
-    }
-
-    if(x != x_size || y != y_size) {
-        printk("error:bed dimensions changed read (%f, %f) - config (%f,%f)\n", x, y, x_size, y_size);
-        fclose(fp);
-        return false;
-    }
-
-    for (int y = 0; y < configured_grid_y_size; y++) {
-        for (int x = 0; x < configured_grid_x_size; x++) {
-            if(fread(&grid[x + (configured_grid_x_size * y)], sizeof(float), 1, fp) != 1) {
-                printk("error:Failed to read grid\n");
-                fclose(fp);
-                return false;
-            }
-        }
-    }
-    printk("grid loaded, grid: (%f, %f), size: %d x %d\n", x_size, y_size, load_grid_x_size, load_grid_y_size);
     fclose(fp);
+
+    current_grid_x_size = hdr.nx;
+    current_grid_y_size = hdr.ny;
+    x_start = hdr.x_start;
+    y_start = hdr.y_start;
+    x_size = hdr.x_size;
+    y_size = hdr.y_size;
+    THEROBOT.set_max_delta(hdr.max_delta);
+    printk("grid loaded: %dx%d at (%.2f, %.2f) size (%.2f, %.2f)\n",
+           hdr.nx, hdr.ny, x_start, y_start, x_size, y_size);
     return true;
 }
 
@@ -362,7 +296,7 @@ void CartGridStrategy::register_mcodes()
     ADD_MCODE(m561, 561, BARRIER, CartGridStrategy::clear_bed);
     ADD_MCODE(m374, 374, BARRIER, CartGridStrategy::save_grid_gcode);
     ADD_MCODE(m375, 375, BARRIER, CartGridStrategy::load_grid_gcode);
-    ADD_MCODE(m565, 565, IMMEDIATE, CartGridStrategy::set_probe_offsets);
+    ADD_MCODE(m565, 565, BARRIER, CartGridStrategy::set_probe_offsets);
 }
 
 // M370, M561: clear the bed
@@ -377,16 +311,13 @@ void CartGridStrategy::clear_bed(Gcode *gcode)
 void CartGridStrategy::save_grid_gcode(Gcode *gcode)
 {
     if(gcode->subcode() == 1) {
-        // we use a different file format depending on whether it is square or not
         const char *filename= (this->new_file_format) ? GRIDFILE_NM : GRIDFILE;
         remove(filename);
         printk("%s deleted\n", filename);
         return;
     }
 
-    __disable_irq();
     save_grid();
-    __enable_irq();
 }
 
 // M375: load the grid, M375.1: show it
@@ -418,7 +349,10 @@ bool CartGridStrategy::handleGcode(Gcode *gcode)
             }
 
             if(!doProbe(gcode)) {
+                reset_bed_level();
                 printk("Probe failed to complete, check the initial probe height and/or initial_height settings\n");
+                if(!machine_task.is_halted())
+                    machine_task.halt(PROBE_FAIL, "auto-leveling probe failed");
             } else {
                 printk("Probe completed.\n");
             }
@@ -551,6 +485,9 @@ bool CartGridStrategy::doProbe(Gcode *gc)
         }
     }
 
+    setAdjustFunction(false);
+    reset_bed_level();
+
     if(only_by_two_corners){
         if(gc->has_letter('X') && gc->has_letter('Y') && gc->has_letter('A') && gc->has_letter('B')){
             if(use_wcs) {
@@ -581,18 +518,15 @@ bool CartGridStrategy::doProbe(Gcode *gc)
         return false;
     }
 
-    setAdjustFunction(false);
-    reset_bed_level();
-
-    if(gc->has_letter('I')) current_grid_x_size = gc->get_value('I'); // override default grid x size
-    if(gc->has_letter('J')) current_grid_y_size = gc->get_value('J'); // override default grid y size
-
-    if((this->current_grid_x_size * this->current_grid_y_size)  > (this->configured_grid_x_size * this->configured_grid_y_size)){
-        printk("Grid size (%d x %d = %d) bigger than configured (%d x %d = %d). Change configuration.\n",
-                            this->current_grid_x_size, this->current_grid_y_size, this->current_grid_x_size*this->current_grid_x_size,
-                            this->configured_grid_x_size, this->configured_grid_y_size, this->configured_grid_x_size*this->configured_grid_y_size);
+    int new_x = gc->has_letter('I') ? gc->get_int('I') : this->configured_grid_x_size;
+    int new_y = gc->has_letter('J') ? gc->get_int('J') : this->configured_grid_y_size;
+    int max_cells = (int)this->configured_grid_x_size * (int)this->configured_grid_y_size;
+    if(new_x < 2 || new_y < 2 || new_x > 255 || new_y > 255 || (new_x * new_y) > max_cells) {
+        printk("Grid size (%d x %d) invalid (min 2x2, max %d points)\n", new_x, new_y, max_cells);
         return false;
     }
+    this->current_grid_x_size = (uint8_t)new_x;
+    this->current_grid_y_size = (uint8_t)new_y;
 
     if (do_manual_attach) {
         // Move to the attachment point defined
@@ -622,8 +556,8 @@ bool CartGridStrategy::doProbe(Gcode *gc)
     float z_reference = (gc->has_letter('H') ? gc->get_value('H') : zprobe->getProbeHeight()) - mm; // this should be zero
     printk("probe at 0,0 is %1.3f mm\n", z_reference);
 
-    // keep track of worst case delta
-    float max_delta= fabs(z_reference);
+    // keep track of peak-to-valley delta
+    float z_min = 0.0f, z_max = 0.0f;
 
     // probe all the points of the grid
     for (int yCount = 0; yCount < this->current_grid_y_size; yCount++) {
@@ -649,9 +583,11 @@ bool CartGridStrategy::doProbe(Gcode *gc)
             float measured_z = (gc->has_letter('H') ? gc->get_value('H') : zprobe->getProbeHeight()) - mm - z_reference; // this is the delta z from bed at 0,0
             printk("DEBUG: X%1.3f, Y%1.3f, Z%1.3f\n", xProbe, yProbe, measured_z);
             grid[xCount + (this->current_grid_x_size * yCount)] = measured_z;
-            if(fabs(measured_z) > max_delta) max_delta= fabs(measured_z);
+            if(measured_z < z_min) z_min = measured_z;
+            if(measured_z > z_max) z_max = measured_z;
         }
     }
+    float max_delta = z_max - z_min;
 
     print_bed_level();
 

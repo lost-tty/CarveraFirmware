@@ -59,7 +59,7 @@ static Class classify(const gcode::Word &w)
             case 23: return {16, STROKE, 0};
             case 28: return {0, NON_MODAL, uint8_t(AXIS_WORDS | DRAINS)};
             case 30: return {0, NON_MODAL, uint8_t(AXIS_WORDS | NEEDS_HOMED | DRAINS)};
-            case 29: case 31: case 32: return {0, NON_MODAL, uint8_t(AXIS_WORDS | DRAINS)};
+            case 29: case 31: case 32: return {0, NON_MODAL, uint8_t(AXIS_WORDS | NEEDS_HOMED | DRAINS)};
             case 40: case 41: case 42: return {7, CUTTER_COMP, 0};
             case 43: case 49: return {8, TOOL_OFFSET, 0};
             case 54: case 55: case 56: case 57: case 58: case 59: return {12, WCS, 0};

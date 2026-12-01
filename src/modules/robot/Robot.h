@@ -83,11 +83,11 @@ class Robot : public Module {
         void get_real_machine_position(float *pos, bool debug= false) const;
 
         using compensation_fn = std::function<void(float*, bool, bool)>;
-        void set_compensation(compensation_fn fn) { compensationTransform= fn; }
-        void clear_compensation() { compensationTransform= nullptr; }
-        bool is_compensating() const { return compensationTransform != nullptr; }
+        void set_compensation(compensation_fn fn);
+        void clear_compensation();
+        bool is_compensating() const;
         compensation_fn take_compensation();          // suspends it, put it back when done
-        void put_compensation(compensation_fn fn) { compensationTransform= fn; }
+        void put_compensation(compensation_fn fn);
         bool is_homed_all_axes() const { return is_homed(X_AXIS) && is_homed(Y_AXIS) && is_homed(Z_AXIS); }
         // 0 and 1 come back in the active units, the rest always in mm
         enum position_source { WCS_POS= 0, REALTIME_WCS= 1, REALTIME_MCS= 2, ACTUATOR= 3, LAST_MILESTONE= 4, COMPENSATED= 5 };

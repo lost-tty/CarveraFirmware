@@ -211,6 +211,7 @@ void ZProbe::on_gcode_received(Gcode *argument)
 
         if(this->probe_pin.get()) {
             printk("ZProbe triggered before move, aborting command.\n");
+            machine_task.halt(PROBE_FAIL, "probe triggered before move");
             return;
         }
 
@@ -391,6 +392,7 @@ void ZProbe::calibrate_Z(Gcode *gcode)
 
     if (this->calibrate_pin.get()) {
         printk("error: ZCalibrate triggered before move, aborting command.\n");
+        machine_task.halt(CALIBRATE_FAIL, "tool setter triggered before move");
         return;
     }
 
