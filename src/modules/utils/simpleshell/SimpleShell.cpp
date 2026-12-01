@@ -67,6 +67,7 @@ extern HeapRegion_t xHeapRegions[3];
 #include <stdio.h>
 #include <stdint.h>
 #include <functional>
+#include "PlayerTask.h"
 
 extern "C" uint32_t  __end__;
 extern "C" uint32_t  __malloc_free_list;
@@ -129,6 +130,15 @@ void SimpleShell::add_command(Registered &slot, const char *name, command_fn fn,
     slot = Registered{name, fn, context, help, registered};
     registered = &slot;
 }
+void *SimpleShell::context_of(const char *cmd)
+{
+    for (const Registered *r = registered; r != nullptr; r = r->next) {
+        if (strcasecmp(cmd, r->name) == 0)
+            return r->context;
+    }
+    return nullptr;
+}
+
 
 bool SimpleShell::parse_command(const char *cmd, std::string args, StreamOutput *stream)
 {
@@ -190,7 +200,13 @@ void SimpleShell::run_command(const std::string &line, StreamOutput *stream)
     if(possible_command.find_first_not_of(" \t", i + 1) == string::npos && control_char(possible_command[i], stream)) return;
     if((!islower(possible_command[i]) && possible_command[i] != '$')
        || script::is_control(possible_command.c_str() + i)) {
-        gcode_dispatch.run_mdi(new_message);
+        player_task.run_line(new_message);
+        return;
+    }
+    size_t end= possible_command.find_first_of(" \t", i);
+    std::string word= possible_command.substr(i, end == string::npos ? string::npos : end - i);
+    if(!player_task.on_task() && PlayerTask::on_player(word.c_str())) {
+        player_task.run_command(line, stream);
         return;
     }
 
@@ -346,6 +362,7 @@ void SimpleShell::remount_command( string parameters, StreamOutput *stream )
 // a suspended job is not active but still reads on from its file
 bool SimpleShell::being_played(const string &path, StreamOutput *stream)
 {
+    Program::Guard g;
     if(!program.playing() || path != program.job_name())
         return false;
 
@@ -369,7 +386,7 @@ void SimpleShell::rm_command( string parameters, StreamOutput *stream )
     } else {
     	remove(absolute_from_relative(md5_path, stream).c_str());
     	remove(absolute_from_relative(lz_path, stream).c_str());
-    	program.file_changed(toRemove.c_str());
+    	player_task.file_changed(toRemove.c_str());
     	stream->send(Frame::LOAD_FINISH, "ok\r\n", 4);
     }
 }
@@ -392,8 +409,8 @@ void SimpleShell::mv_command( string parameters, StreamOutput *stream )
     } else  {
     	rename(md5_from.c_str(), md5_to.c_str());
         rename(lz_from.c_str(), lz_to.c_str());
-        program.file_changed(from.c_str());
-        program.file_changed(to.c_str());
+        player_task.file_changed(from.c_str());
+        player_task.file_changed(to.c_str());
         stream->send(Frame::LOAD_FINISH, "ok\r\n", 4);
 		stream->printf("renamed %s to %s\r\n", from.c_str(), to.c_str());
     }

@@ -433,8 +433,6 @@ void Kernel::serve_main()
 {
     machine_task.trace();
     serve_io();
-    gcode_dispatch.service();
-    player.service();
     console_watch.service();
 }
 

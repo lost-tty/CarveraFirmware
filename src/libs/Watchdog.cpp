@@ -26,10 +26,28 @@ void Watchdog::feed()
     WDT_Feed();
 }
 
+void Watchdog::watch(TaskHandle_t task)
+{
+    if(n_watched < WATCHED)
+        watched[n_watched++] = task;
+}
+
+void Watchdog::alive()
+{
+    TaskHandle_t me = xTaskGetCurrentTaskHandle();
+    for(int i = 0; i < n_watched; i++) {
+        if(watched[i] == me)
+            alive_bits |= 1 << i;
+    }
+}
+
 void Watchdog::tick()
 {
-    if(!main_loop_alive) return;
-    main_loop_alive = false;
+    uint8_t all = (1 << n_watched) - 1;
+    if(alive_bits != all)
+        return;
+
+    alive_bits = 0;
     feed();
 }
 

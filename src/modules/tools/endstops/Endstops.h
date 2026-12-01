@@ -53,7 +53,6 @@ class Endstops : public Module{
         void get_global_configs();
         void home(axis_bitmap_t a);
         void back_off_home(axis_bitmap_t axis);
-        void after_home(axis_bitmap_t axis);
         void process_home_command(Gcode* gcode);
         void set_homing_offset(Gcode* gcode);
         void service();

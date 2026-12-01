@@ -112,7 +112,10 @@ private:
     struct Rest {
         Plan plan;
         size_t from;
+        bool for_room;   // parked without a slot, rather than behind a sub
     };
     Rest rest{};
+    bool parked= false;   // the command run last found no slot, see place()
+    void place(MachineTask::Job job, Gcode &gcode);
     SerialMessage program_line{nullptr, "", 0, nullptr};
 };

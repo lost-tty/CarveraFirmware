@@ -9,7 +9,7 @@
 
 #include "libs/Kernel.h"
 #include "libs/Logging.h"
-#include "libs/MainWake.h"
+#include "PlayerTask.h"
 #include "libs/Settings.h"
 #include "Robot.h"
 #include "Conveyor.h"
@@ -131,8 +131,22 @@ bool GcodeDispatch::run_mcode(Gcode &gcode)
         return true;
     }
 
-    if(!machine_task.post(job, gcode)) gcode.error_text= "machine busy";
+    gcode_dispatch.place(job, gcode);
     return true;
+}
+
+// The gcode to the machine task. Without a slot while nothing is halted, the line parks until
+// one is free: a command of the player's is waiting behind it.
+void GcodeDispatch::place(MachineTask::Job job, Gcode &gcode)
+{
+    if(machine_task.post(job, gcode))
+        return;
+
+    if(machine_task.is_halted()) {
+        gcode.error_text= "machine busy";
+        return;
+    }
+    parked= true;
 }
 
 // an empty queue has nothing to wait behind
@@ -175,7 +189,7 @@ void GcodeDispatch::run_gcode(Gcode &gcode, uint8_t flags)
     MachineTask::Job job= (flags & DRAINS) ? broadcast_drained : broadcast;
 
     if(!machine_task.on_task()) {
-        if(!machine_task.post(job, gcode)) gcode.error_text= "machine busy";
+        place(job, gcode);
         return;
     }
 
@@ -201,14 +215,15 @@ void GcodeDispatch::service()
         params.clear_behind();
     }
 
-    if(rest.from != 0 && !program.in_sub()) {
+    if(rest.from != 0 && (rest.for_room || !program.in_sub())) {
         size_t from= rest.from;
         rest.from= 0;
+        rest.for_room= false;
         uint32_t mark= rest.plan.mark;
         if(!run(rest.plan, from) && mark != 0)
             program.refused(mark);
 
-        wake_main();
+        player_task.wake();
         return;
     }
     if(buffered_n != 0 && program.yields()) {
@@ -220,7 +235,7 @@ void GcodeDispatch::service()
 
         if(buffered_n != 0 && buffered_at == at)
             pop_buffered();
-        wake_main();
+        player_task.wake();
 
         return;
     }
@@ -231,13 +246,13 @@ void GcodeDispatch::service()
     msg.params= nullptr;
     Program::Next next= program.step(msg);
     if(next == Program::MORE)
-        wake_main();
+        player_task.wake();
 
     if(next != Program::LINE)
         return;
 
     if(run_line(msg)) {
-        wake_main();
+        player_task.wake();
         return;
     }
 
@@ -407,6 +422,7 @@ bool GcodeDispatch::run_line(const SerialMessage &msg)
 void GcodeDispatch::program_end()
 {
     rest.from= 0;
+    rest.for_room= false;
     params.clear_behind();
     modal_motion= 0;
     modal_cycle= 0;
@@ -689,6 +705,16 @@ bool GcodeDispatch::run(Plan &p, size_t from)
             run_gcode(gcode, 0);
         } else {
             run_gcode(gcode, c.rank == MOTION ? 0 : classify(p.all[c.index]).flags);
+        }
+
+        if(parked) {
+            parked= false;
+            if(&rest.plan != &p)
+                rest.plan= p;
+
+            rest.from= n;
+            rest.for_room= true;
+            return true;
         }
 
         // a scripted code runs its sub after the modules have seen it, so their handlers still apply

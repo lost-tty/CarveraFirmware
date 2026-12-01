@@ -114,7 +114,7 @@ class Robot : public Module {
         bool move_to_machine_position(const float pos[3]);
         bool step_motor(uint8_t axis, bool dir, unsigned steps, unsigned steps_per_sec, std::string &err);
         uint8_t register_motor(StepperMotor*);
-        void home_on_startup();
+        bool homes_on_boot() const { return cfg.home_on_boot; }
         void configure(int group, const void *cfg);   // Only while the config is built.
         float configured_acceleration(size_t actuator) const;   // Only while the config is built.
         void enable_motors(bool on);

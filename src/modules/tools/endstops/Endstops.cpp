@@ -20,7 +20,6 @@
 #include "checksumm.h"
 #include "utils.h"
 #include "libs/StreamOutput.h"
-#include "Program.h"
 #include "Logging.h"
 #include "ZProbe.h"
 #include "BaseSolution.h"
@@ -220,13 +219,6 @@ void Endstops::back_off_home(axis_bitmap_t axis)
     if(moving) THEROBOT.delta_move_sync(delta, slow_rate, THEROBOT.get_number_registered_motors());
 
     this->status = NOT_HOMING;
-}
-
-// after homing X and Y the machine script may take over (after_home.ngc)
-void Endstops::after_home(axis_bitmap_t axis)
-{
-    if(!axis[X_AXIS] || !axis[Y_AXIS]) return;
-    program.run_sub("after_home");
 }
 
 // the switch an axis homes to is expected to be pressed for the whole cycle, including the
@@ -442,7 +434,6 @@ void Endstops::home_axes(axis_bitmap_t haxis)
     // on some systems where 0,0 is bed center it is nice to have home goto 0,0 after homing
     // default is off for cartesian and on for deltas
     back_off_home(haxis);
-    after_home(haxis);
 }
 
 void Endstops::set_homing_offset(Gcode *gcode)

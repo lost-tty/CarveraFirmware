@@ -280,6 +280,7 @@ void Player::progress_command( string parameters, StreamOutput *stream )
 
 void Player::service()
 {
+    Program::Guard g;
     sample_runtime();
 }
 
@@ -324,6 +325,7 @@ static void print_head(StreamOutput *stream, const char *phase, const char *outc
 
 void Player::job_status( string, StreamOutput *stream )
 {
+    Program::Guard g;
     if (!program.busy() && last.path.empty()) {
         stream->printf("none idle - %s 0 0 0 - -\r\n", flags());
         return;
@@ -405,6 +407,7 @@ bool Player::check_cluster(const char *gcode_str, float *x_value, float *y_value
 
 bool Player::get_progress(struct pad_progress &p)
 {
+    Program::Guard g;
     if(program.job_size() == 0)
         return false;
 

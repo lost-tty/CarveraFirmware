@@ -369,11 +369,6 @@ uint8_t Robot::register_motor(StepperMotor *motor)
     return n_motors++;
 }
 
-void Robot::home_on_startup()
-{
-    if(cfg.home_on_boot) endstops.home_all();
-}
-
 bool Robot::jog(const float delta[], float scale)
 {
     for (uint8_t i = 0; i < n_motors; ++i) {

@@ -5,6 +5,7 @@
 
 #include "Module.h"
 #include "SoftTimer.h"
+#include "task.h"
 
 typedef enum
 {
@@ -23,8 +24,10 @@ public:
 
     void on_module_loaded();
 
-    // the main task reports in, from the loop or from inside a blocking wait
-    void alive() { main_loop_alive = true; }
+    // a watched task reports in, from its loop or from inside a blocking wait; the dog is fed
+    // only once every watched task has since the last tick
+    void alive();
+    void watch(TaskHandle_t task);
 
     void configure(uint32_t new_timeout, WDT_ACTION new_action) {
         timeout = new_timeout;
@@ -37,7 +40,10 @@ private:
     void tick();
 
     SoftTimer feed_timer;
-    volatile bool main_loop_alive = false;
+    static const int WATCHED = 2;
+    TaskHandle_t watched[WATCHED] = {};
+    uint8_t n_watched = 0;
+    volatile uint8_t alive_bits = 0;
     uint32_t timeout;
     WDT_ACTION action;
 };

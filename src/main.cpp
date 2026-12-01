@@ -59,6 +59,7 @@
 #include "libs/Watchdog.h"
 
 #include "version.h"
+#include "PlayerTask.h"
 
 // disable MSD
 #define DISABLEMSD
@@ -134,7 +135,7 @@ Robot THEROBOT;
 GcodeDispatch gcode_dispatch;
 SimpleShell simpleshell;
 WifiProvider wifi_provider;
-WebServer web_server (&wifi_provider);
+WebServer web_server(&wifi_provider);
 
 Player player;
 WirelessProbe wireless_probe;
@@ -287,9 +288,10 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName) {
 
 void vTaskMainLoop(void *pvParameters) {
     main_wake_init(xTaskGetCurrentTaskHandle());
+    watchdog.watch(xTaskGetCurrentTaskHandle());
     init();
 
-    machine_task.post_startup();
+    player_task.start();
 
     printk("Mainloop started\n");
 
@@ -305,7 +307,7 @@ void vTaskMainLoop(void *pvParameters) {
 }
 
 #ifndef MAINLOOP_STACK_SIZE
-#define MAINLOOP_STACK_SIZE 768
+#define MAINLOOP_STACK_SIZE 512
 #endif
 
 StackType_t mainLoopStackBuffer[MAINLOOP_STACK_SIZE];

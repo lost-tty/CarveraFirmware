@@ -20,6 +20,7 @@
 #include "Player.h"
 #include "SerialMessage.h"
 #include "libs/MainWake.h"
+#include "PlayerTask.h"
 
 #define switch_checksum CHECKSUM("switch")
 #define state_checksum  CHECKSUM("state")
@@ -203,7 +204,7 @@ static void mdi(const char *fmt, int32_t value = 0)
 {
     char text[16];
     snprintf(text, sizeof(text), fmt, (int)value);
-    gcode_dispatch.run_mdi(SerialMessage{&THEKERNEL->streams, text, 0, nullptr});
+    player_task.run_line(SerialMessage{&THEKERNEL->streams, text, 0, nullptr});
 }
 
 void Pendant::serve()
@@ -218,16 +219,16 @@ void Pendant::serve()
             machine_task.unlock(all);
             break;
         case Request::HOME:
-            gcode_dispatch.home(all);
+            player_task.run_command("$H", all);
             break;
         case Request::PARK:
             mdi("G28");
             break;
         case Request::SUSPEND:
-            player.suspend(all);
+            player_task.run_command("suspend", all);
             break;
         case Request::RESUME:
-            player.resume(all);
+            player_task.run_command("resume", all);
             break;
         case Request::SPINDLE_ON:
             mdi("M3 S%d", r.value);

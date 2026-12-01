@@ -61,6 +61,7 @@ public:
     static void cancel_transfer(StreamOutput* s);
     static void transfer_frame(StreamOutput* s, uint8_t type, const uint8_t* p, uint16_t len);
     bool parse_command(const char *cmd, string args, StreamOutput *stream);
+    static void *context_of(const char *cmd);   // the module a registered command belongs to
     void print_mem(StreamOutput *stream) { mem_command("", stream); }
     void print_state(StreamOutput *stream);
     void version_command(string parameters, StreamOutput *stream );

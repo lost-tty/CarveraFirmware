@@ -19,6 +19,7 @@ uint8_t Profile::used= 0;
 #include <cstring>
 #include "libs/Logging.h"
 #include "mri.h"
+#include "PlayerTask.h"
 
 MachineTask machine_task;
 // in AHB RAM beside the main loop's: main RAM is full
@@ -73,6 +74,10 @@ bool MachineTask::take_slot(uint8_t &slot)
             return true;
         }
         watchdog.alive();
+        // a command of the player's waits behind this line: the line parks instead, see
+        // GcodeDispatch::place
+        if(player_task.on_task() && player_task.pending())
+            return false;
     }
     return false;
 }
@@ -202,6 +207,9 @@ void MachineTask::abort_jog()
 
 bool MachineTask::post_move(const float delta[], float rate_mm_s)
 {
+    if(!program.takes_console())
+        return false;
+
     uint8_t slot;
     if(!take_slot(slot)) return false;
 
@@ -213,19 +221,6 @@ bool MachineTask::post_move(const float delta[], float rate_mm_s)
     publish(slot);
     ask_drain();
     return wait_idle();
-}
-
-// the boot script may read positions, which only mean anything after homing
-static void startup()
-{
-    THEROBOT.home_on_startup();
-    program.run_sub("boot");
-}
-
-void MachineTask::post_startup()
-{
-    if(!post([](Gcode &, OnMachine) { startup(); }, Gcode{}))
-        printk("ERROR: no machine task, the machine will not move\n");
 }
 
 // true when the machine came to a stop, whatever brought it there
@@ -475,6 +470,7 @@ void MachineTask::finish_clear()
 void MachineTask::free_slot(uint8_t slot)
 {
     xQueueSend(free_slots, &slot, 0);
+    player_task.wake();
     wake_main();
 }
 
@@ -484,6 +480,7 @@ void MachineTask::loop()
         // halt() runs in interrupts and cannot touch an event group, so the bit follows here
         if(halted && !(xEventGroupGetBits(state) & k_halted)) {
             xEventGroupSetBits(state, k_halted);
+            player_task.wake();
             wake_main();
         }
 
@@ -514,8 +511,10 @@ void MachineTask::loop()
         else xEventGroupClearBits(state, k_held);
         bool changed= (xEventGroupGetBits(state) ^ was) & (k_idle | k_held);
         xTaskResumeAll();
-        if(changed || tracing || program.waits_for_blocks())
+        if(changed || tracing || program.waits_for_blocks()) {
+            player_task.wake();
             wake_main();
+        }
 
         tick();
     }
