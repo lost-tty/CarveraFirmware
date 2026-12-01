@@ -177,7 +177,7 @@ public:
     static const unsigned MAX_DEPTH = 8;
     static const unsigned MAX_ARGS = 30;       // of one call
     static const unsigned MAX_ARG_POOL = 40;   // of every frame together
-    static const unsigned MAX_NAMED = 16;
+    static const unsigned MAX_NAMED = 24;
     static const unsigned MAX_NAME = 20;       // of a #<name>
     static const unsigned MAX_LOOPS = 2;       // nested in one frame
     static const unsigned MAX_SILENT_STEPS = 10000; // control steps without a line: the script loops forever

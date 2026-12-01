@@ -194,7 +194,7 @@ mbed::FileHandle *MacroFS::open(const char *filename, int flags)
 
     Entry f;
     for (const char *p = blob; next_entry(p, blob_end, f);) {
-        if (strcmp(filename, f.name) == 0)
+        if (strcasecmp(filename, f.name) == 0)
             return new FlashFile(f.data, f.size);
     }
     errno = ENOENT;

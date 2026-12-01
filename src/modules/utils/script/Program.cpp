@@ -58,8 +58,11 @@ bool Program::remap(const char *sub, const gcode::Words &words, std::string &err
     if(call(sub, nullptr, 0, &THEKERNEL->streams, err)) {
         for (const gcode::Word &w : words) {
             char local[2]= {(char)tolower(w.letter), 0};
-            if(w.letter != 'G' && w.letter != 'M')
-                runner->set_local(local, w.value);
+            if(w.letter != 'G' && w.letter != 'M' && !runner->set_local(local, w.value)) {
+                finish();
+                err= "too many named parameters";
+                break;
+            }
         }
     }
     return true;
