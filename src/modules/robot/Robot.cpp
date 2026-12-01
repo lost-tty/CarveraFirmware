@@ -1554,10 +1554,16 @@ float Robot::path_accel(const Block &b, float v) const
 
 uint8_t Robot::accel_knots(const Block &b, float w[], float a[]) const
 {
-    auto lowest = [&](float at) {
+    // the axes' limits at speed v, the block's own in t[3]
+    auto terms = [&](float v, float t[4]) {
+        for (uint8_t i = 0; i < 3; i++)
+            t[i] = accel_term(b, i, v);
+        t[3] = b.acceleration;
+    };
+    auto lowest = [](const float t[4]) {
         uint8_t low = 3;
         for (uint8_t i = 0; i < 3; i++) {
-            if (accel_term(b, i, at) < accel_term(b, low, at))
+            if (t[i] < t[low])
                 low = i;
         }
         return low;
@@ -1578,28 +1584,35 @@ uint8_t Robot::accel_knots(const Block &b, float w[], float a[]) const
 
     // between two of these each term is linear in speed^2: where the lowest changes, the two
     // cross
+    float tl[4], tr[4];
+    terms(at[0], tl);
     uint8_t m = 0;
-    for (uint8_t k = 0; k < n; k++) {
-        if (k > 0 && at[k] <= at[k - 1])
+    w[m] = at[0] * at[0];
+    a[m] = tl[lowest(tl)];
+    m++;
+    for (uint8_t k = 1; k < n; k++) {
+        if (at[k] <= at[k - 1])
             continue;
 
-        if (k > 0) {
-            float l = at[k - 1], r = at[k];
-            uint8_t i = lowest(l), j = lowest(r);
-            if (i != j) {
-                float dl = accel_term(b, i, l) - accel_term(b, j, l);
-                float dr = accel_term(b, i, r) - accel_term(b, j, r);
-                float x = l * l + (r * r - l * l) * dl / (dl - dr);
-                if (x > l * l && x < r * r) {
-                    w[m] = x;
-                    a[m] = path_accel(b, sqrtf(x));
-                    m++;
-                }
+        float l = at[k - 1], r = at[k];
+        terms(r, tr);
+        uint8_t i = lowest(tl), j = lowest(tr);
+        if (i != j) {
+            float dl = tl[i] - tl[j];
+            float dr = tr[i] - tr[j];
+            float x = l * l + (r * r - l * l) * dl / (dl - dr);
+            if (x > l * l && x < r * r) {
+                float tx[4];
+                terms(sqrtf(x), tx);
+                w[m] = x;
+                a[m] = tx[lowest(tx)];
+                m++;
             }
         }
-        w[m] = at[k] * at[k];
-        a[m] = path_accel(b, at[k]);
+        w[m] = r * r;
+        a[m] = tr[lowest(tr)];
         m++;
+        memcpy(tl, tr, sizeof(tl));
     }
     return m;
 }

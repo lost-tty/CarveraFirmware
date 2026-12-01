@@ -129,22 +129,17 @@ static void lengths_of(const Block *b, StepCompress::Span &s)
 }
 
 // A block's acceleration against speed^2, linear between knots, constant past the last; D at
-// each knot is the mm from rest.
+// each knot is the mm from rest. A view into the cache's pool, good until the next lookup.
 struct AccelCurve {
-    float w[Robot::k_max_knots], a[Robot::k_max_knots], D[Robot::k_max_knots];
+    struct Knot {
+        float w, a, D;
+    };
+    const Knot *k;
     uint8_t n;
 
-    void of(const Block *b)
+    float slope(uint8_t i) const
     {
-        n= THEROBOT.accel_knots(*b, w, a);
-        D[0]= 0.0F;
-        for (uint8_t k = 1; k < n; k++)
-            D[k]= D[k - 1] + span(a[k - 1], slope(k - 1), w[k] - w[k - 1]);
-    }
-
-    float slope(uint8_t k) const
-    {
-        return k + 1 < n ? (a[k + 1] - a[k]) / (w[k + 1] - w[k]) : 0.0F;
+        return i + 1 < n ? (k[i + 1].a - k[i].a) / (k[i + 1].w - k[i].w) : 0.0F;
     }
 
     // mm for dw of speed^2 on a piece where a = a0 + be (w - w0)
@@ -162,10 +157,10 @@ struct AccelCurve {
     // mm from rest to speed^2 v2
     float dist(float v2) const
     {
-        uint8_t k= n - 1;
-        while(k > 0 && w[k] > v2)
-            k--;
-        return D[k] + span(a[k], slope(k), v2 - w[k]);
+        uint8_t i= n - 1;
+        while(i > 0 && k[i].w > v2)
+            i--;
+        return k[i].D + span(k[i].a, slope(i), v2 - k[i].w);
     }
 
     // speed^2 after x mm from rest
@@ -174,37 +169,57 @@ struct AccelCurve {
         if(!(x > 0.0F))
             return 0.0F;
 
-        uint8_t k= n - 1;
-        while(k > 0 && D[k] > x)
-            k--;
-        return w[k] + unspan(a[k], slope(k), x - D[k]);
+        uint8_t i= n - 1;
+        while(i > 0 && k[i].D > x)
+            i--;
+        return k[i].w + unspan(k[i].a, slope(i), x - k[i].D);
     }
 };
 
-// the curves of the blocks one feed pass plans
+// The curves of the blocks lately swept or planned, a queue's worth: their knots share one
+// pool, taken round-robin, and a curve whose knots are taken again goes. A curve holds while
+// the torque settings do.
 struct CurveCache {
-    static const uint8_t k_size= 3;
-    AccelCurve curve[k_size];
-    const Block *block[k_size];
-    uint8_t next;
+    static const uint8_t k_curves= 16;
+    static const uint8_t k_knots= 96;
+    struct Slot {
+        uint32_t serial, stamp;
+        uint8_t at, n;   // its knots in the pool; n 0: free
+    };
+    AccelCurve::Knot knots[k_knots];
+    Slot slot[k_curves];
+    uint8_t next_slot, next_knot;
 
-    void clear()
+    AccelCurve of(const Block *b)
     {
-        for (uint8_t i = 0; i < k_size; i++)
-            block[i]= nullptr;
-    }
-
-    const AccelCurve &of(const Block *b)
-    {
-        for (uint8_t i = 0; i < k_size; i++) {
-            if(block[i] == b)
-                return curve[i];
+        uint32_t now= THEROBOT.accel_stamp;
+        for (uint8_t i = 0; i < k_curves; i++) {
+            const Slot &s= slot[i];
+            if(s.n != 0 && s.serial == b->serial && s.stamp == now)
+                return AccelCurve{knots + s.at, s.n};
         }
-        uint8_t i= next;
-        next= (uint8_t)((next + 1) % k_size);
-        block[i]= b;
-        curve[i].of(b);
-        return curve[i];
+        float w[Robot::k_max_knots], a[Robot::k_max_knots];
+        uint8_t n= THEROBOT.accel_knots(*b, w, a);
+        if(next_knot + n > k_knots)
+            next_knot= 0;
+
+        uint8_t at= next_knot;
+        next_knot= at + n;
+        for (uint8_t i = 0; i < k_curves; i++) {
+            Slot &s= slot[i];
+            if(s.n != 0 && s.at < at + n && at < s.at + s.n)
+                s.n= 0;
+        }
+        slot[next_slot]= Slot{b->serial, now, at, n};
+        next_slot= (uint8_t)((next_slot + 1) % k_curves);
+        AccelCurve::Knot *k= knots + at;
+        k[0]= AccelCurve::Knot{w[0], a[0], 0.0F};
+        for (uint8_t i = 1; i < n; i++) {
+            float be= (a[i] - a[i - 1]) / (w[i] - w[i - 1]);
+            float D= k[i - 1].D + AccelCurve::span(a[i - 1], be, w[i] - w[i - 1]);
+            k[i]= AccelCurve::Knot{w[i], a[i], D};
+        }
+        return AccelCurve{k, n};
     }
 };
 static CurveCache curves;
@@ -213,7 +228,7 @@ static CurveCache curves;
 // If it starts faster than its top speed (the feed override went down), it brakes to it first.
 static void solve(const Block *b, float top2, float entry2, float &exit2, StepCompress::Span &s)
 {
-    const AccelCurve &c= curves.of(b);
+    AccelCurve c= curves.of(b);
     uint32_t total= s.whole - s.at0;
     float d= s.dist(0, total);
     float per_mm= (float)total / d;
@@ -381,7 +396,7 @@ void Conveyor::sweep()
         if(before2 < l2)
             l2= before2;
         if(l2 > next2) {
-            const AccelCurve &c= curves.of(b);
+            AccelCurve c= curves.of(b);
             float reach2= c.speed2(c.dist(next2) + b->millimeters);
             if(reach2 < l2)
                 l2= reach2;
@@ -410,7 +425,6 @@ void Conveyor::feed_stream()
     if(flush || fed_i == end) {
         return;
     }
-    curves.clear();
     sweep();
     float rest= THEKERNEL->planner.rest_speed();
     float rest2= rest * rest;
