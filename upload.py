@@ -15,10 +15,10 @@ HEADER = b'\x86\x68'
 FOOTER = b'\x55\xaa'
 INFO, CTRL_MULTI, FILE_START = 0x90, 0xA2, 0xB0
 MD5, VIEW, DATA, END, CAN, RETRY = 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6
-PACKET_SIZE = int(os.environ.get('CARVERA_PACKET', 8192))
+PACKET_SIZE = int(os.environ.get('CARVERA_PACKET', 4096))
 # how many packets are sent per request: the machine keeps the one it expects next and drops
 # the others; CARVERA_WINDOW=1 sends only the packet asked for
-WINDOW = int(os.environ.get('CARVERA_WINDOW', 2))
+WINDOW = int(os.environ.get('CARVERA_WINDOW', 4))
 SUCCESS, FAILURE = 'Info: upload success', 'Upload failed for file'  # FileTransfer::finish, the last word
 TIMEOUT = 10
 RESET_SETTLE_S = 0.5
@@ -138,7 +138,7 @@ class Upload:
         return None
 
 
-# QuickLZ level 3, one block: the inverse of the machine's qlz_compress (src/libs/quicklz.c)
+# QuickLZ level 3, one block: as src/modules/utils/simpleshell/Qlz.cpp unpacks it
 def qlz_block(src):
     n = 4 if src[0] & 2 else 1
     size = int.from_bytes(src[1 + n:1 + 2 * n], 'little')
