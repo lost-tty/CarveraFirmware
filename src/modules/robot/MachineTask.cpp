@@ -36,6 +36,7 @@ void MachineTask::start()
 
     handle= xTaskCreateStatic(run, "Machine", k_stack_words, this, tskIDLE_PRIORITY, stack, &task);
     THECONVEYOR.wake_on_block(handle);
+    watchdog.watch(handle);
     vTaskPrioritySet(handle, k_priority);
 }
 
@@ -326,6 +327,7 @@ void MachineTask::trace()
 void MachineTask::tick()
 {
     if(!on_task()) __debugbreak();
+    watchdog.alive();
 
     if(THECONVEYOR.is_idle())
         jogging= jog_moving= false;

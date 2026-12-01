@@ -11,6 +11,7 @@
 #include "Persist.h"
 #include "SwitchPool.h"
 #include "libs/Kernel.h"
+#include "libs/Watchdog.h"
 
 #include "ConfigTable.h"
 #include "RobotConfig.h"
@@ -425,9 +426,10 @@ bool Robot::jog_travel(const float dir[], uint8_t naxis, float out[]) const
             // back off a hair: converting the axis distance to a path distance and back is
             // not exact, and within_soft_limits compares against the same edge with a strict
             // test, so landing a few ULP past it has the planner refuse the whole move
-            float d= fabsf(edge - from[i]) * len / fabsf(dir[i]) - k_jog_limit_gap_mm;
+            float d= (edge - from[i]) / dir[i] * len - k_jog_limit_gap_mm;
             if(d < room) room= d;
         }
+        if(room <= 0.0F) return false;
     }
 
     // Zones bound the tool tip, which hangs below the spindle nose the position refers to.
@@ -753,7 +755,12 @@ void Robot::on_gcode_received(Gcode *argument)
                     float f= gcode->get_value('P');
                     if(f > 0.0F) dwell= f * 1000.0F;
                 }
-                if (dwell > 0) delay_ms(dwell);
+                while (dwell > 0 && !machine_task.is_halted() && !machine_task.is_stopping()) {
+                    uint32_t slice = dwell > 10 ? 10 : dwell;
+                    delay_ms(slice);
+                    dwell -= slice;
+                    watchdog.alive();
+                }
             }
             break;
 

@@ -230,9 +230,19 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
             } else if (cos_theta <= 0.9999F) {
                 // Trig half angle identity. Always positive.
                 float sin_theta_d2 = sqrtf(0.5F * (1.0F - cos_theta));
-                float a = THEROBOT.path_accel(*block, std::min(feed, cap));
+                float a_in = THEROBOT.path_accel(*prev_block, prev_block->top_speed(1.0F));
+                float a_out = THEROBOT.path_accel(*block, std::min(feed, cap));
+                float a = std::min(a_in, a_out);
                 vmax_junction = sqrtf(a * junction_deviation * sin_theta_d2
                                       / (1.0F - sin_theta_d2));
+            }
+            // a reversing auxiliary axis on a collinear XYZ move must stop at the reversal
+            for (size_t i = N_PRIMARY_AXIS; i < n_motors; ++i) {
+                if (prev_block->steps[i] != 0 && block->steps[i] != 0 &&
+                    ((prev_block->direction_bits ^ block->direction_bits) & (1U << i)) != 0) {
+                    vmax_junction = minimum_planner_speed;
+                    break;
+                }
             }
 
             // where the curvature jumps, the axes take the jump at once

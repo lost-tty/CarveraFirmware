@@ -55,7 +55,7 @@ class Block {
                 landed[m]= (float)s[m] - c[m] - d[m];
             path_steps= (uint32_t)(peak_rate(landed, c, d, n) / 0.999F) + 1;
             int64_t len= path_steps, half= len * (len - 1) / 2;
-            int64_t sixth= len * (len - 1) * (len - 2) / 6;
+            int64_t sixth= len <= (int64_t)k_cubic_steps ? len * (len - 1) * (len - 2) / 6 : 0;
             float n2= (float)len * (float)len;
             for (uint8_t m = 0; m < n; m++) {
                 vel[m]= 0;
@@ -65,7 +65,9 @@ class Block {
                     continue;
 
                 float sign= s[m] < 0 ? -1.0F : 1.0F;
-                int64_t j= llroundf(sign * 6.0F * d[m] / (n2 * (float)len) * 4294967296.0F);
+                int64_t j= len <= (int64_t)k_cubic_steps
+                               ? llroundf(sign * 6.0F * d[m] / (n2 * (float)len) * 4294967296.0F)
+                               : 0;
                 int64_t a= llroundf(sign * 2.0F * c[m] / n2 * 4294967296.0F) + j;
                 int64_t v, tri= (len - 1) * (len - 2) / 2;
                 for (uint8_t k = 0;; k++) {

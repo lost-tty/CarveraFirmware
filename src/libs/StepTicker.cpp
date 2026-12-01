@@ -352,6 +352,8 @@ uint32_t StepTicker::held_path() const
 
 void StepTicker::release(bool resume)
 {
+    if(!resume)
+        held_block= nullptr;
     if(state_ != HELD) {
         return;
     }
@@ -442,6 +444,18 @@ inline uint32_t StepTicker::run_tick (void)
 
     if(stream.at_mark()) {
         if(paused_ && motion == IDLE) return 0;
+        // let TIMER1 finish the outgoing block's final step pulse only if DIR will flip
+        if(unstep != 0) {
+            const Block *next= THECONVEYOR.peek_block(stream.mark());
+            if(next != nullptr && next != held_block) {
+                for (uint8_t m = 0; m < num_motors; m++) {
+                    if(next->steps[m] != 0 && motor[m]->which_direction() != ((next->direction_bits >> m) & 1)) {
+                        dir_lead+= dir_lead_ticks;
+                        return dir_lead_ticks;
+                    }
+                }
+            }
+        }
         if(current_block != nullptr) THECONVEYOR.block_finished();
         current_block= THECONVEYOR.take_block(stream.mark());
         path_decel= stream.mark_decel();
@@ -454,7 +468,7 @@ inline uint32_t StepTicker::run_tick (void)
             state_= MOVING;
         }
 
-        if(dir_lead != 0) return dir_lead;
+        if(dir_lead != 0) return dir_lead_ticks;
     }
 
     // the final step staged on the last tick has just been pulsed and counted
@@ -630,15 +644,18 @@ bool StepTicker::start_next_block()
 
     if(!resume) {
         player.start(*current_block, num_motors);
+        bool flipped= false;
         for (uint8_t m = 0; m < num_motors; m++) {
             if(player.left[m] == 0)
                 continue;
 
             bool dir= (current_block->direction_bits >> m) & 1;
             if(motor[m]->which_direction() != dir)
-                dir_lead= dir_lead_ticks;
+                flipped= true;
             motor[m]->set_direction(dir);
         }
+        if(flipped)
+            dir_lead+= dir_lead_ticks;
     }
 
     bool ok= false;

@@ -40,7 +40,7 @@ private:
     void tick();
 
     SoftTimer feed_timer;
-    static const int WATCHED = 2;
+    static const int WATCHED = 3;
     TaskHandle_t watched[WATCHED] = {};
     uint8_t n_watched = 0;
     volatile uint8_t alive_bits = 0;

@@ -99,6 +99,7 @@ public:
 
     void halt(uint8_t reason, const char *msg = nullptr);
     bool is_halted() const { return halted; }
+    bool is_stopping() const { return stopping; }
     bool interrupted() const { return halted || stopping; }
     bool tracing_motion() const { return tracing; }
     void trace_motion(bool on) { tracing= on; traced_motion= 255; }   // `motion on`: the ticker's state changes, on the console

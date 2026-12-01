@@ -68,6 +68,7 @@ public:
 
     bool is_idle() const;
     bool is_queue_empty() { return queue.is_empty(); };
+    const Block *peek_block(unsigned int i) const { return queue.item_ref(i); }
 
     struct Planned { const Block *block; bool running; bool spent; bool free; };
     template<class F> void each_slot(F f) const
