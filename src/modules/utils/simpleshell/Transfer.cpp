@@ -172,6 +172,12 @@ void Transfer::start_upload()
 // the data frames itself.
 void Transfer::up_poll()
 {
+    // keys act the moment they are seen, as from any console, before a half goes to the card
+    uint8_t c;
+    while (sink.next_key(c)) {
+        last_byte = us_ticker_read();
+        stream->console_frame(Frame::CTRL_SINGLE, &c, 1);
+    }
     sink.service();
     uint8_t type;
     uint8_t frame[UploadSink::SMALL_MAX];

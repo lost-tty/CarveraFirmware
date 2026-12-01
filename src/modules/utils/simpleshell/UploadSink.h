@@ -31,6 +31,7 @@ public:
     // the main loop's side
     void service();                      // writes the halves that are full
     bool next_frame(uint8_t& type, uint8_t* payload, uint16_t& len);
+    bool next_key(uint8_t& c);           // a control byte, ahead of the frames
     uint32_t written() const { return good_seq; }   // the last data frame in the file
     bool failed() const { return write_failed; }
     uint32_t size() const { return file_size; }
@@ -60,6 +61,8 @@ private:
     uint8_t seq_bytes[4];
     uint32_t seq = 0;
     bool data = false, keep = false;
+    bool key = false;                    // a CTRL_SINGLE frame: its byte goes to keys
+    uint8_t key_byte = 0;
     bool writing = false;                // the frame waited for, filling the shared buffer
     bool busy = false;                   // the frame waited for, with no half free for it
     uint16_t data_max = 0;
@@ -100,6 +103,11 @@ private:
     uint8_t ring[RING];
     volatile uint16_t ring_head = 0, ring_tail = 0;
     uint16_t frame_at = 0;               // where the frame being kept begins
+
+    // control bytes, never refused: a full ring keeps the newest in place of the last
+    static const uint8_t KEYS = 16;
+    uint8_t keys[KEYS];
+    volatile uint8_t key_head = 0, key_tail = 0;
 };
 
 #endif

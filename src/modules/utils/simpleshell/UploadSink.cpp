@@ -33,6 +33,7 @@ void UploadSink::start(int fd, SharedBuffer* gather)
     next_seq = good_seq = 0;
     ask_seq = 0;
     hstate[0] = hstate[1] = FREE;
+    key_head = key_tail = 0;
     fill = wr = 0;
     fill_len = 0;
     frame_off = 0;
@@ -114,7 +115,8 @@ void UploadSink::step(uint8_t c)
         // it fits whole into the ring
         writing = busy = false;
         keep = false;
-        if (!data && len <= SMALL_MAX) {
+        key = type == Frame::CTRL_SINGLE && len == 1;
+        if (!data && !key && len <= SMALL_MAX) {
             uint16_t used = (ring_tail + RING - ring_head) % RING;
             keep = RING - 1 - used >= 3 + len;
             frame_at = ring_tail;
@@ -187,6 +189,8 @@ void UploadSink::body(const uint8_t* p, size_t n)
     } else if (keep) {
         for (size_t i = 0; i < n; i++)
             ring[(frame_at + 3 + pos + i) % RING] = p[i];
+    } else if (key && n > 0) {
+        key_byte = p[0];
     }
     pos = end;
     if (pos == len)
@@ -212,6 +216,18 @@ void UploadSink::end_frame(bool ok)
     if (busy) {
         busy = false;
         ask_seq = seq;
+        return;
+    }
+    if (key && ok) {
+        uint8_t next = (key_tail + 1) % KEYS;
+        if (next == key_head) {
+            keys[(key_tail + KEYS - 1) % KEYS] = key_byte;
+        } else {
+            keys[key_tail] = key_byte;
+            ordered();
+            key_tail = next;
+        }
+        wake_main();
         return;
     }
     if (keep && ok) {
@@ -307,6 +323,19 @@ void UploadSink::write_half(uint8_t h)
 void UploadSink::service()
 {
     write_ready(0);
+}
+
+bool UploadSink::next_key(uint8_t& c)
+{
+    uint8_t head = key_head;
+    if (head == key_tail)
+        return false;
+
+    ordered();
+    c = keys[head];
+    ordered();
+    key_head = (head + 1) % KEYS;
+    return true;
 }
 
 bool UploadSink::next_frame(uint8_t& type, uint8_t* payload, uint16_t& len)
