@@ -113,6 +113,7 @@ private:
         Plan plan;
         size_t from;
         bool for_room;   // parked without a slot, rather than behind a sub
+        bool for_drain;  // parked waiting for MachineTask to become idle (e.g. G81..G89 cycle_initial)
     };
     Rest rest{};
     bool parked= false;   // the command run last found no slot, see place()

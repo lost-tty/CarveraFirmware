@@ -129,8 +129,8 @@ static constexpr Parameters::Named BUILTIN[] = {
     {"_probe_ok",    probe_ok,      true},
     {"_cycle_initial", cycle_initial, false},
     {"_motion_mode", motion_mode, false},
-    {"_metric",      metric,      false},
-    {"_imperial",    imperial,    false},
+    {"_metric",      metric,        true},
+    {"_imperial",    imperial,      true},
 };
 
 void Parameters::init()

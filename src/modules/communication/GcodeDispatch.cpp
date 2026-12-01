@@ -240,9 +240,13 @@ void GcodeDispatch::service()
     }
 
     if((rest.for_room || rest.from != 0) && (rest.for_room || !program.in_sub())) {
+        if(rest.for_drain && !machine_task.idle())
+            return;
+
         size_t from= rest.from;
         rest.from= 0;
         rest.for_room= false;
+        rest.for_drain= false;
         uint32_t mark= rest.plan.mark;
         if(!run(rest.plan, from) && mark != 0)
             program.refused(mark);
@@ -453,6 +457,7 @@ void GcodeDispatch::program_end()
     }
     rest.from= 0;
     rest.for_room= false;
+    rest.for_drain= false;
     params.clear_behind();
     modal_motion= 0;
     modal_cycle= 0;
@@ -723,7 +728,17 @@ bool GcodeDispatch::run(Plan &p, size_t from)
                 }else if(g == 80) {
                     modal_cycle= 0;
                 }else if(g >= 81 && g <= 89) {
-                    if(modal_cycle == 0) cycle_initial= wcs_z();
+                    if(modal_cycle == 0) {
+                        if(!machine_task.on_task() && !machine_task.idle()) {
+                            if(!machine_task.is_halted()) machine_task.ask_drain();
+                            if(&rest.plan != &p) rest.plan= p;
+                            rest.from= n;
+                            rest.for_room= true;
+                            rest.for_drain= true;
+                            return true;
+                        }
+                        cycle_initial= wcs_z();
+                    }
                     modal_cycle= g;
                 }
             }
