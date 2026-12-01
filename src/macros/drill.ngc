@@ -1,66 +1,50 @@
-(One hole of cycle #1, 81 to 83, from the words G81..G83 keep in #<_drill_*>.)
-(Z depth, R retract, F feed, Q peck, P dwell seconds stay set until the cycle ends or are given again.)
-(X and Y move as #<_drill_xy> says: 1 X, 2 Y, 3 both.)
+(One hole of cycle #1, 81 to 83; #2 is XY mask 1=X 2=Y 3=XY, #3=X, #4=Y.)
+(Sticky state in #111..#119: 111=on 112=Z 113=R 114=F 115=Q 116=P 117=to_r 118=has_z 119=has_r.)
 o<drill> sub
   #<mode> = #<_motion_mode>
-  o13 if [EXISTS[#<_drill_z>] EQ 0]
+  o13 if [#118 EQ 0]
     o<drill> abort [17]
   o13 endif
-  o14 if [EXISTS[#<_drill_r>] EQ 0]
+  o14 if [#119 EQ 0]
     o<drill> abort [17]
   o14 endif
-  o6 if [EXISTS[#<_drill_f>] EQ 0]
-    o<drill> abort [17]
-  o6 endif
-  o16 if [#<_drill_f> LE 0]
+  o16 if [#114 LE 0]
     o<drill> abort [17]
   o16 endif
 
-  #<_drill_on> = 1
-  #<to_r> = 0
-  o8 if [EXISTS[#<_drill_to_r>]]
-    #<to_r> = #<_drill_to_r>
-  o8 endif
+  #111 = 1
   #<initial> = #<_cycle_initial>
-  o17 if [#<to_r> NE 0]
-    #<_drill_plane> = #<_drill_r>
-  o17 else
-    #<_drill_plane> = #<initial>
-  o17 endif
 
   G0 Z#<initial>
-  o9 if [#<_drill_xy> EQ 3]
-    G0 X#<_drill_x> Y#<_drill_y>
-  o9 elseif [#<_drill_xy> EQ 1]
-    G0 X#<_drill_x>
-  o9 elseif [#<_drill_xy> EQ 2]
-    G0 Y#<_drill_y>
+  o9 if [#2 EQ 3]
+    G0 X#3 Y#4
+  o9 elseif [#2 EQ 1]
+    G0 X#3
+  o9 elseif [#2 EQ 2]
+    G0 Y#4
   o9 endif
-  G0 Z#<_drill_r>
+  G0 Z#113
 
-  #<peck> = 0
-  o18 if [[#1 EQ 83] AND EXISTS[#<_drill_q>]]
-    #<peck> = #<_drill_q>
-  o18 endif
-  o10 if [#<peck> GT 0]
-    #<zz> = #<_drill_r>
-    o11 while [[#<zz> - #<peck>] GT #<_drill_z>]
-      #<zz> = [#<zz> - #<peck>]
-      G1 Z#<zz> F#<_drill_f>
-      G0 Z#<_drill_r>
+  o10 if [[#1 EQ 83] AND [#115 GT 0]]
+    #<zz> = #113
+    o11 while [[#<zz> - #115] GT #112]
+      #<zz> = [#<zz> - #115]
+      G1 Z#<zz> F#114
+      G0 Z#113
     o11 endwhile
-    G1 Z#<_drill_z> F#<_drill_f>
+    G1 Z#112 F#114
   o10 else
-    G1 Z#<_drill_z> F#<_drill_f>
+    G1 Z#112 F#114
   o10 endif
 
-  #<dwell> = 0
-  o19 if [[#1 EQ 82] AND EXISTS[#<_drill_p>]]
-    #<dwell> = #<_drill_p>
-  o19 endif
-  o12 if [#<dwell> GT 0]
-    G4 P#<dwell>
+  o12 if [[#1 EQ 82] AND [#116 GT 0]]
+    G4 P#116
   o12 endif
-  G0 Z#<_drill_plane>
+
+  o17 if [#117 NE 0]
+    G0 Z#113
+  o17 else
+    G0 Z#<initial>
+  o17 endif
   #<_motion_mode> = #<mode>
 o<drill> endsub
