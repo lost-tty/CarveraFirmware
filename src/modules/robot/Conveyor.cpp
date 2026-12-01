@@ -633,6 +633,15 @@ void Conveyor::ask_fence(Fence op)
 {
     fence.op= op;
     fence.asked++;
+    force_queue();
+}
+
+void Conveyor::ask_fence_mark(uint32_t mark)
+{
+    fence.target_mark= mark;
+    fence.op= FENCE_MARK;
+    fence.asked++;
+    force_queue();
 }
 
 Conveyor::Fenced Conveyor::fenced() const
@@ -677,9 +686,28 @@ void Conveyor::apply_fence()
         case FENCE_LIFT:
             fence.on= false;
             break;
+        case FENCE_MARK:
+            fence_at_mark(fence.target_mark);
+            break;
     }
     fence.done= fence.asked;
     run_actions();
+}
+
+// place a fence before the first unfed block carrying `mark` (moving an existing fence earlier only)
+void Conveyor::fence_at_mark(uint32_t mark)
+{
+    unsigned int start= fed_i;
+    if(start != queue.head_i && fed_started)
+        start= queue.next(start);
+
+    unsigned int limit= fence.on ? fence.at : queue.head_i;
+    for(unsigned int i= start; i != limit; i= queue.next(i)) {
+        if(queue.item_ref(i)->mark == mark) {
+            place_fence(i);
+            return;
+        }
+    }
 }
 
 // false while braking: a held block is written again on resume, an idle one is not written yet
@@ -706,6 +734,7 @@ void Conveyor::place_fence(unsigned int i)
     fence.edge_mark= i == queue.isr_tail_i ? executed : queue.item_ref(queue.prev(i))->mark;
     fence.at= i;
     fence.on= true;
+    swept= false;
 }
 
 void Conveyor::executed_unless_overtaken(uint32_t block, uint32_t mark)

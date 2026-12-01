@@ -101,6 +101,9 @@ bool Program::load_job(const std::string &path, std::string &err)
         src.remove_job();
         return false;
     }
+    if(strncmp(name, path.c_str(), sizeof(name)) != 0)
+        clear_breakpoints();
+
     strncpy(name, path.c_str(), sizeof(name) - 1);
     name[sizeof(name) - 1]= '\0';
     played= 0;
@@ -218,11 +221,11 @@ unsigned Program::chain(uint32_t mark, uint32_t *out) const
 
 uint32_t Program::standing() const
 {
-    if(holding())
+    if(holding() && machine_task.idle())
         return stepper.held.mark;
 
     Conveyor::Fenced f= THECONVEYOR.fenced();
-    return f.any && f.mark != 0 ? f.mark : machine_task.where().mark;
+    return f.any && f.mark != 0 && THECONVEYOR.fence_reached() ? f.mark : machine_task.where().mark;
 }
 
 unsigned Program::shown_chain(uint32_t *out)
@@ -336,9 +339,12 @@ Program::Next Program::advance(SerialMessage &msg)
                 printk("%s> %s\n", place(msg.mark).c_str(), msg.message.c_str());
 
             msg.params= &runner->parameters();
-            if(stops_before(runner->depth())) {
+            bool hit_bp= runner->at_main() && has_breakpoint(runner->last().line);
+            if(stops_before(runner->depth()) || hit_bp) {
                 stepper.held= msg;
                 pause= ALL;
+                if(hit_bp)
+                    printk("Breakpoint at line %u\n", (unsigned)runner->last().line);
                 return NOTHING;
             }
             return LINE;
@@ -480,9 +486,24 @@ void Program::follow_fence()
 
     Conveyor::Fenced f= THECONVEYOR.fenced();
     if(f.any) {
-        if(!stops_before(depth_of(f.mark)))
-            THECONVEYOR.ask_fence(Conveyor::FENCE_PASS);
-
+        bool hit_bp= call_of(f.mark) == 0 && has_breakpoint(line_of(f.mark));
+        if(hit_bp) {
+            if(THECONVEYOR.fence_reached() && pause == NONE) {
+                pause= ALL;
+                printk("Breakpoint at line %u\n", line_of(f.mark));
+            }
+            return;
+        }
+        if(pause != NONE) {
+            if(!stops_before(depth_of(f.mark)))
+                THECONVEYOR.ask_fence(Conveyor::FENCE_PASS);
+        } else {
+            lift_fence();
+        }
+        return;
+    }
+    if(pause == NONE) {
+        stepper.fencing= false;
         return;
     }
     if(machine_task.work_pending())
@@ -490,6 +511,56 @@ void Program::follow_fence()
 
     lift_fence();
     pause= NONE;
+}
+
+bool Program::toggle_breakpoint(unsigned line, bool &added)
+{
+    Guard g;
+    if(line == 0)
+        return false;
+
+    for (unsigned i= 0; i < n_breakpoints; i++) {
+        if(breakpoints[i] == line) {
+            breakpoints[i]= breakpoints[--n_breakpoints];
+            added= false;
+            return true;
+        }
+    }
+    if(n_breakpoints >= MAX_BREAKPOINTS)
+        return false;
+
+    breakpoints[n_breakpoints++]= line;
+    added= true;
+    // If the line was already read ahead into Conveyor, place a fence right before it so
+    // motion decelerates cleanly to a stop at that line without interrupting earlier moves.
+    if(playing() && !suspended() && line <= runner->main().line) {
+        THECONVEYOR.ask_fence_mark(line);
+        stepper.fencing= true;
+    }
+    return true;
+}
+
+void Program::clear_breakpoints()
+{
+    Guard g;
+    n_breakpoints= 0;
+}
+
+bool Program::has_breakpoint(unsigned line) const
+{
+    for (unsigned i= 0; i < n_breakpoints; i++) {
+        if(breakpoints[i] == line)
+            return true;
+    }
+    return false;
+}
+
+unsigned Program::get_breakpoints(uint32_t *out) const
+{
+    Guard g;
+    for (unsigned i= 0; i < n_breakpoints; i++)
+        out[i]= breakpoints[i];
+    return n_breakpoints;
 }
 
 bool Program::cancel_pause()

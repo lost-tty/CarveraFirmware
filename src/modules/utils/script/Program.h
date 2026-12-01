@@ -78,6 +78,12 @@ public:
     bool jump(unsigned line, std::string &err);
     void stop();            // the job and any sub on it, or a sub alone
 
+    static const unsigned MAX_BREAKPOINTS = 8;
+    bool toggle_breakpoint(unsigned line, bool &added);
+    void clear_breakpoints();
+    bool has_breakpoint(unsigned line) const;
+    unsigned get_breakpoints(uint32_t *out) const;
+
     // a line refused while earlier moves are still queued: they finish, then the job stops
     bool stop_after_queued(uint32_t mark);
 
@@ -118,6 +124,8 @@ private:
     StreamOutput *reply= nullptr;       // caller waiting for ok/error
     char name[script::Source::MAX_PATH];   // what runs, for messages
     unsigned played= 0;
+    uint32_t breakpoints[MAX_BREAKPOINTS]{};
+    uint8_t n_breakpoints= 0;
     // the calls by number, a mark's top byte; 0 is the job
     struct Call {
         uint32_t entered;   // the runner's number for it

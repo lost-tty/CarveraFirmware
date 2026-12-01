@@ -120,6 +120,7 @@ const Player::Cmd Player::COMMANDS[] = {
     {"resume",   &Player::resume_command,   "resume - resume a suspended job", SimpleShell::ACTION},
     {"step",     &Player::step_command,     "step [over|out] - next line, over a sub, out of it", SimpleShell::ACTION},
     {"goto",     &Player::goto_command,     "goto line - jump to a line while suspended", SimpleShell::ACTION},
+    {"break",    &Player::break_command,    "break [line|clear] - toggle or clear job breakpoints", SimpleShell::ACTION},
     {"buffer",   &Player::buffer_command,   "buffer <gcode> - queue a gcode line to run before the next file line", SimpleShell::ACTION},
     {"job",      &Player::job_command,      "job status|watch|load", SimpleShell::ACTION},
     {nullptr, nullptr, nullptr, SimpleShell::ACTION},
@@ -213,6 +214,40 @@ void Player::job_load( string parameters, StreamOutput *stream )
     if (open_job(path, stream)) {
         stream->printf("Loaded %s\r\n", path.c_str());
     }
+}
+
+void Player::break_command( string parameters, StreamOutput *stream )
+{
+    string arg = shift_parameter(parameters);
+    if (arg == "clear") {
+        program.clear_breakpoints();
+        stream->printf("Breakpoints cleared\r\n");
+        return;
+    }
+    if (!arg.empty()) {
+        char *ptr = nullptr;
+        unsigned long line = strtoul(arg.c_str(), &ptr, 10);
+        if (ptr == arg.c_str() || line == 0) {
+            stream->printf("error:bad line number\r\n");
+            return;
+        }
+        bool added = false;
+        if (!program.toggle_breakpoint((unsigned)line, added)) {
+            stream->printf("error:breakpoint table full (max %u)\r\n", Program::MAX_BREAKPOINTS);
+            return;
+        }
+        stream->printf("Breakpoint %s at line %lu\r\n", added ? "set" : "removed", line);
+        return;
+    }
+    uint32_t bps[Program::MAX_BREAKPOINTS];
+    unsigned n = program.get_breakpoints(bps);
+    if (n == 0) {
+        stream->printf("No breakpoints\r\n");
+        return;
+    }
+    stream->printf("Breakpoints:");
+    for (unsigned i = 0; i < n; i++) stream->printf(" %lu", (unsigned long)bps[i]);
+    stream->printf("\r\n");
 }
 
 // Goto a certain line when playing a file
@@ -327,16 +362,28 @@ static void print_head(StreamOutput *stream, const char *phase, const char *outc
     }
 }
 
+static void print_breakpoints(StreamOutput *stream)
+{
+    uint32_t bps[Program::MAX_BREAKPOINTS];
+    unsigned n = program.get_breakpoints(bps);
+    if (n == 0) return;
+    stream->printf("bp");
+    for (unsigned i = 0; i < n; i++) stream->printf(" %lu", (unsigned long)bps[i]);
+    stream->printf("\r\n");
+}
+
 void Player::job_status( string, StreamOutput *stream )
 {
     Program::Guard g;
     if (!program.busy() && last.path.empty()) {
         stream->printf("none idle - %s 0 0 0 - -\r\n", flags());
+        print_breakpoints(stream);
         return;
     }
     if (!program.busy()) {
         static const char *const NAMES[] = {"done", "stopped", "halted"};
         print_head(stream, "idle", NAMES[last.how], last.secs, last.head);
+        print_breakpoints(stream);
         return;
     }
     Program::Head heads[script::Runner::MAX_DEPTH];
@@ -345,6 +392,7 @@ void Player::job_status( string, StreamOutput *stream )
     for (unsigned i = 0; i < n; i++) {
         print_head(stream, phase_name(), "-", secs, heads[i]);
     }
+    print_breakpoints(stream);
 }
 
 // the job ended, was stopped or the machine halted

@@ -45,8 +45,9 @@ public:
 
     void resume_held();
 
-    enum Fence : uint8_t { FENCE_LINE, FENCE_PASS, FENCE_LIFT };
+    enum Fence : uint8_t { FENCE_LINE, FENCE_PASS, FENCE_LIFT, FENCE_MARK };
     void ask_fence(Fence op);   // done on the next pass of the machine task
+    void ask_fence_mark(uint32_t mark);   // place a fence before a queued block with this mark
     bool fence_settled() const { return fence.asked == fence.done; }
     bool fence_reached() const { return !fence.on || (int32_t)(finished - fence.edge) >= 0; }
     struct Fenced { bool any; uint32_t mark; };   // the first block behind the fence
@@ -108,6 +109,7 @@ private:
     unsigned int past_line(unsigned int i) const;
     void apply_fence();
     bool fence_after_playing();
+    void fence_at_mark(uint32_t mark);
     void place_fence(unsigned int i);
     void run_actions();
 
@@ -142,6 +144,7 @@ private:
         volatile uint8_t asked{0}, done{0};
         volatile bool on{false};
         volatile unsigned int at{0};
+        volatile uint32_t target_mark{0};
         uint32_t edge{0}, edge_mark{0};   // the last block before it, and its line
     };
     FenceState fence;
