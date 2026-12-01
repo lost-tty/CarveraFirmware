@@ -136,8 +136,8 @@ void StepTicker::arm(uint32_t ticks)
     uint32_t next= LPC_TIM0->MR0 + ticks;
     if((int32_t)(next - LPC_TIM0->TC) < (int32_t)k_min_lead) next= LPC_TIM0->TC + k_min_lead;
     LPC_TIM0->MR0= next;
-    // MR0 matches TC on equality: a write that lands behind the count fires after the 32-bit wrap
-    while((int32_t)(LPC_TIM0->TC - LPC_TIM0->MR0) > 0 && !(LPC_TIM0->IR & 1)) {
+    // MR0 matches TC on equality: a write that lands at or behind the count fires after the 32-bit wrap
+    while((int32_t)(LPC_TIM0->TC - LPC_TIM0->MR0) >= 0 && !(LPC_TIM0->IR & 1)) {
         LPC_TIM0->MR0= LPC_TIM0->TC + k_min_lead;
     }
 }
@@ -244,17 +244,32 @@ StepTicker::Motion StepTicker::check_limits()
 
 void StepTicker::brake(bool may_resume, float scale)
 {
+#if defined(__arm__)
+    uint32_t primask;
+    asm volatile("mrs %0, primask\ncpsid i" : "=r"(primask) :: "memory");
+#endif
     if(state_ == BRAKING || state_ == HELD) {
         if(!may_resume) resumable_= false;
         if(scale > brake_scale) brake_scale= scale;
+#if defined(__arm__)
+        if(!primask) asm volatile("cpsie i" ::: "memory");
+#endif
         return;
     }
-    if(state_ != MOVING) return;
+    if(state_ != MOVING) {
+#if defined(__arm__)
+        if(!primask) asm volatile("cpsie i" ::: "memory");
+#endif
+        return;
+    }
 
     resumable_= may_resume;
     brake_scale= scale;
-    state_= BRAKING;
     braking_written= false;
+    state_= BRAKING;
+#if defined(__arm__)
+    if(!primask) asm volatile("cpsie i" ::: "memory");
+#endif
     defer_wake();
 }
 
@@ -332,7 +347,7 @@ void StepTicker::stand()
 
 uint32_t StepTicker::held_path() const
 {
-    return state_ == HELD ? player.made : 0;
+    return state_ == HELD && current_block != nullptr ? player.made : 0;
 }
 
 void StepTicker::release(bool resume)
@@ -375,10 +390,12 @@ void StepTicker::step_tick (void)
     uint32_t closed= (gate_port->FIOPIN ^ gate_idle) & gate_pins;
     fire&= ~(uint32_t)((int32_t)(closed | (0U - closed)) >> 31);
     *step_out= fire;
-    LPC_TIM1->TCR = 3;
-    LPC_TIM1->TCR = 1;
-    if(fire != 0)
+    if(fire != 0) {
+        unstep|= fire;
+        LPC_TIM1->TCR = 3;
+        LPC_TIM1->TCR = 1;
         send(fire);
+    }
 
 #if defined(__arm__)
     IsrClock clock(*this);
@@ -490,7 +507,7 @@ inline uint32_t StepTicker::run_tick (void)
     // A brake takes its step from the stream as usual, so the path and the blocks keep their
     // bookkeeping; only the interval is its own. v^2 reaching zero is the stand.
     if(motion == BRAKING && braking_written) {
-        brake_t+= (float)ticks;
+        brake_t+= brake_c;
         float tau= brake_t * brake_inv_T;
         float w= tau * (1.0F - tau);
         brake_v2-= brake_d0 + (brake_dv2 * brake_scale - brake_d0) * 16.0F * w * w;
@@ -532,7 +549,6 @@ inline void StepTicker::plan_step()
 // TIMER1 takes the pins down again after the pulse
 inline void StepTicker::send(uint32_t fire)
 {
-    unstep|= fire;
     for (uint8_t m = 0; m < num_motors; m++) {
         if(!(fire & step_bit[m]))
             continue;
@@ -549,6 +565,7 @@ void StepTicker::end_block(Motion motion)
     current_tick= 0;
     if(current_block != nullptr) THECONVEYOR.block_finished();
     current_block= nullptr;
+    player.reset();
     state_= motion == BRAKING ? HELD : IDLE;
     defer_wake();
 }

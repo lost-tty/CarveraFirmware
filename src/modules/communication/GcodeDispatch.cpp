@@ -215,7 +215,7 @@ void GcodeDispatch::service()
         params.clear_behind();
     }
 
-    if(rest.from != 0 && (rest.for_room || !program.in_sub())) {
+    if((rest.for_room || rest.from != 0) && (rest.for_room || !program.in_sub())) {
         size_t from= rest.from;
         rest.from= 0;
         rest.for_room= false;
@@ -485,6 +485,7 @@ bool GcodeDispatch::announce(const string &line, size_t from, uint32_t mark,
     Gcode gcode(words, 0, mark);
     gcode.text= out;
     run_mcode(gcode);
+    parked= false;
     return true;
 }
 

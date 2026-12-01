@@ -36,18 +36,25 @@ void Watchdog::alive()
 {
     TaskHandle_t me = xTaskGetCurrentTaskHandle();
     for(int i = 0; i < n_watched; i++) {
-        if(watched[i] == me)
+        if(watched[i] == me) {
+            taskENTER_CRITICAL();
             alive_bits |= 1 << i;
+            taskEXIT_CRITICAL();
+        }
     }
 }
 
 void Watchdog::tick()
 {
     uint8_t all = (1 << n_watched) - 1;
-    if(alive_bits != all)
+    taskENTER_CRITICAL();
+    bool ready = alive_bits == all;
+    if(ready)
+        alive_bits = 0;
+    taskEXIT_CRITICAL();
+    if(!ready)
         return;
 
-    alive_bits = 0;
     feed();
 }
 

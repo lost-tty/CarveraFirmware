@@ -451,7 +451,7 @@ void Conveyor::feed_stream()
             float most2= top2(b);
             if(exit2 > most2)
                 exit2= most2;
-            if(exit2 > fed_exit2 || most2 != fed_top2) {
+            if(exit2 != fed_exit2 || most2 != fed_top2) {
                 fed_from+= fed_steps;
                 fed_steps= 0;
                 fed_exit2= exit2;
@@ -839,7 +839,7 @@ void Conveyor::force_queue()
 
 bool Conveyor::hold_action(const McodeRegistry::Mcode *code, const Gcode &gcode)
 {
-    if(queued == finished) return false;
+    if(queued == finished && pending_actions.empty()) return false;
     return pending_actions.hold(code, gcode, queued);
 }
 

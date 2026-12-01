@@ -78,6 +78,7 @@ class StepTicker{
         bool paused() const { return paused_; }
 
         void hold(bool on);   // on: brake, and no block starts until off
+        void stop() { brake(false, 1.0F); }
         void stop_jog();
         void set_jog_limit(float b) { jog_limit= b; }
         void release(bool resume);                    // HELD -> IDLE
@@ -125,7 +126,7 @@ class StepTicker{
         LPC_GPIO_TypeDef *step_port{nullptr};
         bool step_inv{false};
         uint32_t step_bit[k_max_actuators];
-        uint32_t unstep;
+        volatile uint32_t unstep;
 
         Watch *watch{nullptr};
         // a watch that stops on contact holds its first port's step back; no pins, no hold

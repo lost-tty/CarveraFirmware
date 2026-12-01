@@ -39,6 +39,11 @@ public:
             pushed_ticks+= span(ring[head]);
             pushed_steps+= count;
         }
+#if defined(__arm__)
+        asm volatile("dmb" ::: "memory");
+#else
+        asm volatile("" ::: "memory");
+#endif
         head= next(head);
         return true;
     }
@@ -58,10 +63,10 @@ public:
             return 0;
         }
 
-        uint32_t ticks= (uint32_t)((scaled + (1 << (k_add_shift - 1))) >> k_add_shift);
+        int64_t t= (scaled + (1 << (k_add_shift - 1))) >> k_add_shift;
+        uint32_t ticks= t > 1 ? (uint32_t)t : 1;
         scaled+= add;
         left--;
-        if(ticks < 1) ticks= 1;
         // at the end of a run, use the total it was pushed with, so both counters stay in step
         played_ticks= left != 0 ? played_ticks + ticks : run_end;
         played_steps++;
@@ -96,8 +101,12 @@ public:
         pushed_steps= played_steps= 0;
     }
 
-    // valid while fewer than 2^32 ticks are queued
-    uint32_t ticks_queued() const { return pushed_ticks - played_ticks; }
+    // valid while fewer than 2^31 ticks are queued; clamp if rounded steps slightly lead span()
+    uint32_t ticks_queued() const
+    {
+        int32_t d= (int32_t)(pushed_ticks - played_ticks);
+        return d > 0 ? (uint32_t)d : 0;
+    }
     uint32_t queued_steps() const { return pushed_steps - played_steps; }
 
 
@@ -122,7 +131,7 @@ private:
     uint32_t left{0};
     uint32_t run_end{0};   // value of played_ticks when the current run ends
 
-    uint32_t pushed_ticks{0}, pushed_steps{0};              // the producer writes these
+    volatile uint32_t pushed_ticks{0}, pushed_steps{0};     // the producer writes these
     volatile uint32_t played_ticks{0}, played_steps{0};     // the interrupt writes these
 
 };

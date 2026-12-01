@@ -455,7 +455,7 @@ uint32_t StepCompress::plateau(StepStream &out, float v, const Span &s, uint32_t
                                uint32_t steps)
 {
     if(v < 1e-3F) {
-        return 0;
+        v= 1e-3F;
     }
     point.v= v;
     point.a= 0.0F;
@@ -568,7 +568,8 @@ uint32_t StepCompress::ramp(StepStream &out, const Target &chain, const Span &s,
         if(!leg.step_after(step, first))
             first= leg.time_to(step, step, leg.hint, speed);
 
-        uint32_t ticks= (uint32_t)(first * hz + 0.5F);
+        const uint32_t first_ticks= (uint32_t)(first * hz + 0.5F);
+        uint32_t ticks= first_ticks;
 
         uint32_t most= steps - i;
         if(most > 0xFFFFU)
@@ -596,7 +597,10 @@ uint32_t StepCompress::ramp(StepStream &out, const Target &chain, const Span &s,
                 if(!leg.step_before(last_step, leg.tf + total, speed, last))
                     last= leg.interval_at(d, last_step, s.step(at + n - 2), total, speed);
 
-                ticks= (uint32_t)(mean - 0.5F * (last - first) * hz + 0.5F);
+                float t0= mean - 0.5F * (last - first) * hz + 0.5F;
+                ticks= t0 > 1.0F ? (uint32_t)t0 : 1;
+            } else {
+                ticks= first_ticks;
             }
             float fit= 2.0F * (mean - (float)ticks) / (float)(n - 1);
             float scaled= fit * (1 << StepStream::k_add_shift);

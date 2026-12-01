@@ -1218,10 +1218,19 @@ void Robot::process_move(Gcode *gcode, enum MOTION_MODE_T motion_mode)
     }
 
     float offset[3]{0,0,0};
+    const float wcs_shift[3]{
+        std::get<X_AXIS>(wcs_offsets[current_wcs]) - std::get<X_AXIS>(g92_offset) + std::get<X_AXIS>(tool_offset),
+        std::get<Y_AXIS>(wcs_offsets[current_wcs]) - std::get<Y_AXIS>(g92_offset) + std::get<Y_AXIS>(tool_offset),
+        std::get<Z_AXIS>(wcs_offsets[current_wcs]) - std::get<Z_AXIS>(g92_offset) + std::get<Z_AXIS>(tool_offset),
+    };
     for(char letter = 'I'; letter <= 'K'; letter++) {
         if( gcode->has_letter(letter) ) {
-            offset[letter - 'I'] = this->to_millimeters(gcode->get_value(letter));
-            if(absolute_arc_centre) offset[letter - 'I'] -= arc_milestone[letter - 'I'];
+            int i = letter - 'I';
+            offset[i] = this->to_millimeters(gcode->get_value(letter));
+            if(absolute_arc_centre) {
+                if(!gcode->mcs) offset[i] += wcs_shift[i];
+                offset[i] -= arc_milestone[i];
+            }
         }
     }
 
@@ -1382,10 +1391,9 @@ void Robot::process_move(Gcode *gcode, enum MOTION_MODE_T motion_mode)
         return;
     }
 
-    // needed to act as start of next arc command
-    memcpy(arc_milestone, target, sizeof(arc_milestone));
-
     if(moved) {
+        // needed to act as start of next arc command
+        memcpy(arc_milestone, target, sizeof(arc_milestone));
         // set machine_position to the calculated target
         memcpy(machine_position, target, n_motors * sizeof(float));
     }
@@ -1404,7 +1412,8 @@ bool Robot::arc_radius_to_offset(Gcode *gcode, const float target[], MOTION_MODE
     if(h2 < 0.0F) return false;
     float h= sqrtf(h2) / sqrtf(chord2);
     // the perpendicular points left of the chord; CW with R > 0 and CCW with R < 0 take the other side
-    if((mode == CW_ARC) == (r > 0.0F)) h= -h;
+    bool cw= (mode == CW_ARC) ^ (plane_axis_2 == Y_AXIS);
+    if(cw == (r > 0.0F)) h= -h;
     offset[plane_axis_0]= dx / 2.0F - dy * h;
     offset[plane_axis_1]= dy / 2.0F + dx * h;
     offset[plane_axis_2]= 0.0F;
@@ -1428,6 +1437,7 @@ void Robot::reset_axis_position(float x, float y, float z)
         // apply inverse transform to get machine_position
         compensationTransform(machine_position, true, false);
     }
+    memcpy(arc_milestone, machine_position, sizeof(arc_milestone));
 
     // now set the actuator positions based on the supplied compensated position
     ActuatorCoordinates actuator_pos;
@@ -1501,6 +1511,7 @@ void Robot::reset_position_from_current_actuator_position()
 
     // compensated_machine_position includes the compensation transform so we need to get the inverse to get actual machine_position
     if(compensationTransform) compensationTransform(machine_position, true, false); // get inverse compensation transform
+    memcpy(arc_milestone, machine_position, sizeof(arc_milestone));
 
     // now reset actuator::machine_position, NOTE this may lose a little precision as FK is not always entirely accurate.
     // NOTE This is required to sync the machine position with the actuator position, we do a somewhat redundant cartesian_to_actuator() call
@@ -1930,6 +1941,7 @@ bool Robot::delta_move(const float *delta, float rate_mm_s, uint8_t naxis)
 
     if(append_milestone(target, rate_mm_s, nullptr, false)) {
          memcpy(machine_position, target, n_motors*sizeof(float));
+         memcpy(arc_milestone, target, sizeof(arc_milestone));
          return true;
     }
 
@@ -2118,6 +2130,7 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
     float rt_axis0 = target[this->plane_axis_0] - this->arc_milestone[this->plane_axis_0] - offset[this->plane_axis_0]; // Radius vector from center to target position
     float rt_axis1 = target[this->plane_axis_1] - this->arc_milestone[this->plane_axis_1] - offset[this->plane_axis_1];
     float angular_travel = 0;
+    if (plane_axis_2 == Y_AXIS) { is_clockwise = !is_clockwise; }  //Math for XZ plane is reverse of other 2 planes
     //check for condition where atan2 formula will fail due to everything canceling out exactly
     if((this->arc_milestone[this->plane_axis_0]==target[this->plane_axis_0]) && (this->arc_milestone[this->plane_axis_1]==target[this->plane_axis_1])) {
         if (is_clockwise) { // set angular_travel to -2pi for a clockwise full circle
@@ -2130,7 +2143,6 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
         // CCW angle between position and target from circle center. Only one atan2() trig computation required.
         // Only run if not a full circle or angular travel will incorrectly result in 0.0f
         angular_travel = atan2f(r_axis0 * rt_axis1 - r_axis1 * rt_axis0, r_axis0 * rt_axis0 + r_axis1 * rt_axis1);
-        if (plane_axis_2 == Y_AXIS) { is_clockwise = !is_clockwise; }  //Math for XZ plane is reverse of other 2 planes
         if (is_clockwise) { // adjust angular_travel to be in the range of -2pi to 0 for clockwise arcs
            if (angular_travel > 0) { angular_travel -= (2 * PI); }
         } else {  // adjust angular_travel to be in the range of 0 to 2pi for counterclockwise arcs
@@ -2213,6 +2225,8 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
 
             span_of(a, b, axis, final, from, to, end, span);
             moved= append_milestone(end, rate_mm_s, gcode, cutting, &span, &limit) || moved;
+            if(!gcode->error_text.empty())
+                return moved;
             memcpy(from, to, sizeof(from));
         }
         return moved;

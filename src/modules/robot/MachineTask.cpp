@@ -396,7 +396,7 @@ void MachineTask::hold(bool on)
 void MachineTask::stop_motion()
 {
     StepTicker &ticker= THEKERNEL->step_ticker;
-    set_hold(true);
+    ticker.stop();
     while(!halted && (ticker.motion() == StepTicker::MOVING ||
                       ticker.motion() == StepTicker::BRAKING)) {
         tick();
@@ -406,7 +406,8 @@ void MachineTask::stop_motion()
     THECONVEYOR.flush_queue();
     ticker.release(false);
     THECONVEYOR.wait_for_idle();
-    set_hold(false);
+    if(THEKERNEL->get_feed_hold())
+        set_hold(false);
 }
 
 void MachineTask::set_hold(bool on)
@@ -463,8 +464,11 @@ void MachineTask::finish_clear()
     THEROBOT.set_keepout(true);
 
     // last: a line accepted before this would plan from the old position
-    halted= false;
-    xEventGroupClearBits(state, k_halted);
+    taskENTER_CRITICAL();
+    bool new_halt= pending;
+    if(!new_halt) halted= false;
+    taskEXIT_CRITICAL();
+    if(!new_halt) xEventGroupClearBits(state, k_halted);
 }
 
 void MachineTask::free_slot(uint8_t slot)
