@@ -1,0 +1,88 @@
+// What the page knows, of the machine and of itself, in one object. Whatever a reload or the
+// machine's restart should not take away is kept in localStorage: the layout and the tab,
+// the console's log and history, the jog's settings, the setup, the machine's last status,
+// job and modal state (shown as stale until the machine speaks again), the programs read.
+import { useEffect, useState } from 'preact/hooks';
+
+const PREFIX = 'carvera.';
+const LOG_KEEP = 500;
+
+function load(key, fallback) {
+  try {
+    const v = JSON.parse(localStorage.getItem(PREFIX + key));
+    return v == null ? fallback : v;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+// a key written half a second after its last change, and at once when the page goes
+const dirty = new Set();
+let flushing = 0;
+function flush() {
+  flushing = 0;
+  for (const key of dirty) {
+    try {
+      localStorage.setItem(PREFIX + key, JSON.stringify(S[key]));
+    } catch (e) {
+      // full: the programs give way first
+      if (key !== 'programs' && S.programs) {
+        S.programs = {};
+        localStorage.removeItem(PREFIX + 'programs');
+      }
+    }
+  }
+  dirty.clear();
+}
+addEventListener('pagehide', flush);
+
+export const S = {
+  link: 'connecting',                 // connecting, up, down
+  status: load('status', ''),         // "<Idle|MPos:...>" as the machine last said it
+  modal: load('modal', ''),           // "[G0 G54 ...]"
+  diag: '',                           // "{S:...|V:...|G:...}"
+  job: load('job', { known: false }),
+  done: load('done', { key: '', line: 0 }),
+  selLine: 0,
+  log: load('log', []),
+  history: load('history', []),
+  programs: load('programs', {}),
+  setup: load('setup', {}),
+  rack: load('rack', {}),
+  ui: Object.assign({ tab: 'jog', view: '2d', jog: { rate: 25, step: 2, stepping: false } },
+                    load('ui', {})),
+};
+
+const listeners = new Set();
+let queued = false;
+
+// Changes S through `fn`, keeps the named keys, and redraws once on the next frame.
+export function update(fn, ...keep) {
+  fn(S);
+  for (const k of keep) dirty.add(k);
+  if (keep.length && !flushing) flushing = setTimeout(flush, 500);
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => {
+    queued = false;
+    for (const l of listeners) l();
+  });
+}
+
+// A component's view of S: drawn again whenever S changes.
+export function useStore() {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const l = () => tick(n => n + 1);
+    listeners.add(l);
+    return () => listeners.delete(l);
+  }, []);
+  return S;
+}
+
+export function log(line) {
+  update(s => {
+    s.log.push(line);
+    if (s.log.length > LOG_KEEP) s.log.splice(0, s.log.length - LOG_KEEP);
+  }, 'log');
+}

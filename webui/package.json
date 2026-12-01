@@ -1,0 +1,19 @@
+{
+  "name": "carvera-webui",
+  "version": "2.0.0",
+  "description": "The machine's own web interface, served from flash",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs && node tools/dev.mjs",
+    "test": "node test/unit.mjs"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "playwright": "^1.63.0",
+    "preact": "^10.29.8"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}

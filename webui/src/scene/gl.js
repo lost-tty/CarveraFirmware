@@ -1,0 +1,174 @@
+// WebGL for the view: lit solids from boxes, cylinders and discs, and coloured lines, each a
+// buffer drawn with an offset, so a part that moves (the head) is built once.
+const MESH_VS = `attribute vec3 p; attribute vec3 n; attribute vec4 c;
+uniform mat4 mvp; uniform vec3 off; varying vec4 vc;
+void main() {
+  gl_Position = mvp * vec4(p + off, 1.0);
+  float l = 0.42 + 0.48 * max(dot(n, normalize(vec3(-0.35, -0.55, 0.75))), 0.0)
+                 + 0.12 * abs(n.z);
+  vc = vec4(c.rgb * l, c.a);
+}`;
+const LINE_VS = `attribute vec3 p; attribute vec4 c;
+uniform mat4 mvp; uniform vec3 off; varying vec4 vc;
+void main() { gl_Position = mvp * vec4(p + off, 1.0); vc = c; }`;
+const FS = `precision mediump float; varying vec4 vc; void main() { gl_FragColor = vc; }`;
+
+export const COLOURS = {
+  mdf: [0.19, 0.20, 0.24, 1], hole: [0.10, 0.11, 0.13, 1], anchor: [0.62, 0.52, 0.28, 1],
+  frame: [0.26, 0.28, 0.33, 1], metal: [0.48, 0.52, 0.60, 1], head: [0.76, 0.78, 0.84, 1],
+  tool: [0.88, 0.89, 0.91, 1], stock: [0.27, 0.25, 0.22, 1],
+};
+
+// solids as triangles: x y z, normal, rgba per vertex
+export function solids(parts) {
+  const out = [];
+  const tri = (a, b, c, n, col) => {
+    for (const v of [a, b, c]) out.push(v[0], v[1], v[2], n[0], n[1], n[2], ...col);
+  };
+  const quad = (a, b, c, d, n, col) => {
+    tri(a, b, c, n, col);
+    tri(a, c, d, n, col);
+  };
+  for (const p of parts) {
+    const col = Array.isArray(p.colour) ? p.colour : COLOURS[p.colour] || COLOURS.metal;
+    if (p.kind === 'box') {
+      const [x0, y0, z0] = p.min, [x1, y1, z1] = p.max;
+      quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], col);
+      quad([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0], [0, 0, -1], col);
+      quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0], col);
+      quad([x1, y1, z0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [0, 1, 0], col);
+      quad([x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [-1, 0, 0], col);
+      quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], [1, 0, 0], col);
+    } else if (p.kind === 'xcyl') {
+      // lying along X from its near end's centre
+      const N = 32, [x0, cy, cz] = p.at, x1 = x0 + p.h;
+      for (let i = 0; i < N; i++) {
+        const a0 = i / N * 2 * Math.PI, a1 = (i + 1) / N * 2 * Math.PI;
+        const e0 = [cy + p.r * Math.cos(a0), cz + p.r * Math.sin(a0)];
+        const e1 = [cy + p.r * Math.cos(a1), cz + p.r * Math.sin(a1)];
+        const nm = [0, Math.cos((a0 + a1) / 2), Math.sin((a0 + a1) / 2)];
+        quad([x0, e0[0], e0[1]], [x0, e1[0], e1[1]], [x1, e1[0], e1[1]], [x1, e0[0], e0[1]], nm,
+             col);
+        tri([x0, cy, cz], [x0, e1[0], e1[1]], [x0, e0[0], e0[1]], [-1, 0, 0], col);
+        tri([x1, cy, cz], [x1, e0[0], e0[1]], [x1, e1[0], e1[1]], [1, 0, 0], col);
+      }
+    } else {
+      // a disc lies flat; a cylinder stands on its bottom centre
+      const N = p.kind === 'disc' ? 12 : 24, [cx, cy, cz] = p.at, h = p.h || 0;
+      for (let i = 0; i < N; i++) {
+        const a0 = i / N * 2 * Math.PI, a1 = (i + 1) / N * 2 * Math.PI;
+        const e0 = [cx + p.r * Math.cos(a0), cy + p.r * Math.sin(a0)];
+        const e1 = [cx + p.r * Math.cos(a1), cy + p.r * Math.sin(a1)];
+        tri([cx, cy, cz + h], [e0[0], e0[1], cz + h], [e1[0], e1[1], cz + h], [0, 0, 1], col);
+        if (p.kind === 'disc') continue;
+        tri([cx, cy, cz], [e1[0], e1[1], cz], [e0[0], e0[1], cz], [0, 0, -1], col);
+        const nm = [Math.cos((a0 + a1) / 2), Math.sin((a0 + a1) / 2), 0];
+        quad([e0[0], e0[1], cz], [e1[0], e1[1], cz], [e1[0], e1[1], cz + h],
+             [e0[0], e0[1], cz + h], nm, col);
+      }
+    }
+  }
+  return new Float32Array(out);
+}
+
+// 2D top-down wireframe outlines for parts: crisp lines on the dark background
+export function wireframe(parts) {
+  const out = [];
+  const seg = (x0, y0, x1, y1, z, col) => out.push(x0, y0, z, ...col, x1, y1, z, ...col);
+  for (const p of parts) {
+    const base = Array.isArray(p.colour) ? p.colour : COLOURS[p.colour] || COLOURS.metal;
+    const col = p.colour === 'mdf' ? [0.32, 0.35, 0.42, 0.9]
+              : p.colour === 'hole' ? [0.22, 0.24, 0.29, 0.55]
+              : p.colour === 'stock' ? [0.68, 0.58, 0.42, 0.85]
+              : p.colour === 'anchor' ? [0.95, 0.74, 0.30, 0.9]
+              : [base[0], base[1], base[2], 0.75];
+    if (p.kind === 'box') {
+      const [x0, y0] = p.min, [x1, y1, z] = p.max;
+      seg(x0, y0, x1, y0, z, col);
+      seg(x1, y0, x1, y1, z, col);
+      seg(x1, y1, x0, y1, z, col);
+      seg(x0, y1, x0, y0, z, col);
+    } else if (p.kind === 'xcyl') {
+      const [x0, cy, z] = p.at, x1 = x0 + p.h, r = p.r;
+      seg(x0, cy - r, x1, cy - r, z, col);
+      seg(x1, cy - r, x1, cy + r, z, col);
+      seg(x1, cy + r, x0, cy + r, z, col);
+      seg(x0, cy + r, x0, cy - r, z, col);
+    } else {
+      const N = 16, [cx, cy, z] = p.at, r = p.r;
+      for (let i = 0; i < N; i++) {
+        const a0 = i / N * 2 * Math.PI, a1 = (i + 1) / N * 2 * Math.PI;
+        seg(cx + r * Math.cos(a0), cy + r * Math.sin(a0),
+            cx + r * Math.cos(a1), cy + r * Math.sin(a1), z, col);
+      }
+    }
+  }
+  return new Float32Array(out);
+}
+
+export function renderer(canvas) {
+  const gl = canvas.getContext('webgl', { antialias: true, alpha: true });
+  if (!gl) return null;
+  const program = (vs, fs) => {
+    const p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    return p;
+  };
+  const mesh = program(MESH_VS, FS), lines = program(LINE_VS, FS);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+  // A buffer of solids (stride 10) or of lines (stride 7), filled now and again later.
+  const buffer = (data, isMesh) => {
+    const b = { buf: gl.createBuffer(), count: 0, mesh: isMesh };
+    set(b, data);
+    return b;
+  };
+  const set = (b, data) => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    b.count = data.length / (b.mesh ? 10 : 7);
+  };
+  const attrib = (p, name, size, stride, at) => {
+    const loc = gl.getAttribLocation(p, name);
+    if (loc < 0) return;
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride * 4, at * 4);
+  };
+
+  // Each draw: {b, off = [0, 0, 0], depth = true}.
+  const frame = (mvp, w, h, draws) => {
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    for (const d of draws) {
+      if (!d.b.count) continue;
+      const p = d.b.mesh ? mesh : lines;
+      gl.useProgram(p);
+      gl.uniformMatrix4fv(gl.getUniformLocation(p, 'mvp'), false, mvp);
+      gl.uniform3fv(gl.getUniformLocation(p, 'off'), d.off || [0, 0, 0]);
+      gl.bindBuffer(gl.ARRAY_BUFFER, d.b.buf);
+      attrib(p, 'p', 3, d.b.mesh ? 10 : 7, 0);
+      if (d.b.mesh) {
+        attrib(p, 'n', 3, 10, 3);
+        attrib(p, 'c', 4, 10, 6);
+      } else {
+        attrib(p, 'c', 4, 7, 3);
+      }
+      if (d.depth === false) gl.disable(gl.DEPTH_TEST);
+      if (!d.b.mesh) gl.depthMask(false);
+      gl.drawArrays(d.b.mesh ? gl.TRIANGLES : gl.LINES, 0, d.b.count);
+      if (!d.b.mesh) gl.depthMask(true);
+      gl.enable(gl.DEPTH_TEST);
+    }
+  };
+  return { buffer, set, frame };
+}
