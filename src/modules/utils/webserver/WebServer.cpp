@@ -1525,7 +1525,7 @@ void WebServer::release(WebPeer* p)
 void WebServer::list(StreamOutput* stream)
 {
     static const char* const names[] = { "free", "request", "headers", "body", "upload",
-                                         "download", "stream", "done" };
+                                         "download", "stream", "ws", "done" };
     for (int i = 0; i < WEB_PEERS; i++) {
         const WebPeer& p = peers[i];
         if (!p.live()) {

@@ -181,7 +181,7 @@ uint8_t Kernel::get_state()
     	return HOLD;
     } else if (machine_task.is_jogging()) {
     	return JOG;
-    } else if (THECONVEYOR.is_idle()) {
+    } else if (THECONVEYOR.is_idle() && !program.busy()) {
     	return IDLE;
     } else {
     	return RUN;
