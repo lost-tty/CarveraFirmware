@@ -840,7 +840,10 @@ void Conveyor::force_queue()
 bool Conveyor::hold_action(const McodeRegistry::Mcode *code, const Gcode &gcode)
 {
     if(queued == finished && pending_actions.empty()) return false;
-    return pending_actions.hold(code, gcode, queued);
+    if(pending_actions.hold(code, gcode, queued)) return true;
+    // action queue full or too many words: drain in order so this never overtakes earlier ones
+    wait_for_idle();
+    return false;
 }
 
 // the blocks are dropped, not run, so there is nothing to wait for

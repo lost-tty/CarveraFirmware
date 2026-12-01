@@ -155,6 +155,7 @@ void GcodeDispatch::hold_or_run(Gcode &gcode, OnMachine)
     const McodeRegistry::Mcode *m= McodeRegistry::find(gcode.m(), gcode.subcode());
     if(m == nullptr) return;
     if(THECONVEYOR.hold_action(m, gcode)) return;
+    if(machine_task.is_halted()) return;
     m->handler(m->owner, &gcode);
 }
 
@@ -202,8 +203,31 @@ void GcodeDispatch::add_handler(Module *module)
     handlers = module;
 }
 
+void GcodeDispatch::cleanup()
+{
+    if(player_task.on_task()) {
+        drop_buffered();
+        return;
+    }
+    drop_pending= true;
+    player_task.wake();
+}
+
+void GcodeDispatch::drain_pending()
+{
+    if(drop_pending) {
+        drop_pending= false;
+        drop_buffered();
+    }
+    if(end_pending) {
+        end_pending= false;
+        program_end();
+    }
+}
+
 void GcodeDispatch::service()
 {
+    drain_pending();
     if(machine_task.full())
         return;
 
@@ -265,6 +289,7 @@ void GcodeDispatch::service()
 
 bool GcodeDispatch::buffer(const std::string &line, StreamOutput *stream, std::string &err)
 {
+    drain_pending();
     if(buffered_n >= BUFFER_LIMIT) {
         err= "busy, queue full, an abort clears it";
         return false;
@@ -421,6 +446,11 @@ bool GcodeDispatch::run_line(const SerialMessage &msg)
 
 void GcodeDispatch::program_end()
 {
+    if(!player_task.on_task()) {
+        end_pending= true;
+        player_task.wake();
+        return;
+    }
     rest.from= 0;
     rest.for_room= false;
     params.clear_behind();

@@ -457,6 +457,12 @@ inline uint32_t StepTicker::run_tick (void)
         if(dir_lead != 0) return dir_lead;
     }
 
+    // the final step staged on the last tick has just been pulsed and counted
+    if(current_block != nullptr && played_out()) {
+        end_block(motion);
+        return 0;
+    }
+
     if(motion == IDLE) {
         if(current_block == nullptr) return 0;
         motion= MOVING;
@@ -608,7 +614,7 @@ inline uint32_t StepTicker::after_step(uint32_t ticks, Motion motion)
     }
     ring_low= low;
 
-    if(played_out()) end_block(motion);
+    if(played_out() && due == 0) end_block(motion);
 
     // the last step still needs the tick that sends it
     return stream.empty() && due == 0 ? 0 : ticks;

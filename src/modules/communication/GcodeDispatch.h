@@ -31,7 +31,7 @@ class GcodeDispatch : public Module, public Killable
 public:
     void service();
     void kill() override {}
-    void cleanup() override { drop_buffered(); }
+    void cleanup() override;
     static bool run_mcode(Gcode &gcode);
     void report_settings(Gcode *);
     void say(Gcode *);   // M118
@@ -116,6 +116,9 @@ private:
     };
     Rest rest{};
     bool parked= false;   // the command run last found no slot, see place()
+    volatile bool drop_pending= false;   // halt cleanup deferred from MachineTask to PlayerTask
+    volatile bool end_pending= false;
+    void drain_pending();
     void place(MachineTask::Job job, Gcode &gcode);
     SerialMessage program_line{nullptr, "", 0, nullptr};
 };

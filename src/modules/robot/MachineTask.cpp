@@ -504,7 +504,8 @@ void MachineTask::loop()
         }
         else if(drain) THECONVEYOR.wait_for_idle();
 
-        serve_tickets();
+        if(!THECONVEYOR.flushing())
+            serve_tickets();
 
         vTaskSuspendAll();
         EventBits_t was= xEventGroupGetBits(state);

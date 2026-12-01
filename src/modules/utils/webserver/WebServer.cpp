@@ -686,6 +686,18 @@ void WebServer::on_body(WebPeer* p)
 // a table command, its output the reply, chunked frame by frame
 void WebServer::run_command(WebPeer* p, const char* name, const char* args)
 {
+    if (PlayerTask::on_player(name)) {
+        // player/program commands belong to PlayerTask; output goes to the event stream
+        head(p, 202, "text/plain", 0, nullptr);
+        done(p);
+        std::string line(name);
+        if (args != nullptr && args[0] != 0) {
+            line += ' ';
+            line += args;
+        }
+        player_task.run_command(line, &console);
+        return;
+    }
     WebReply reply(link, p);
     bool known;
     {
