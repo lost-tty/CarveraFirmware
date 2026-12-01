@@ -18,6 +18,7 @@
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define WEBSERVER_CONFIG(X) \
@@ -27,7 +28,127 @@ CONFIG_KEYS(webserver_config_keys, WebServerConfig, WEBSERVER_CONFIG);
 CONFIG_GROUPS(web_server_config_groups,
     CFG_GROUP("webserver", webserver_config_keys, WebServerConfig, nullptr));
 
+extern const char _binary_web_cpio_start[], _binary_web_cpio_end[];
+
 namespace {
+    // RFC 6455 handshake: SHA-1 + Base64 of (key + GUID), zero heap
+    void sha1_ws_accept(const char* key, char out[29])
+    {
+        static const char guid[] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+        uint8_t msg[128] = {};
+        size_t klen = strlen(key);
+        if (klen > 60) klen = 60;
+        memcpy(msg, key, klen);
+        memcpy(msg + klen, guid, 36);
+        size_t len = klen + 36;
+        msg[len] = 0x80;
+        size_t blocks = (len + 9 <= 64) ? 1 : 2;
+        uint64_t bits = (uint64_t)len * 8;
+        for (int i = 0; i < 8; i++)
+            msg[blocks * 64 - 1 - i] = (uint8_t)(bits >> (i * 8));
+
+        uint32_t h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+        auto rol = [](uint32_t v, int n) { return (v << n) | (v >> (32 - n)); };
+        for (size_t blk = 0; blk < blocks; blk++) {
+            uint32_t w[80];
+            const uint8_t* p = msg + blk * 64;
+            for (int i = 0; i < 16; i++)
+                w[i] = ((uint32_t)p[i * 4] << 24) | ((uint32_t)p[i * 4 + 1] << 16)
+                       | ((uint32_t)p[i * 4 + 2] << 8) | p[i * 4 + 3];
+            for (int i = 16; i < 80; i++)
+                w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+
+            uint32_t a = h0, b = h1, c = h2, d = h3, e = h4;
+            for (int i = 0; i < 80; i++) {
+                uint32_t f, k;
+                if (i < 20)      { f = (b & c) | ((~b) & d); k = 0x5A827999; }
+                else if (i < 40) { f = b ^ c ^ d;            k = 0x6ED9EBA1; }
+                else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+                else             { f = b ^ c ^ d;            k = 0xCA62C1D6; }
+                uint32_t t = rol(a, 5) + f + e + k + w[i];
+                e = d; d = c; c = rol(b, 30); b = a; a = t;
+            }
+            h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
+        }
+        uint8_t dig[20];
+        uint32_t hs[5] = { h0, h1, h2, h3, h4 };
+        for (int i = 0; i < 5; i++) {
+            dig[i * 4]     = (uint8_t)(hs[i] >> 24);
+            dig[i * 4 + 1] = (uint8_t)(hs[i] >> 16);
+            dig[i * 4 + 2] = (uint8_t)(hs[i] >> 8);
+            dig[i * 4 + 3] = (uint8_t)hs[i];
+        }
+        static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        int j = 0;
+        for (int i = 0; i < 20; i += 3) {
+            uint32_t v = ((uint32_t)dig[i] << 16)
+                       | (i + 1 < 20 ? ((uint32_t)dig[i + 1] << 8) : 0)
+                       | (i + 2 < 20 ? dig[i + 2] : 0);
+            out[j++] = b64[(v >> 18) & 63];
+            out[j++] = b64[(v >> 12) & 63];
+            out[j++] = (i + 1 < 20) ? b64[(v >> 6) & 63] : '=';
+            out[j++] = (i + 2 < 20) ? b64[v & 63] : '=';
+        }
+        out[j] = 0;
+    }
+
+    // SVR4 "newc" cpio lookup in the embedded web.cpio flash archive
+    uint32_t hex8(const char* s)
+    {
+        uint32_t v = 0;
+        for (int i = 0; i < 8; i++) {
+            char c = s[i];
+            uint32_t d = (c >= '0' && c <= '9') ? c - '0'
+                       : (c >= 'a' && c <= 'f') ? c - 'a' + 10
+                       : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : 0;
+            v = (v << 4) | d;
+        }
+        return v;
+    }
+
+    bool find_asset(const char* want, const uint8_t*& data, size_t& size)
+    {
+        const char* p = _binary_web_cpio_start;
+        const char* end = _binary_web_cpio_end;
+        while (p + 110 <= end && memcmp(p, "070701", 6) == 0) {
+            uint32_t fsize = hex8(p + 54);
+            uint32_t nsize = hex8(p + 94);
+            const char* name = p + 110;
+            if (name + nsize > end || nsize == 0)
+                return false;
+            if (strcmp(name, "TRAILER!!!") == 0)
+                return false;
+            const char* body = name + nsize;
+            body += (4 - ((body - _binary_web_cpio_start) & 3)) & 3;
+            if (body + fsize > end)
+                return false;
+            if (strcmp(name, want) == 0) {
+                data = (const uint8_t*)body;
+                size = fsize;
+                return true;
+            }
+            p = body + fsize;
+            p += (4 - ((p - _binary_web_cpio_start) & 3)) & 3;
+        }
+        return false;
+    }
+
+    size_t ws_frame(uint8_t* dst, uint8_t opcode, const void* payload, size_t len)
+    {
+        size_t h = 0;
+        dst[h++] = 0x80 | (opcode & 0x0F);
+        if (len < 126) {
+            dst[h++] = (uint8_t)len;
+        } else {
+            dst[h++] = 126;
+            dst[h++] = (uint8_t)(len >> 8);
+            dst[h++] = (uint8_t)len;
+        }
+        if (len > 0)
+            memcpy(dst + h, payload, len);
+        return h + len;
+    }
+
     const TickType_t REQUEST_MS = 10000;     // a request's head, from its first byte
     const TickType_t UPLOAD_MS = 10000;      // an upload's silence
     const TickType_t LINGER_MS = 2000;       // a reply handed to the module, then the client
@@ -297,6 +418,45 @@ void WebConsole::send(uint8_t type, const void* payload, size_t len)
     char tmp[9];
     const char* name = event_name(type, tmp);
     const uint8_t* b = (const uint8_t*)payload;
+    if (p->state == WebPeer::WS) {
+        size_t nlen = strlen(name);
+        size_t plen = nlen + 1 + len;
+        size_t hdr = plen < 126 ? 2 : 4;
+        size_t need = hdr + plen;
+        if (lost != 0) {
+            char lbuf[24];
+            int ll = snprintf(lbuf, sizeof(lbuf), "lost\n%lu", (unsigned long)lost);
+            if (ll > 0 && (size_t)(2 + ll) <= link->room()) {
+                uint8_t lf[32];
+                size_t lfn = ws_frame(lf, 0x1, lbuf, (size_t)ll);
+                if (link->write(p, lf, lfn) > 0)
+                    lost = 0;
+            }
+        }
+        if (need > sizeof(record) || need > link->room()) {
+            if (type == Frame::INFO)
+                lost++;
+
+            xSemaphoreGive(lock);
+            return;
+        }
+        size_t h = 0;
+        record[h++] = 0x81;
+        if (plen < 126) {
+            record[h++] = (uint8_t)plen;
+        } else {
+            record[h++] = 126;
+            record[h++] = (uint8_t)(plen >> 8);
+            record[h++] = (uint8_t)plen;
+        }
+        memcpy(record + h, name, nlen);
+        record[h + nlen] = '\n';
+        if (len > 0)
+            memcpy(record + h + nlen + 1, b, len);
+        link->write(p, record, h + plen);
+        xSemaphoreGive(lock);
+        return;
+    }
     size_t need = 7 + strlen(name) + 1 + 1;
     each_line(b, len, [&](const uint8_t*, size_t n) { need += 6 + n + 1; });
     char lost_rec[32];
@@ -357,7 +517,7 @@ SharedBuffer& WebServer::shared()
 WebPeer* WebServer::stream_peer()
 {
     for (WebPeer& p : peers) {
-        if (p.state == WebPeer::STREAM)
+        if (p.state == WebPeer::STREAM || p.state == WebPeer::WS)
             return &p;
     }
     return nullptr;
@@ -399,10 +559,12 @@ WebPeer* WebServer::peer_for(const uint8_t ip[4], uint16_t port)
     p.state = WebPeer::REQUEST;
     p.method = WebPeer::NONE;
     p.have_length = p.expect_continue = p.line_over = p.attached = false;
-    p.line_len = p.query = 0;
+    p.line_len = p.query = p.ws_stage = p.ws_opcode = 0;
+    p.ws_len = p.ws_got = 0;
     p.content_length = p.seen = 0;
     p.dropped_seen = p.tx.dropped;
     p.fd = -1;
+    p.ws_key[0] = 0;
     p.path[0] = 0;
     p.since = xTaskGetTickCount();
     return &p;
@@ -420,6 +582,15 @@ bool WebServer::take(WifiRxBuf& b)
         return true;
     }
     while (b.off < b.len) {
+        if (p->state == WebPeer::WS) {
+            take_ws(p, b.data[b.off++]);
+            p->rx_bytes = p->rx_bytes + 1;
+            if (p->state != WebPeer::WS) {
+                b.off = b.len;
+                return true;
+            }
+            continue;
+        }
         if (p->state == WebPeer::BODY) {
             p->line[p->line_len++] = b.data[b.off++];
             p->rx_bytes = p->rx_bytes + 1;
@@ -528,6 +699,17 @@ void WebServer::on_line(WebPeer* p)
             val++;
 
         p->expect_continue = strncasecmp(val, "100-continue", 12) == 0;
+    } else if (strncasecmp(p->line, "sec-websocket-key:", 18) == 0) {
+        const char* val = p->line + 18;
+        while (*val == ' ')
+            val++;
+
+        size_t k = 0;
+        while (val[k] != 0 && val[k] != ' ' && k < sizeof(p->ws_key) - 1) {
+            p->ws_key[k] = val[k];
+            k++;
+        }
+        p->ws_key[k] = 0;
     }
 }
 
@@ -599,7 +781,12 @@ void WebServer::dispatch(WebPeer* p)
         return;
     }
     const char* path = p->path;
-    if (strcmp(path, "/events") == 0) {
+    if (strcmp(path, "/ws") == 0) {
+        if (p->method == WebPeer::GET)
+            begin_ws(p);
+        else
+            fail(p, 405);
+    } else if (strcmp(path, "/events") == 0) {
         if (p->method == WebPeer::GET)
             begin_stream(p);
         else
@@ -625,9 +812,166 @@ void WebServer::dispatch(WebPeer* p)
         dispatch_fs(p);
     } else if (strcmp(path, "/config") == 0 || strncmp(path, "/config/", 8) == 0) {
         dispatch_config(p);
+    } else if (p->method == WebPeer::GET && get_asset(p)) {
+        // served from flash web.cpio
     } else {
         fail(p, 404);
     }
+}
+
+void WebServer::begin_ws(WebPeer* p)
+{
+    if (p->ws_key[0] == 0) {
+        fail(p, 400);
+        return;
+    }
+    if (stream_peer() != nullptr) {
+        fail(p, 503);
+        return;
+    }
+    char accept[29];
+    sha1_ws_accept(p->ws_key, accept);
+    char resp[160];
+    int n = snprintf(resp, sizeof(resp),
+                     "HTTP/1.1 101 Switching Protocols\r\n"
+                     "Upgrade: websocket\r\n"
+                     "Connection: Upgrade\r\n"
+                     "Sec-WebSocket-Accept: %s\r\n\r\n",
+                     accept);
+    if (n <= 0 || link->write(p, (const uint8_t*)resp, (size_t)n) == 0) {
+        release(p);
+        return;
+    }
+    p->state = WebPeer::WS;
+    p->ws_stage = 0;
+    p->since = xTaskGetTickCount();
+    THEKERNEL->streams.append_stream(&console);
+    console_watch.add(&console);
+}
+
+void WebServer::take_ws(WebPeer* p, uint8_t c)
+{
+    auto finish = [&]() {
+        uint8_t op = p->ws_opcode;
+        uint16_t len = p->ws_len;
+        p->ws_stage = 0;
+        if (op == 0x8) {
+            uint8_t bye[2] = { 0x88, 0x00 };
+            link->write(p, bye, 2);
+            release(p);
+        } else if (op == 0x9) {
+            uint8_t pong[WEB_LINE_MAX + 4];
+            size_t n = ws_frame(pong, 0xA, p->line, len);
+            link->write(p, pong, n);
+        } else if (op == 0x1 && len > 0) {
+            p->line[len] = 0;
+            SimpleShell::run(std::string(p->line, len), &console);
+        }
+    };
+
+    switch (p->ws_stage) {
+        case 0:
+            p->ws_opcode = c & 0x0F;
+            if ((c & 0x80) == 0) {
+                release(p);
+                return;
+            }
+            p->ws_stage = 1;
+            break;
+        case 1: {
+            if ((c & 0x80) == 0) {
+                // RFC 6455 requires client frames to be masked
+                release(p);
+                return;
+            }
+            uint8_t len7 = c & 0x7F;
+            if (len7 == 127) {
+                release(p);
+                return;
+            }
+            if (len7 == 126) {
+                p->ws_len = 0;
+                p->ws_stage = 2;
+            } else {
+                p->ws_len = len7;
+                if (p->ws_len >= WEB_LINE_MAX) {
+                    release(p);
+                    return;
+                }
+                p->ws_stage = 4;
+            }
+            break;
+        }
+        case 2:
+            p->ws_len = (uint16_t)c << 8;
+            p->ws_stage = 3;
+            break;
+        case 3:
+            p->ws_len |= c;
+            if (p->ws_len >= WEB_LINE_MAX) {
+                release(p);
+                return;
+            }
+            p->ws_stage = 4;
+            break;
+        case 4:
+        case 5:
+        case 6:
+        case 7:
+            p->ws_mask[p->ws_stage - 4] = c;
+            p->ws_stage++;
+            if (p->ws_stage == 8) {
+                p->ws_got = 0;
+                if (p->ws_len == 0)
+                    finish();
+            }
+            break;
+        case 8:
+            p->line[p->ws_got] = (char)(c ^ p->ws_mask[p->ws_got & 3]);
+            p->ws_got++;
+            if (p->ws_got == p->ws_len)
+                finish();
+            break;
+    }
+}
+
+bool WebServer::get_asset(WebPeer* p)
+{
+    const char* req = strcmp(p->path, "/") == 0 ? "index.html" : p->path + 1;
+    char gz[WEB_PATH_MAX + 4];
+    int n = snprintf(gz, sizeof(gz), "%s.gz", req);
+    if (n <= 0 || (size_t)n >= sizeof(gz))
+        return false;
+
+    const uint8_t* data = nullptr;
+    size_t size = 0;
+    if (!find_asset(gz, data, size))
+        return false;
+
+    const char* ext = strrchr(req, '.');
+    const char* type = "application/octet-stream";
+    if (ext != nullptr) {
+        if (strcmp(ext, ".html") == 0)      type = "text/html; charset=utf-8";
+        else if (strcmp(ext, ".js") == 0)   type = "application/javascript";
+        else if (strcmp(ext, ".css") == 0)  type = "text/css";
+    }
+    const char* extra = "Content-Encoding: gzip\r\nCache-Control: no-cache\r\n";
+    if (!head(p, 200, type, (long)size, extra)) {
+        release(p);
+        return true;
+    }
+    if (size == 0) {
+        done(p);
+        return true;
+    }
+    p->fd = -1;
+    p->mem.start(data, size);
+    if (!link->write_source(p, &p->mem)) {
+        release(p);
+        return true;
+    }
+    p->state = WebPeer::DOWNLOAD;
+    return true;
 }
 
 // The peer becomes the web console's listener.
@@ -691,6 +1035,36 @@ void WebServer::on_body(WebPeer* p)
         head(p, 202, "text/plain", 0, nullptr);
         done(p);
         SimpleShell::run(std::string(p->line, p->line_len), &console);
+        return;
+    }
+    if (strncmp(p->path, "/fs/", 4) == 0) {
+        // POST /fs/<old> with destination VFS path as body: rename/move
+        const char* src = p->path + 3;
+        const char* dst = p->line;
+        size_t dlen = p->line_len;
+        if (dlen < 2 || dlen >= WEB_PATH_MAX || dst[0] != '/' || dst[dlen - 1] == '/'
+            || strstr(dst, "..") != nullptr || strchr(dst, '\\') != nullptr
+            || strstr(dst, "//") != nullptr) {
+            fail(p, 400);
+            return;
+        }
+        if (being_played(src) || being_played(dst)) {
+            fail(p, 409, "being played");
+            return;
+        }
+        if (path_busy(p, src) || path_busy(p, dst)) {
+            fail(p, 409, "busy");
+            return;
+        }
+        if (rename(src, dst) != 0) {
+            fail_errno(p, errno, true);
+            return;
+        }
+        remove_sidecars(src);
+        player_task.file_changed(src);
+        player_task.file_changed(dst);
+        head(p, 200, "text/plain", 0, nullptr);
+        done(p);
         return;
     }
     run_command(p, p->path + 5, p->line);
@@ -779,6 +1153,21 @@ void WebServer::dispatch_config(WebPeer* p)
 void WebServer::dispatch_fs(WebPeer* p)
 {
     // the VFS under /fs: /fs/sd/gcodes/, /fs/macros/, /fs/ the mounts
+    if (p->method == WebPeer::POST) {
+        // keep /fs prefix in p->path so on_body distinguishes /fs/ from /cmd/ and /config/
+        const char* path = strcmp(p->path, "/fs") == 0 ? "/" : p->path + 3;
+        size_t n = strlen(path);
+        if (path[n - 1] == '/')
+            fail(p, 400);
+        else if (being_played(path))
+            fail(p, 409, "being played");
+        else if (path_busy(p, path))
+            fail(p, 409, "busy");
+        else
+            want_body(p);
+
+        return;
+    }
     char* path = p->path;
     if (strcmp(path, "/fs") == 0)
         strcpy(path, "/");
@@ -800,17 +1189,27 @@ void WebServer::dispatch_fs(WebPeer* p)
             break;
 
         case WebPeer::PUT:
-            if (dir)
-                fail(p, 400);
-            else if (!p->have_length)
+            if (dir) {
+                if (n <= 1 || (p->have_length && p->content_length != 0)) {
+                    fail(p, 400);
+                    break;
+                }
+                path[n - 1] = 0;
+                if (mkdir(path, 0755) != 0) {
+                    fail_errno(p, errno, true);
+                    break;
+                }
+                head(p, 201, "text/plain", 0, nullptr);
+                done(p);
+            } else if (!p->have_length) {
                 fail(p, 411);
-            else if (being_played(path))
+            } else if (being_played(path)) {
                 fail(p, 409, "being played");
-            else if (path_busy(p, path))
+            } else if (path_busy(p, path)) {
                 fail(p, 409, "busy");
-            else
+            } else {
                 put_file(p);
-
+            }
             break;
 
         case WebPeer::DELETE_:
@@ -893,9 +1292,16 @@ bool WebServer::path_busy(const WebPeer* self, const char* path) const
     for (const auto& p : peers) {
         if (&p == self)
             continue;
-        if ((p.state == WebPeer::UPLOAD || p.state == WebPeer::DOWNLOAD)
-            && strcasecmp(p.path, path) == 0)
-            return true;
+        if (p.state == WebPeer::UPLOAD || p.state == WebPeer::DOWNLOAD) {
+            if (strcasecmp(p.path, path) == 0)
+                return true;
+            if (p.state == WebPeer::UPLOAD) {
+                char part[WEB_PATH_MAX + 8];
+                part_name(part, p.path);
+                if (strcasecmp(part, path) == 0)
+                    return true;
+            }
+        }
     }
     return false;
 }
@@ -926,6 +1332,11 @@ void WebServer::finish_upload(WebPeer* p, bool ok)
     if (being_played(p->path)) {
         remove(part);
         fail(p, 409, "being played");
+        return;
+    }
+    if (path_busy(p, p->path)) {
+        remove(part);
+        fail(p, 409, "busy");
         return;
     }
     remove(p->path);
@@ -1055,8 +1466,11 @@ void WebServer::service()
                 break;
 
             case WebPeer::DOWNLOAD:
-                // a short body is the only way to tell the client a read went wrong
-                if (p.file.failed()) {
+                if (p.fd < 0) {
+                    if (!p.mem.busy)
+                        done(&p);
+                } else if (p.file.failed()) {
+                    // a short body is the only way to tell the client a read went wrong
                     release(&p);
                 } else if (!p.file.busy) {
                     close(p.fd);
@@ -1094,7 +1508,7 @@ void WebServer::release(WebPeer* p)
         close(p->fd);
     }
     p->fd = -1;
-    if (p->state == WebPeer::STREAM) {
+    if (p->state == WebPeer::STREAM || p->state == WebPeer::WS) {
         console_watch.remove(&console);
         THEKERNEL->streams.remove_stream(&console);
     }

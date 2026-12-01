@@ -161,7 +161,8 @@ bool MachineTask::wait_idle(EventBits_t ends)
     }
 }
 
-bool MachineTask::post_jog(const float delta[], uint8_t naxis, float scale, bool held)
+bool MachineTask::post_jog(const float delta[], uint8_t naxis, float scale, bool held,
+                           uint32_t lease_ms)
 {
     if(xTaskGetCurrentTaskHandle() == handle) return false;
     if(naxis > k_max_actuators || halted) return false;
@@ -175,7 +176,11 @@ bool MachineTask::post_jog(const float delta[], uint8_t naxis, float scale, bool
         for (uint8_t i= 0; same && i < naxis; ++i) {
             same= delta[i] == jog_running.delta[i];
         }
-        if(same) return true;
+        if(same) {
+            jog_renewed_at= xTaskGetTickCount();
+            jog_lease_ms= lease_ms;
+            return true;
+        }
         abort_jog();
     }
 
@@ -189,6 +194,8 @@ bool MachineTask::post_jog(const float delta[], uint8_t naxis, float scale, bool
 
     if(held) {
         jog_running= ring[slot].move;
+        jog_lease_ms= lease_ms;
+        jog_renewed_at= xTaskGetTickCount();
         jogging= true;
     }
     publish(slot);
@@ -328,6 +335,11 @@ void MachineTask::tick()
 {
     if(!on_task()) __debugbreak();
     watchdog.alive();
+
+    if(jogging && jog_lease_ms != 0 &&
+       (xTaskGetTickCount() - jog_renewed_at) >= pdMS_TO_TICKS(jog_lease_ms)) {
+        abort_jog();
+    }
 
     if(THECONVEYOR.is_idle())
         jogging= jog_moving= false;

@@ -21,7 +21,7 @@ namespace mbed { class InterruptIn; }
                                          // at the ring's tail, so the others get through
 #define WIFI_TX_STALE_MS 2000            // a client the module takes nothing for this long loses
                                          // what waits for it
-#define WIFI_TX_PEERS 6                  // peers the task serves in turn: the console
+#define WIFI_TX_PEERS 7                  // peers the task serves in turn: the console
                                          // sessions and the web peers
 #define WIFI_RX_SINK_MAX 4096            // one receive while a sink is attached, at most
 #define WIFI_RX_SINKS 4                  // clients whose bytes go to a sink at once (uploads)

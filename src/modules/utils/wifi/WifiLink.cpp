@@ -313,7 +313,8 @@ bool WifiLink::send_source(WifiPeer* p)
 
     ModuleLock lock;
     TxSource* src = q.source;
-    if (src == nullptr || !p->live())
+    ordered();
+    if (src == nullptr || !p->live() || (int32_t)(ring_tail - q.source_at) < 0)
         return false;
 
     char ip_str[16];

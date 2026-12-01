@@ -6,6 +6,29 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+
+// A static asset in flash going out as an HTTP body.
+class MemSource : public TxSource {
+public:
+    void start(const uint8_t* data, size_t size) { ptr = data; len = size; }
+    size_t size() const override { return len; }
+    void read(size_t at, uint8_t* p, size_t n) override
+    {
+        if (at >= len) {
+            memset(p, 0, n);
+            return;
+        }
+        size_t take = (len - at) < n ? (len - at) : n;
+        memcpy(p, ptr + at, take);
+        if (take < n)
+            memset(p + take, 0, n - take);
+    }
+
+private:
+    const uint8_t* ptr = nullptr;
+    size_t len = 0;
+};
 
 // A file going out as an HTTP body: read below stdio into the driver's pieces as they go.
 class FdSource : public TxSource {

@@ -1388,7 +1388,7 @@ void SimpleShell::jog(string parameters, StreamOutput *stream)
     bool ok= true;
     switch(want) {
         case STOP: machine_task.abort_jog(); break;
-        case HELD: ok= machine_task.post_jog(delta, n_motors, scale, true); break;
+        case HELD: ok= machine_task.post_jog(delta, n_motors, scale, true, 300); break;
         case STEP: ok= THEROBOT.jog(delta, scale); break;
     }
     if(!ok) stream->printf("error:jog refused\n");

@@ -69,7 +69,8 @@ public:
 
     bool post(Job job, const Gcode &gcode);
 
-    bool post_jog(const float delta[], uint8_t naxis, float scale, bool held= false);
+    bool post_jog(const float delta[], uint8_t naxis, float scale, bool held= false,
+                  uint32_t lease_ms= 0);
     bool is_jogging() const { return jogging; }
     void abort_jog();
 
@@ -135,6 +136,8 @@ private:
     void finish_clear();
     volatile bool jogging{false};
     volatile bool jog_moving{false};
+    volatile uint32_t jog_lease_ms{0};
+    volatile TickType_t jog_renewed_at{0};
     volatile bool position_lost{false};
     volatile unsigned int acting{0}, ticketing{0};
     volatile uint32_t ticket_from{0};

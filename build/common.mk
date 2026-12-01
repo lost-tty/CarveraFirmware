@@ -134,6 +134,7 @@ OBJECTS = $(patsubst %.c,$(OUTDIR)/%.o,$(CSRCS)) $(patsubst %.s,$(OUTDIR)/%.o,$(
 OBJECTS += $(OUTDIR)/mbed_custom.o
 
 OBJECTS += $(OUTDIR)/macrosdefault.o
+OBJECTS += $(OUTDIR)/webdefault.o
 
 OBJECTS += $(patsubst %.c,$(OUTDIR)/freertos/%.o,$(FREERTOS_SRC))
 OBJECTS += $(patsubst $(TINYUSB_DIR)/%.c,$(OUTDIR)/tinyusb/%.o,$(TINYUSB_SRC))
@@ -378,5 +379,14 @@ $(OUTDIR)/macros.cpio : $(MACROS) macros makefile ../build/macros.sh
 $(OUTDIR)/macrosdefault.o : $(OUTDIR)/macros.cpio
 	$(Q) cd $(OUTDIR) && $(OBJCOPY) -I binary -O elf32-littlearm -B arm --readonly-text \
 	    --rename-section .data=.rodata.macrosdefault macros.cpio macrosdefault.o
+
+# the web interface as one cpio archive of gzipped assets, served from flash by WebServer
+$(OUTDIR)/web.cpio : ../webui/dist/web.cpio
+	$(Q) $(MKDIR) $(call convert-slash,$(dir $@)) $(QUIET)
+	$(Q) cp $< $@
+
+$(OUTDIR)/webdefault.o : $(OUTDIR)/web.cpio
+	$(Q) cd $(OUTDIR) && $(OBJCOPY) -I binary -O elf32-littlearm -B arm --readonly-text \
+	    --rename-section .data=.rodata.webdefault web.cpio webdefault.o
 
 #########################################################################

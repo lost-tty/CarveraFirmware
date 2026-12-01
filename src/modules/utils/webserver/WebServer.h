@@ -15,9 +15,8 @@
 
 #include <cstdint>
 
-#define WEB_PEERS 2                      // connections at once: a request and the event stream;
-                                         // the module refuses more, so a page sends one
-                                         // request at a time
+#define WEB_PEERS 3                      // connections at once: the websocket/stream plus
+                                         // concurrent file/asset requests
 #define WEB_PATH_MAX 96                  // a request target, decoded, path and query
 #define WEB_LINE_MAX 128                 // a header line, or a POST's body; longer header lines
                                          // are skipped, a longer body is 413
@@ -29,9 +28,9 @@ class WifiProvider;
 class SharedBuffer;
 class WebServer;
 
-// One HTTP connection: a request, its reply, then the client's close; or the event stream.
+// One HTTP connection: a request, its reply, then the client's close; or the event stream / WS.
 struct WebPeer : WifiPeer {
-    enum State : uint8_t { FREE, REQUEST, HEADERS, BODY, UPLOAD, DOWNLOAD, STREAM, DONE };
+    enum State : uint8_t { FREE, REQUEST, HEADERS, BODY, UPLOAD, DOWNLOAD, STREAM, WS, DONE };
     enum Method : uint8_t { NONE, GET, POST, PUT, DELETE_, OTHER };
 
     State state = FREE;
@@ -42,14 +41,21 @@ struct WebPeer : WifiPeer {
     bool attached = false;               // an upload's sink is on the link
     uint8_t line_len = 0;
     uint8_t query = 0;                   // the query's offset in path, after its NUL; 0: none
+    uint8_t ws_stage = 0;                // RFC 6455 RX frame parser state
+    uint8_t ws_opcode = 0;
+    uint8_t ws_mask[4] = {};
+    uint16_t ws_len = 0;
+    uint16_t ws_got = 0;
     uint32_t content_length = 0;
     uint32_t seen = 0;                   // an upload's bytes when since was set
     uint32_t dropped_seen = 0;           // tx.dropped when the request came
     TickType_t since = 0;
     int fd = -1;
+    char ws_key[32];
     char path[WEB_PATH_MAX];
     char line[WEB_LINE_MAX];
     FdSource file;
+    MemSource mem;
     WebUpload up;
 };
 
@@ -114,6 +120,9 @@ private:
     void dispatch_fs(WebPeer* p);
     void dispatch_config(WebPeer* p);
     void begin_stream(WebPeer* p);
+    void begin_ws(WebPeer* p);
+    void take_ws(WebPeer* p, uint8_t c);
+    bool get_asset(WebPeer* p);
     void want_body(WebPeer* p);
     void run_command(WebPeer* p, const char* name, const char* args);
     void get_file(WebPeer* p);
