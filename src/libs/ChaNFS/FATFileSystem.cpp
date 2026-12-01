@@ -14,6 +14,7 @@
 //#include "Debug.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 
 DWORD get_fattime (void) {
     // return 999;
@@ -54,6 +55,29 @@ static const char *FR_ERRORS[] = {
 #endif
 
 FATFileSystem *FATFileSystem::_ffs[FF_VOLUMES] = {0};
+
+// FR_DENIED covers a full directory on create as well as a read-only entry
+int fat_errno(FRESULT res) {
+    switch (res) {
+        case FR_OK:                 return 0;
+        case FR_NO_FILE:
+        case FR_NO_PATH:            return ENOENT;
+        case FR_INVALID_NAME:
+        case FR_INVALID_PARAMETER:  return EINVAL;
+        case FR_DENIED:             return EACCES;
+        case FR_EXIST:              return EEXIST;
+        case FR_WRITE_PROTECTED:    return EROFS;
+        case FR_NOT_READY:
+        case FR_INVALID_DRIVE:
+        case FR_NOT_ENABLED:
+        case FR_NO_FILESYSTEM:      return ENODEV;
+        case FR_TIMEOUT:
+        case FR_LOCKED:             return EBUSY;
+        case FR_NOT_ENOUGH_CORE:    return ENOMEM;
+        case FR_TOO_MANY_OPEN_FILES: return EMFILE;
+        default:                    return EIO;
+    }
+}
 
 FATFileSystem::FATFileSystem(const char* n) : FileSystemLike(n) {
     FFSDEBUG("FATFileSystem(%s)\n", n);
@@ -110,6 +134,7 @@ FileHandle *FATFileSystem::open(const char* name, int flags) {
     if(res) {
         FFSDEBUG("f_open('w') failed (%d, %s)\n", res, FR_ERRORS[res]);
         delete handle;
+        errno = fat_errno(res);
         return NULL;
     }
     if(flags & O_APPEND) {
@@ -122,6 +147,7 @@ int FATFileSystem::remove(const char *filename) {
     FRESULT res = f_unlink(filename);
     if(res) {
         FFSDEBUG("f_unlink() failed (%d, %s)\n", res, FR_ERRORS[res]);
+        errno = fat_errno(res);
         return -1;
     }
     return 0;
@@ -131,6 +157,7 @@ int FATFileSystem::rename(const char *filename1, const char *filename2) {
     FRESULT res = f_rename(filename1, filename2);
     if(res) {
         FFSDEBUG("f_rename() failed (%d, %s)\n", res, FR_ERRORS[res]);
+        errno = fat_errno(res);
         return -1;
     }
     return 0;
@@ -142,6 +169,7 @@ DirHandle *FATFileSystem::opendir(const char *name) {
     DIR_t dir;
     FRESULT res = f_opendir(&dir, n);
     if(res != 0) {
+        errno = fat_errno(res);
         return NULL;
     }
     return new FATDirHandle(dir);
@@ -149,7 +177,11 @@ DirHandle *FATFileSystem::opendir(const char *name) {
 
 int FATFileSystem::mkdir(const char *name, mode_t mode) {
     FRESULT res = f_mkdir(name);
-    return res == 0 ? 0 : -1;
+    if(res) {
+        errno = fat_errno(res);
+        return -1;
+    }
+    return 0;
 }
 
 } // namespace mbed

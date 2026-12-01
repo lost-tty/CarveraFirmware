@@ -133,6 +133,7 @@ extern "C" FILEHANDLE PREFIX(_open)(const char* name, int openmode) {
         if (filehandles[fh_i] == NULL) break;
     }
     if (fh_i >= sizeof(filehandles)/sizeof(*filehandles)) {
+        errno = EMFILE;
         return -1;
     }
 
@@ -152,7 +153,10 @@ extern "C" FILEHANDLE PREFIX(_open)(const char* name, int openmode) {
             res = path.file();
         } else {
             FileSystemLike *fs = path.fileSystem();
-            if (fs == NULL) return -1;
+            if (fs == NULL) {
+                errno = ENOENT;
+                return -1;
+            }
             int posix_mode = openmode_to_posix(openmode);
             res = fs->open(path.fileName(), posix_mode); /* NULL if fails */
         }
@@ -299,7 +303,10 @@ namespace std {
 extern "C" int remove(const char *path) {
     FilePath fp(path);
     FileSystemLike *fs = fp.fileSystem();
-    if (fs == NULL) return -1;
+    if (fs == NULL) {
+        errno = ENOENT;
+        return -1;
+    }
 
     return fs->remove(fp.fileName());
 }
@@ -307,7 +314,14 @@ extern "C" int remove(const char *path) {
 extern "C" int rename(const char *oldname, const char *newname) {
     FilePath a(oldname);
     FilePath b(newname);
-    if (!a.fileSystem() || a.fileSystem() != b.fileSystem()) return -1;
+    if (!a.fileSystem() || !b.fileSystem()) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (a.fileSystem() != b.fileSystem()) {
+        errno = EXDEV;
+        return -1;
+    }
 
     return a.fileSystem()->rename(a.fileName(), b.fileName());
 }
@@ -335,7 +349,10 @@ extern "C" DIR *opendir(const char *path) {
 
     FilePath fp(path);
     FileSystemLike* fs = fp.fileSystem();
-    if (fs == NULL) return NULL;
+    if (fs == NULL) {
+        errno = ENOENT;
+        return NULL;
+    }
 
     return fs->opendir(fp.fileName());
 }
@@ -363,7 +380,10 @@ extern "C" void seekdir(DIR *dir, off_t off) {
 extern "C" int mkdir(const char *path, mode_t mode) {
     FilePath fp(path);
     FileSystemLike *fs = fp.fileSystem();
-    if (fs == NULL) return -1;
+    if (fs == NULL) {
+        errno = ENOENT;
+        return -1;
+    }
 
     return fs->mkdir(fp.fileName(), mode);
 }

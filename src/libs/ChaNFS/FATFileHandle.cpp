@@ -6,6 +6,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include "ff.h"
 #include "FATFileSystem.h"
 
@@ -43,8 +44,13 @@ ssize_t FATFileHandle::write(const void* buffer, size_t length) {
     FRESULT res = f_write(&_fh, buffer, length, &n);
     if(res) {
         FFSDEBUG("f_write() failed (%d, %s)", res, FR_ERRORS[res]);
+        errno = fat_errno(res);
         return -1;
     }
+    // FatFs reports a full volume as a short write
+    if(n < length)
+        errno = ENOSPC;
+
     return n;
 }
         
@@ -54,6 +60,7 @@ ssize_t FATFileHandle::read(void* buffer, size_t length) {
     FRESULT res = f_read(&_fh, buffer, length, &n);
     if(res) {
         FFSDEBUG("f_read() failed (%d, %s)\n", res, FR_ERRORS[res]);
+        errno = fat_errno(res);
         return -1;
     }
     return n;
@@ -73,6 +80,7 @@ off_t FATFileHandle::lseek(off_t position, int whence) {
     FRESULT res = f_lseek(&_fh, position);
     if(res) {
         FFSDEBUG("lseek failed (%d, %s)\n", res, FR_ERRORS[res]);
+        errno = fat_errno(res);
         return -1;
     } else {
         FFSDEBUG("lseek OK, returning %i\n", f_tell(&_fh));

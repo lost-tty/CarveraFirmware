@@ -58,6 +58,9 @@ public:
 
 };
 
+// the errno a FatFs result stands for
+int fat_errno(FRESULT res);
+
 }
 
 #endif
