@@ -2,55 +2,138 @@
 #define WEBSERVER_H
 
 #include "libs/Module.h"
-#include "WifiProvider.h"
-#include "TcpServer.h"
-#include "HttpResponse.h"
-#include "Endpoint.h"
-#include <string>
-#include <map>
-#include <functional>
-#include <vector>
+#include "libs/StreamOutput.h"
+#include "modules/utils/wifi/WifiPeer.h"
+#include "modules/utils/wifi/WifiLink.h"
+#include "modules/utils/wifi/M8266WIFIDrv.h"
+#include "WebFile.h"
+#include "DirHandle.h"
 
-// Forward declaration of HttpRequestHandler
-class HttpRequestHandler;
+#include "FreeRTOS.h"
+#include "task.h"
+#include "semphr.h"
 
-class WebServer : public Module {
-public:
-    WebServer(WifiProvider* wifi_provider);
-    void on_module_loaded();
+#include <cstdint>
 
-    void register_handler(HttpRequestHandler* handler);
+#define WEB_PEERS 2                      // connections at once: a request and the event stream;
+                                         // the module refuses more, so a page sends one
+                                         // request at a time
+#define WEB_PATH_MAX 96                  // a request target, decoded, path and query
+#define WEB_LINE_MAX 128                 // a header line, or a POST's body; longer header lines
+                                         // are skipped, a longer body is 413
+#define WEB_RING 192                     // a reply's head, and a body piece: one frame in
+                                         // the link's ring; bodies go out as sources or in pieces
+#define WEB_RECORD 384                   // an event record, one frame in the link's ring
 
-    bool send_data(const Endpoint& endpoint, const std::string& data);
-    bool close_connection(const Endpoint& endpoint);
-    bool send_http_response(const Endpoint& endpoint, const HttpResponse& response);
+class WifiProvider;
+class SharedBuffer;
+class WebServer;
 
-    std::string url_decode(const std::string& str);
+// One HTTP connection: a request, its reply, then the client's close; or the event stream.
+struct WebPeer : WifiPeer {
+    enum State : uint8_t { FREE, REQUEST, HEADERS, BODY, UPLOAD, DOWNLOAD, STREAM, DONE };
+    enum Method : uint8_t { NONE, GET, POST, PUT, DELETE_, OTHER };
 
-private:
-    TcpServer* tcpserver;
-
-    // Connection state structure
-    struct ConnectionState {
-        std::string buffer;
-        bool request_line_parsed = false;
-        std::string method;
-        std::string uri;
-        std::string http_version;
-        HttpRequestHandler* handler = nullptr;
-    };
-
-    WifiProvider* wifi_provider;
-
-    // Map of active connections (keyed by connection identifier)
-    std::map<Endpoint, ConnectionState> connections;
-
-    // Registered request handlers
-    std::vector<HttpRequestHandler*> handlers;
-
-    // Helper method to parse the request line
-    bool parse_request_line(ConnectionState& conn_state, const std::string& request_line);
-    void on_data_received(const Endpoint& endpoint, const std::string& data);
+    State state = FREE;
+    Method method = NONE;
+    bool have_length = false;
+    bool expect_continue = false;
+    bool line_over = false;
+    bool attached = false;               // an upload's sink is on the link
+    uint8_t line_len = 0;
+    uint8_t query = 0;                   // the query's offset in path, after its NUL; 0: none
+    uint32_t content_length = 0;
+    uint32_t seen = 0;                   // an upload's bytes when since was set
+    uint32_t dropped_seen = 0;           // tx.dropped when the request came
+    TickType_t since = 0;
+    int fd = -1;
+    char path[WEB_PATH_MAX];
+    char line[WEB_LINE_MAX];
+    FdSource file;
+    WebUpload up;
 };
 
-#endif // WEBSERVER_H
+// A stream the shell writes to: puts() is handed encoded Makera frames by Gather and the
+// broadcast pool and unwraps them into send(), where the derived stream formats the type and
+// payload its own way.
+class FrameStream : public StreamOutput {
+public:
+    int puts(const char* s, int size = 0) override;
+};
+
+// The console the page's commands run on, one for all of them, heard by the event-stream
+// peer: every typed frame becomes an SSE record there, whole or not at all.
+class WebConsole : public FrameStream {
+public:
+    void attach(WebServer* owner);
+    void send(uint8_t type, const void* payload, size_t len) override;
+
+private:
+    WebServer* owner = nullptr;
+    StaticSemaphore_t lock_store;
+    SemaphoreHandle_t lock = nullptr;    // held while a record's pieces go out
+    uint32_t lost = 0;                   // info records skipped for want of room, or for a
+                                         // record under way from another task
+    uint8_t record[WEB_RECORD];
+};
+
+// HTTP on the wifi module's second TCP server. Files: the VFS under /fs (GET /fs/<dir>/
+// lists, GET and PUT /fs/<file> move it, DELETE /fs/<file> removes it). The shell: GET
+// /events is the event stream, POST /cmd runs a console line on the web console, POST
+// /cmd/<name> runs a table command and answers with its output, GET /cmd/<name>?<args> the
+// same for a command the table marks as a query. Settings: GET, PUT and DELETE /config/<key>
+// read, write and reset one, GET /config/?prefix=<p> lists them.
+// Requests are parsed on the main loop out of the link's buffers; replies go through the
+// link like a console's. Nothing here is allocated: an upload gathers a receive in the shared
+// transfer buffer while it is free and writes each piece as it comes otherwise. The shell's
+// own line handling allocates as for any console.
+class WebServer : public Module {
+public:
+    WebServer(WifiProvider* wifi);
+    void on_module_loaded() override;
+
+    // the provider's: the link and this server's link number
+    void attach(WifiLink* link, uint8_t link_no);
+    // a received buffer of this server's link; false: it waits at the head for the upload it
+    // starts, whose sink takes the rest from service()
+    bool take(WifiRxBuf& b);
+    void service();
+    void list(StreamOutput* stream);
+
+    // the web console's: the event-stream peer, if one is connected
+    WebPeer* stream_peer();
+    WifiLink* wifi_link() { return link; }
+
+private:
+    WebPeer* peer_for(const uint8_t ip[4], uint16_t port);
+    void release(WebPeer* p);
+    void on_line(WebPeer* p);
+    void on_body(WebPeer* p);
+    bool parse_request(WebPeer* p);
+    void dispatch(WebPeer* p);
+    void dispatch_fs(WebPeer* p);
+    void dispatch_config(WebPeer* p);
+    void begin_stream(WebPeer* p);
+    void want_body(WebPeer* p);
+    void run_command(WebPeer* p, const char* name, const char* args);
+    void get_file(WebPeer* p);
+    void put_file(WebPeer* p);
+    void attach_upload(WebPeer* p);
+    void finish_upload(WebPeer* p, bool ok);
+    void list_dir(WebPeer* p);
+    void delete_file(WebPeer* p);
+    bool head(WebPeer* p, int code, const char* type, long length, const char* extra);
+    void fail(WebPeer* p, int code, const char* why = nullptr);
+    // a file call's errno as the status; creating: a PUT, where a missing parent is 409
+    void fail_errno(WebPeer* p, int err, bool creating);
+    void done(WebPeer* p);
+    SharedBuffer& shared();
+
+    WifiProvider* wifi;
+    WifiLink* link = nullptr;
+    uint8_t link_no = 0;
+    WebPeer peers[WEB_PEERS];
+    WebConsole console;
+};
+
+#endif

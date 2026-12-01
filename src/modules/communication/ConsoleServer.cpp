@@ -84,7 +84,7 @@ void ConsoleServer::list(StreamOutput* stream)
         stream->printf("%d: %u.%u.%u.%u:%u in %lu out %lu queued %lu dropped %lu%s%s%s\n", i,
                        s.who.ip[0], s.who.ip[1], s.who.ip[2], s.who.ip[3], s.who.port,
                        (unsigned long)s.rx_bytes, (unsigned long)s.tx_bytes,
-                       (unsigned long)(s.tx.head - s.tx.tail), (unsigned long)s.tx.dropped,
+                       (unsigned long)s.tx.queued, (unsigned long)s.tx.dropped,
                        &s == stream ? " (this)" : "", link->has_sink(&s) ? " uploading" : "",
                        s.fresh ? " fresh" : "");
     }

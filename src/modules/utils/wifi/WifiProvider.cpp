@@ -12,6 +12,10 @@
 #include "libs/MainWake.h"
 #include "SimpleShell.h"
 #include "modules/utils/simpleshell/FileTransfer.h"
+#include "modules/utils/webserver/WebServer.h"
+
+static_assert(WIFI_TX_PEERS >= MAX_SESSIONS + WEB_PEERS,
+              "every session and web peer keeps a slot in the wifi task");
 
 #include "M8266HostIf.h"
 
@@ -88,9 +92,6 @@ void WifiProvider::on_module_loaded()
         // Not needed; free up resources
         return;
     }
-
-	data_callbacks.clear();
-
 
     // Initialize WiFi module
     this->init_wifi_module();
@@ -237,6 +238,9 @@ void WifiProvider::sub_tcp(std::string, StreamOutput* stream)
 void WifiProvider::sub_clients(std::string, StreamOutput* stream)
 {
     console.list(stream);
+    if (web != nullptr)
+        web->list(stream);
+
     stream->printf("rx queued: %s, module lists %u clients, last list status 0x%04x\n",
                    link.rx_head() ? "yes" : "no", list_count, list_status);
 }
@@ -409,15 +413,16 @@ void WifiProvider::service()
             if (b->link == tcp_link_no) {
                 if (!console.take(*b))
                     break;
-            } else {
-                auto it = data_callbacks.find(b->link);
-                if (it != data_callbacks.end())
-                    it->second(b->ip, b->port, b->data, b->len);
+            } else if (web != nullptr && b->link == web_link_no) {
+                if (!web->take(*b))
+                    break;
             }
         }
         link.rx_release();
     }
     console.pump();
+    if (web != nullptr)
+        web->service();
 }
 
 void WifiProvider::set_wifi_op_mode(u8 op_mode)
@@ -646,28 +651,10 @@ void WifiProvider::init_wifi_module()
         module_error("set hostname", status);
     }
 
-    // a TCP server ignores the remote address
-    if (M8266WIFI_SPI_Setup_Connection(2, tcp_port, const_cast<char*>("0.0.0.0"), 0, tcp_link_no,
-                                       3, &status) == 0) {
-        module_error("console server setup", status);
-    }
-    // The module's default window of 2 segments makes an upload wait for every ACK. A
-    // connection keeps the window its server had when it connected, so this comes first.
-    if (M8266WIFI_SPI_Config_Tcp_Window_num(tcp_link_no, WIFI_TCP_WINDOW, &status) == 0) {
-        module_error("set TCP window", status);
-    }
+    setup_tcp_server(tcp_link_no, tcp_port, MAX_SESSIONS);
     if (M8266WIFI_SPI_Setup_Connection(0, udp_recv_port, const_cast<char*>("192.168.4.255"), 0,
                                        udp_link_no, 3, &status) == 0) {
         module_error("beacon link setup", status);
-    }
-
-    if (M8266WIFI_SPI_Config_Max_Clients_Allowed_To_A_Tcp_Server(tcp_link_no, MAX_SESSIONS,
-                                                                  &status) == 0) {
-        module_error("console server max clients", status);
-    }
-    if (M8266WIFI_SPI_Set_TcpServer_Auto_Discon_Timeout(tcp_link_no, tcp_timeout_s,
-                                                        &status) == 0) {
-        module_error("console server timeout", status);
     }
 
     // the beacon's broadcast address comes from these
@@ -743,97 +730,53 @@ uint8_t WifiProvider::getNextLinkNo() {
     return next_available_link_no++;
 }
 
-uint8_t WifiProvider::initializeTcpServer(uint16_t local_port, uint8_t max_clients)
+// A TCP server on link_no: the window before any client connects (a connection keeps the
+// window its server had, and the default of 2 segments makes an upload wait for every ACK),
+// its client limit and idle timeout.
+bool WifiProvider::setup_tcp_server(u8 link_no, u16 port, u8 max_clients)
 {
-    uint16_t status = 0;
-    const int connection_type = 2; // TCP Server
-    const int timeout = 3;
-    uint8_t link_no = getNextLinkNo();
-    u8 ok;
-
-    // Setup the connection
-    ok = locked([&] {
-        return M8266WIFI_SPI_Setup_Connection(connection_type, local_port,
-                                              const_cast<char*>("0.0.0.0"), 0, link_no, timeout,
-                                              &status);
+    u16 status = 0;
+    u8 ok = locked([&] {
+        return M8266WIFI_SPI_Setup_Connection(2, port, const_cast<char*>("0.0.0.0"), 0, link_no,
+                                              3, &status);
     });
     if (ok == 0) {
         module_error("TCP server setup", status);
-        return 0xFF;
-    }
-
-    // Configure the maximum number of clients allowed for a TCP server
-    if (connection_type == 2) {
-        ok = locked([&] {
-            return M8266WIFI_SPI_Config_Max_Clients_Allowed_To_A_Tcp_Server(link_no, max_clients,
-                                                                            &status);
-        });
-        if (ok == 0) {
-            module_error("TCP server max clients", status);
-            return 0xFF;
-        }
-    }
-
-    return link_no;
-}
-
-void WifiProvider::removeTcpServer(uint8_t link_no)
-{
-    u16 status = 0;
-    data_callbacks.erase(link_no);
-    ModuleLock lock;
-    M8266WIFI_SPI_Delete_Connection(link_no, &status);
-}
-
-void WifiProvider::registerTcpDataCallback(uint8_t link_no,
-    std::function<void(uint8_t *, uint16_t, uint8_t*, uint16_t)> callback)
-{
-    data_callbacks[link_no] = callback;
-}
-
-bool WifiProvider::sendTcpDataToClient(const uint8_t* remote_ip, uint16_t remote_port,
-                                       uint8_t link_no, const uint8_t* data, uint16_t length)
-{
-    return link.send_to_client(remote_ip, remote_port, link_no, data, length) == length;
-}
-
-bool WifiProvider::closeTcpConnection(const uint8_t* remote_ip, uint16_t remote_port,
-                                      uint8_t link_no)
-{
-    uint16_t status = 0;
-    uint8_t client_num = 0;
-    ClientInfo RemoteClients[15]; // Adjust the size based on maximum expected clients
-    u8 ok;
-
-    // Get the list of clients connected to the TCP server
-    ok = locked([&] {
-        return M8266WIFI_SPI_List_Clients_On_A_TCP_Server(link_no, &client_num, RemoteClients,
-                                                          &status);
-    });
-    if (ok == 0) {
-        module_error("client list", status);
         return false;
     }
+    ok = locked([&] {
+        return M8266WIFI_SPI_Config_Tcp_Window_num(link_no, WIFI_TCP_WINDOW, &status);
+    });
+    if (ok == 0)
+        module_error("TCP server window", status);
 
-    // Iterate through the clients to find the matching one
-    for (uint8_t i = 0; i < client_num; ++i) {
-        ClientInfo& client = RemoteClients[i];
+    ok = locked([&] {
+        return M8266WIFI_SPI_Config_Max_Clients_Allowed_To_A_Tcp_Server(link_no, max_clients,
+                                                                        &status);
+    });
+    if (ok == 0)
+        module_error("TCP server max clients", status);
 
-        // Compare IP addresses and port
-        if (memcmp(client.remote_ip, remote_ip, 4) == 0 && client.remote_port == remote_port) {
-            // Found the matching client, disconnect it
-            ok = locked([&] {
-                return M8266WIFI_SPI_Disconnect_TcpClient(link_no, &client, &status);
-            });
-            if (ok == 0) {
-                module_error("client disconnect", status);
-                return false;
-            }
-            return true; // Disconnected successfully
-        }
-    }
+    ok = locked([&] {
+        return M8266WIFI_SPI_Set_TcpServer_Auto_Discon_Timeout(link_no, tcp_timeout_s, &status);
+    });
+    if (ok == 0)
+        module_error("TCP server timeout", status);
 
-    // Client not found
-    printk("Client not found on link %d\n", link_no);
-    return false;
+    return true;
+}
+
+bool WifiProvider::add_http(WebServer* w, uint16_t port, uint8_t max_clients)
+{
+    if (!wifi_init_ok || !link.running())
+        return false;
+
+    uint8_t link_no = getNextLinkNo();
+    if (!setup_tcp_server(link_no, port, max_clients))
+        return false;
+
+    web_link_no = link_no;
+    web = w;
+    w->attach(&link, link_no);
+    return true;
 }

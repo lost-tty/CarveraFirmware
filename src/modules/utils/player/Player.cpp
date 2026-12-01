@@ -42,7 +42,10 @@ extern SDFAT mounter;
 
 void Player::on_module_loaded()
 {
-    for (unsigned i= 0; COMMANDS[i].name != nullptr; i++) SimpleShell::add_command(shell_slots[i], COMMANDS[i].name, &Player::shell, this, COMMANDS[i].help);
+    for (unsigned i= 0; COMMANDS[i].name != nullptr; i++) {
+        SimpleShell::add_command(shell_slots[i], COMMANDS[i].name, &Player::shell, this,
+                                 COMMANDS[i].help, COMMANDS[i].access);
+    }
     ADD_MCODE(m0, 0, BARRIER, Player::program_stop);
     ADD_MCODE(m27, 27, BESIDE_JOB, Player::progress_report);
     ADD_MCODE(m333, 333, IMMEDIATE, Player::optional_stop_mode);
@@ -109,16 +112,17 @@ void Player::resume_gcode(Gcode *gcode)
 
 // When a new line is received, check if it is a command, and if it is, act upon it
 const Player::Cmd Player::COMMANDS[] = {
-    {"play",     &Player::play_command,     "play file - play a gcode file"},
-    {"progress", &Player::progress_command, "progress [-b] - progress of the file being played"},
-    {"abort",    &Player::abort_command,    "abort - stop the machine, held or not, and close the file if one is playing"},
-    {"suspend",  &Player::suspend_command,  "suspend - suspend the job"},
-    {"resume",   &Player::resume_command,   "resume - resume a suspended job"},
-    {"step",     &Player::step_command,     "step [over|out] - next line, over a sub, out of it"},
-    {"goto",     &Player::goto_command,     "goto line - jump to a line while suspended"},
-    {"buffer",   &Player::buffer_command,   "buffer <gcode> - queue a gcode line to run before the next file line"},
-    {"job",      &Player::job_command,      "job status|watch|load"},
-    {nullptr, nullptr, nullptr},
+    {"play",     &Player::play_command,     "play file - play a gcode file", SimpleShell::ACTION},
+    {"progress", &Player::progress_command, "progress [-b] - progress of the file being played",
+     SimpleShell::QUERY},
+    {"abort",    &Player::abort_command,    "abort - stop the machine, held or not, and close the file if one is playing", SimpleShell::ACTION},
+    {"suspend",  &Player::suspend_command,  "suspend - suspend the job", SimpleShell::ACTION},
+    {"resume",   &Player::resume_command,   "resume - resume a suspended job", SimpleShell::ACTION},
+    {"step",     &Player::step_command,     "step [over|out] - next line, over a sub, out of it", SimpleShell::ACTION},
+    {"goto",     &Player::goto_command,     "goto line - jump to a line while suspended", SimpleShell::ACTION},
+    {"buffer",   &Player::buffer_command,   "buffer <gcode> - queue a gcode line to run before the next file line", SimpleShell::ACTION},
+    {"job",      &Player::job_command,      "job status|watch|load", SimpleShell::ACTION},
+    {nullptr, nullptr, nullptr, SimpleShell::ACTION},
 };
 
 void Player::shell(void *self, const char *name, std::string args, StreamOutput *stream)

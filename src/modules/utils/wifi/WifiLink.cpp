@@ -18,15 +18,26 @@ namespace {
     StaticSemaphore_t tx_room_store;
     SemaphoreHandle_t tx_room = xSemaphoreCreateBinaryStatic(&tx_room_store);
 
-    // One write at a time per client, from any task.
-    void tx_claim(TxRing& q)
+    // The one ring every client's frames wait in, each behind a header naming the client.
+    struct Entry {
+        uint8_t slot, gen;
+        uint16_t len;
+    };
+    volatile uint32_t ring_head = 0;     // bytes written in all
+    volatile uint32_t ring_tail = 0;     // bytes sent or dropped in all, the task only
+    uint32_t ring_sent = 0;              // of the frame at the tail, the task only
+    volatile uint32_t ring_moved_at = 0; // a tick: when the task last took a frame out
+    void* ring_writer = nullptr;         // the task in a write: one at a time
+
+    // One write at a time, from any task.
+    void tx_claim()
     {
         void* me = xTaskGetCurrentTaskHandle();
         for (;;) {
             taskENTER_CRITICAL();
-            bool mine = q.writer == nullptr;
+            bool mine = ring_writer == nullptr;
             if (mine)
-                q.writer = me;
+                ring_writer = me;
 
             taskEXIT_CRITICAL();
             if (mine)
@@ -48,6 +59,23 @@ namespace {
     StackType_t task_stack[k_stack_words];
     StaticTask_t task_store;
     WifiRxBuf rx_buf;
+    uint8_t tx_ring[WIFI_TX_RING];
+
+    void ring_put(uint32_t at, const void* data, size_t n)
+    {
+        at %= WIFI_TX_RING;
+        size_t first = std::min<size_t>(n, WIFI_TX_RING - at);
+        memcpy(tx_ring + at, data, first);
+        memcpy(tx_ring, (const uint8_t*)data + first, n - first);
+    }
+
+    void ring_get(uint32_t at, void* out, size_t n)
+    {
+        at %= WIFI_TX_RING;
+        size_t first = std::min<size_t>(n, WIFI_TX_RING - at);
+        memcpy(out, tx_ring + at, first);
+        memcpy((uint8_t*)out + first, tx_ring, n - first);
+    }
 
     // The buffer's contents and rx_ready pass between the task and the main loop: neither
     // side's accesses to the one may move past its write of the other.
@@ -194,81 +222,126 @@ void WifiLink::rest_if_due()
     rested_at = xTaskGetTickCount();
 }
 
-// Each client in turn, a piece at a time, until none takes more: one the module is busy for
-// waits for the next look while the others are served.
+// The ring's oldest frame, then every client's download frame whose turn has come, until
+// nothing moves: one the module is busy for waits for the next look.
 void WifiLink::send_requested()
 {
     tx_retry = false;
     for (bool moved = true; moved;) {
-        moved = false;
+        moved = send_tail();
         for (WifiPeer* p : tx_peers) {
-            if (p != nullptr && send_peer(p))
+            if (p != nullptr && send_source(p))
                 moved = true;
         }
     }
 }
 
-// The client's next piece: from its ring up to the download frame, if one waits, then that
-// frame. Under the lock, so forget() finds no send under way. true: the client took something.
-bool WifiLink::send_peer(WifiPeer* p)
+// a send the module refused: the client keeps its turn for a while, then loses its queue
+void WifiLink::refused(WifiPeer* p, u16 status, TickType_t now)
 {
-    TxRing& q = p->tx;
-    if (q.tail == q.head && q.source == nullptr)
+    u8 err = status & 0xff;
+    bool busy = err == 0x11 || err == 0x12;
+    if (busy && now - p->tx.moved_at < pdMS_TO_TICKS(WIFI_TX_STALE_MS))
+        tx_retry = true;
+    else
+        discard(p);
+}
+
+// The frame at the tail, a piece at a time. One for a client that is gone, discarded, or has
+// taken nothing for WIFI_TX_STUCK_MS is dropped: it would hold every other client's frames.
+// Under the lock, so forget() finds no send under way. true: the ring moved.
+bool WifiLink::send_tail()
+{
+    if (ring_head == ring_tail)
         return false;
 
     ModuleLock lock;
-    if (q.buf == nullptr || !p->live())
-        return false;
+    Entry e;
+    ring_get(ring_tail, &e, sizeof(e));
+    WifiPeer* p = e.slot < WIFI_TX_PEERS ? tx_peers[e.slot] : nullptr;
+    TickType_t now = xTaskGetTickCount();
+    bool ours = p != nullptr && p->tx.gen == e.gen;
+    bool stuck = ours && now - p->tx.moved_at >= pdMS_TO_TICKS(WIFI_TX_STUCK_MS);
+    if (!ours || !p->live() || stuck) {
+        if (ours)
+            p->tx.queued = p->tx.queued - e.len;
 
-    uint32_t head = q.head;
-    TxSource* src = q.source;
-    ordered();
-    uint32_t end = src != nullptr ? q.source_at : head;
+        ring_tail = ring_tail + sizeof(e) + e.len;
+        ring_sent = 0;
+        ring_moved_at = now;
+        xSemaphoreGive(tx_room);
+        return true;
+    }
     char ip_str[16];
     ip_text(ip_str, p->who.ip);
     u16 status = 0;
-    size_t len, n;
-    if (q.tail != end) {
-        uint32_t at = q.tail % WIFI_TX_RING;
-        len = std::min<size_t>(std::min<size_t>(end - q.tail, WIFI_TX_RING - at),
-                               WIFI_DATA_MAX_SIZE);
-        n = send_locked(ip_str, p->who.port, p->link, q.buf, nullptr, at, len, &status);
-        q.tail += n;
-    } else if (src != nullptr) {
-        len = std::min<size_t>(src->size() - q.source_sent, WIFI_DATA_MAX_SIZE);
-        n = send_locked(ip_str, p->who.port, p->link, nullptr, src, q.source_sent, len, &status);
-        q.source_sent += n;
-        if (q.source_sent == src->size()) {
-            q.source = nullptr;
-            src->busy = false;
-            // a download waits for its frame to have gone
-            wake_main();
-        }
-    } else {
-        return false;
-    }
+    uint32_t at = (ring_tail + sizeof(e) + ring_sent) % WIFI_TX_RING;
+    size_t len = std::min<size_t>(std::min<size_t>(e.len - ring_sent, WIFI_TX_RING - at),
+                                  WIFI_DATA_MAX_SIZE);
+    size_t n = send_locked(ip_str, p->who.port, p->link, tx_ring, nullptr, at, len, &status);
+    ring_sent += n;
     p->tx_bytes += n;
-    TickType_t now = xTaskGetTickCount();
-    if (n != 0) {
-        q.moved_at = now;
+    if (n != 0)
+        p->tx.moved_at = now;
+
+    if (ring_sent == e.len) {
+        p->tx.queued = p->tx.queued - e.len;
+        ring_tail = ring_tail + sizeof(e) + e.len;
+        ring_sent = 0;
+        ring_moved_at = now;
         xSemaphoreGive(tx_room);
     }
-    if (n < len) {
-        u8 err = status & 0xff;
-        bool busy = err == 0x11 || err == 0x12;
-        if (busy && now - q.moved_at < pdMS_TO_TICKS(WIFI_TX_STALE_MS))
-            tx_retry = true;
-        else
-            discard(p);
-    }
+    if (n < len)
+        refused(p, status, now);
+
     return n != 0;
 }
 
-// What waits for the client, gone: a client that is gone, or takes nothing.
+// The client's download frame, once the bytes written before it have gone out.
+bool WifiLink::send_source(WifiPeer* p)
+{
+    TxRing& q = p->tx;
+    TxSource* src = q.source;
+    if (src == nullptr || (int32_t)(ring_tail - q.source_at) < 0)
+        return false;
+
+    ModuleLock lock;
+    if (!p->live())
+        return false;
+
+    char ip_str[16];
+    ip_text(ip_str, p->who.ip);
+    u16 status = 0;
+    size_t len = std::min<size_t>(src->size() - q.source_sent, WIFI_DATA_MAX_SIZE);
+    size_t n = send_locked(ip_str, p->who.port, p->link, nullptr, src, q.source_sent, len, &status);
+    q.source_sent += n;
+    p->tx_bytes += n;
+    TickType_t now = xTaskGetTickCount();
+    if (n != 0)
+        q.moved_at = now;
+
+    if (q.source_sent == src->size()) {
+        q.source = nullptr;
+        src->busy = false;
+        // a download waits for its frame to have gone
+        wake_main();
+    }
+    if (n < len)
+        refused(p, status, now);
+
+    return n != 0;
+}
+
+// What waits for the client, gone: a client that is gone, or takes nothing. Its frames stay in
+// the ring until the tail passes them, from a generation the task no longer sends.
 void WifiLink::discard(WifiPeer* p)
 {
     TxRing& q = p->tx;
-    q.tail = q.head;
+    if (q.queued != 0 || q.source != nullptr)
+        q.dropped = q.dropped + 1;
+
+    q.gen++;
+    q.queued = 0;
     q.moved_at = xTaskGetTickCount();
     if (TxSource* src = q.source) {
         q.source = nullptr;
@@ -284,30 +357,24 @@ void WifiLink::forget(WifiPeer* p)
     discard(p);
 }
 
-// A client the task serves: its ring, on its first write. false: no memory, or no slot.
+// A client the task serves: its place, on its first write. false: no slot.
 bool WifiLink::serve(WifiPeer* p)
 {
-    if (p->tx.buf == nullptr) {
-        uint8_t* buf = (uint8_t*)malloc(WIFI_TX_RING);
-        if (buf == nullptr)
-            return false;
-
-        p->tx.buf = buf;
-    }
     taskENTER_CRITICAL();
-    WifiPeer* volatile* free_slot = nullptr;
+    int free_slot = -1;
     bool known = false;
-    for (auto& slot : tx_peers) {
-        if (slot == p)
+    for (uint8_t i = 0; i < WIFI_TX_PEERS; i++) {
+        if (tx_peers[i] == p)
             known = true;
-        else if (slot == nullptr && free_slot == nullptr)
-            free_slot = &slot;
+        else if (tx_peers[i] == nullptr && free_slot < 0)
+            free_slot = i;
     }
-    if (!known && free_slot != nullptr)
-        *free_slot = p;
-
+    if (!known && free_slot >= 0) {
+        tx_peers[free_slot] = p;
+        p->tx.slot = free_slot;
+    }
     taskEXIT_CRITICAL();
-    return known || free_slot != nullptr;
+    return known || free_slot >= 0;
 }
 
 WifiRxBuf* WifiLink::rx_head()
@@ -362,9 +429,10 @@ bool WifiLink::attach(WifiPeer* p, RxSink* sink)
     slot->sink = sink;
     if (WifiRxBuf* h = rx_head()) {
         WifiRxBuf& b = *h;
-        if (b.link == console_link && p->is(b.ip, b.port) && b.off < b.len) {
+        if (b.link == p->link && p->is(b.ip, b.port) && b.off < b.len) {
             p->rx_bytes += b.len - b.off;
             sink->take(b.data + b.off, b.len - b.off);
+            sink->settle();
             b.off = b.len;
             rx_release();
         }
@@ -396,14 +464,12 @@ bool WifiLink::has_sink(const WifiPeer* p) const
 u8* WifiLink::pick_rx(void* self, u8 link, const u8 ip[4], u16 port, u16 n)
 {
     WifiLink* w = static_cast<WifiLink*>(self);
-    if (link == w->console_link) {
-        for (auto& s : w->sinks) {
-            if (s.sink != nullptr && s.peer->is(ip, port)) {
-                w->rx_sink = s.sink;
-                w->rx_peer = s.peer;
-                s.peer->rx_bytes += n;
-                return nullptr;
-            }
+    for (auto& s : w->sinks) {
+        if (s.sink != nullptr && s.peer->link == link && s.peer->is(ip, port)) {
+            w->rx_sink = s.sink;
+            w->rx_peer = s.peer;
+            s.peer->rx_bytes += n;
+            return nullptr;
         }
     }
     // asked past the shared buffer for a sink, and another client had more than it holds
@@ -418,33 +484,37 @@ void WifiLink::take_rx(void* self, const u8* chunk, u16 n)
         w->rx_sink->take(chunk, n);
 }
 
-// A writer waits for room only while its client takes something: one that does not read
-// costs it WIFI_TX_STUCK_MS once, then its frames are dropped at once.
+// A writer waits for room only while the ring moves: a stuck client at the tail is dropped by
+// the task within WIFI_TX_STUCK_MS, so the wait is bounded by that.
 int WifiLink::write(WifiPeer* s, const uint8_t* data, size_t len)
 {
     if (task == nullptr || xTaskGetCurrentTaskHandle() == task || len == 0)
         return 0;
 
     TxRing& q = s->tx;
-    tx_claim(q);
+    tx_claim();
     bool queued = false;
-    if (len <= WIFI_TX_RING && serve(s)) {
-        for (;;) {
-            uint32_t head = q.head, used = head - q.tail;
-            if (used == 0)
-                q.moved_at = xTaskGetTickCount();
+    size_t need = sizeof(Entry) + len;
+    if (need <= WIFI_TX_RING && serve(s)) {
+        if (q.queued == 0)
+            q.moved_at = xTaskGetTickCount();
 
-            if (WIFI_TX_RING - used >= len) {
-                uint32_t at = head % WIFI_TX_RING;
-                size_t first = std::min<size_t>(len, WIFI_TX_RING - at);
-                memcpy(q.buf + at, data, first);
-                memcpy(q.buf, data + first, len - first);
+        for (;;) {
+            uint32_t head = ring_head, used = head - ring_tail;
+            if (used == 0)
+                ring_moved_at = xTaskGetTickCount();
+
+            if (WIFI_TX_RING - used >= need) {
+                Entry e{q.slot, q.gen, (uint16_t)len};
+                ring_put(head, &e, sizeof(e));
+                ring_put(head + sizeof(e), data, len);
+                q.queued = q.queued + len;
                 ordered();
-                q.head = head + len;
+                ring_head = head + need;
                 queued = true;
                 break;
             }
-            if (xTaskGetTickCount() - q.moved_at >= pdMS_TO_TICKS(WIFI_TX_STUCK_MS))
+            if (xTaskGetTickCount() - ring_moved_at >= pdMS_TO_TICKS(WIFI_TX_STUCK_MS))
                 break;
 
             // the timeout covers a give the task made before this writer began to wait
@@ -455,7 +525,7 @@ int WifiLink::write(WifiPeer* s, const uint8_t* data, size_t len)
     if (!queued)
         q.dropped = q.dropped + 1;
 
-    q.writer = nullptr;
+    ring_writer = nullptr;
     xTaskNotifyGive(task);
     return queued ? (int)len : 0;
 }
@@ -466,18 +536,24 @@ bool WifiLink::write_source(WifiPeer* s, TxSource* src)
         return false;
 
     TxRing& q = s->tx;
-    tx_claim(q);
+    tx_claim();
     bool queued = q.source == nullptr && serve(s);
     if (queued) {
-        q.source_at = q.head;
+        q.source_at = ring_head;
         q.source_sent = 0;
         src->busy = true;
         ordered();
         q.source = src;
     }
-    q.writer = nullptr;
+    ring_writer = nullptr;
     xTaskNotifyGive(task);
     return queued;
+}
+
+size_t WifiLink::room() const
+{
+    uint32_t used = ring_head - ring_tail;
+    return used + sizeof(Entry) >= WIFI_TX_RING ? 0 : WIFI_TX_RING - used - sizeof(Entry);
 }
 
 // Under the receive's lock, so the sink is not detached meanwhile: its reply goes out at once,
@@ -519,32 +595,4 @@ u16 WifiLink::send_locked(const char* ip_str, u16 port, u8 link, const u8* data,
 
     Reading from = { src, at };
     return M8266WIFI_SPI_Send_to_TcpClient_from(give, &from, len, link, addr, port, status);
-}
-
-u16 WifiLink::send_to_client(const u8 ip[4], u16 port, u8 link, const u8* data, size_t len)
-{
-    char ip_str[16];
-    ip_text(ip_str, ip);
-    TickType_t start = xTaskGetTickCount();
-    size_t done = 0;
-    while (done < len) {
-        u16 to_send = std::min<size_t>(len - done, WIFI_DATA_MAX_SIZE);
-        u16 status = 0;
-        u16 sent = locked([&] {
-            return send_locked(ip_str, port, link, data, nullptr, done, to_send, &status);
-        });
-        done += sent;
-        if (sent == to_send)
-            continue;
-
-        // 0x11 (waiting for wifi to send) and 0x12 (send buffer full) mean busy: the module
-        // drains by itself, so resend the remainder. Anything else is a dead client, give up.
-        u8 err = status & 0xFF;
-        if ((err != 0x11 && err != 0x12)
-            || xTaskGetTickCount() - start >= pdMS_TO_TICKS(WIFI_TX_STALE_MS))
-            break;
-
-        vTaskDelay(1);
-    }
-    return done;
 }

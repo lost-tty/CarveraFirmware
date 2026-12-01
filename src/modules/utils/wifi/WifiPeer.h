@@ -8,17 +8,16 @@
 
 class TxSource;
 
-// A client's output: a ring its writers fill with whole frames and the wifi task empties, and
-// a download frame that goes out once the bytes written before it have.
+// A client's share of the link's one output ring: its frames wait there with every client's,
+// and a download frame goes out once the bytes written before it have.
 struct TxRing {
-    uint8_t* buf = nullptr;              // WIFI_TX_RING bytes, from the heap on first use
-    volatile uint32_t head = 0;          // bytes written in all
-    volatile uint32_t tail = 0;          // bytes sent in all, the task only
+    volatile uint32_t queued = 0;        // bytes of its frames in the ring
+    uint8_t slot = 0xFF;                 // its place among the clients the task serves
+    uint8_t gen = 0;                     // frames from before a discard carry an older one
     TxSource* volatile source = nullptr;
-    uint32_t source_at = 0;              // the head when it came
+    uint32_t source_at = 0;              // the ring's head when it came
     size_t source_sent = 0;
     volatile uint32_t moved_at = 0;      // a tick: when the client last took something
-    void* writer = nullptr;              // the task in a write to it: one at a time
     volatile uint32_t dropped = 0;       // frames that found no room
 };
 

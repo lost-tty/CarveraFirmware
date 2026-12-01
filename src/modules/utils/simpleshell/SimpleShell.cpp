@@ -79,41 +79,52 @@ extern "C" uint32_t  __malloc_free_list;
 
 // command lookup table
 const SimpleShell::ptentry_t SimpleShell::commands_table[] = {
-    {"ls",        &SimpleShell::ls_command,        "ls [-s] [-e] [folder] - list directory contents"},
+    {"ls",        &SimpleShell::ls_command,        "ls [-s] [-e] [folder] - list directory contents", SHELL},
     {"cd",        &SimpleShell::cd_command,        "cd folder - change directory"},
-    {"pwd",       &SimpleShell::pwd_command,       "pwd - print current working directory"},
-    {"cat",       &SimpleShell::cat_command,       "cat file [limit] [-e] [-d 10] - display file contents"},
-    {"echo",      &SimpleShell::echo_command,      "echo text - display a line of text"},
-    {"rm",        &SimpleShell::rm_command,        "rm file [-e] - remove a file"},
+    {"pwd",       &SimpleShell::pwd_command,       "pwd - print current working directory", QUERY},
+    {"cat",       &SimpleShell::cat_command,       "cat file [limit] [-e] [-d 10] - display file contents", SHELL},
+    {"echo",      &SimpleShell::echo_command,      "echo text - display a line of text", QUERY},
+    {"rm",        &SimpleShell::rm_command,        "rm file [-e] - remove a file", SHELL},
     {"mv",        &SimpleShell::mv_command,        "mv file newfile [-e] - move/rename a file"},
     {"mkdir",     &SimpleShell::mkdir_command,     "mkdir directory - create a new directory"},
-    {"upload",    &SimpleShell::upload_command,    "upload filename - save incoming text to a file"},
-    {"download",  &SimpleShell::download_command,  "download filename - download a file"},
+    {"upload",    &SimpleShell::upload_command,    "upload filename - save incoming text to a file", SHELL},
+    {"download",  &SimpleShell::download_command,  "download filename - download a file", SHELL},
     {"reset",     &SimpleShell::reset_command,     "reset [-f] - reboot the system, -f reboots at once"},
     {"eeprom",    &SimpleShell::eeprom_command,    "eeprom [clear] - show the saved tool, offsets and #501-520; clear wipes them"},
     {"dfu",       &SimpleShell::dfu_command,       "dfu - enter DFU boot loader mode"},
     {"break",     &SimpleShell::break_command,     "break - enter debugger"},
-    {"help",      &SimpleShell::help_command,      "help - display available commands"},
-    {"?",         &SimpleShell::help_command,      "? - display available commands"},
-    {"ftype",     &SimpleShell::ftype_command,     "ftype file - display file type"},
-    {"version",   &SimpleShell::version_command,   "version - display firmware version"},
+    {"help",      &SimpleShell::help_command,      "help - display available commands", QUERY},
+    {"?",         &SimpleShell::help_command,      "? - display available commands", QUERY},
+    {"ftype",     &SimpleShell::ftype_command,     "ftype file - display file type", QUERY},
+    {"version",   &SimpleShell::version_command,   "version - display firmware version", QUERY},
     {"motion",    &SimpleShell::motion_command,    "motion [on|off] - trace the step ticker's state changes"},
     {"prof",      &SimpleShell::prof_command,      "prof [on|off] - planner timings since the last prof"},
-    {"model",     &SimpleShell::model_command,     "model - display machine model"},
-    {"mem",       &SimpleShell::mem_command,       "mem [-v] - display memory usage"},
-    {"task",      &SimpleShell::task_command,      "task - display task information"},
-    {"get",       &SimpleShell::get_command,       "get [pos|wcs|state|status|fk|ik] - get system info"},
+    {"model",     &SimpleShell::model_command,     "model - display machine model", QUERY},
+    {"mem",       &SimpleShell::mem_command,       "mem [-v] - display memory usage", QUERY},
+    {"task",      &SimpleShell::task_command,      "task - display task information", QUERY},
+    {"get",       &SimpleShell::get_command,       "get [pos|wcs|state|status|fk|ik] - get system info", QUERY},
     {"switch",    &SimpleShell::switch_command,    "switch name [value] - control a switch"},
     {"net",       &SimpleShell::net_command,       "net - display network status"},
     {"ap",        &SimpleShell::ap_command,        "ap [channel] - configure access point"},
     {"wlan",      &SimpleShell::wlan_command,      "wlan [ssid] [password] [-d] [-e] - configure WLAN"},
-    {"diagnose",  &SimpleShell::diagnose_command,  "diagnose - run system diagnostics"},
+    {"diagnose",  &SimpleShell::diagnose_command,  "diagnose - run system diagnostics", QUERY},
     {"sleep",     &SimpleShell::sleep_command,     "sleep - enter sleep mode"},
     {"power",     &SimpleShell::power_command,     "power - manage power settings"},
     {"remount",   &SimpleShell::remount_command,   "remount - remount the filesystem"},
-    {"md5sum",    &SimpleShell::md5sum_command,    "md5sum file - compute MD5 checksum"},
+    {"md5sum",    &SimpleShell::md5sum_command,    "md5sum file - compute MD5 checksum", QUERY},
     {"time",      &SimpleShell::time_command,      "time - display current time"},
     {"test",      &SimpleShell::test_command,      "test - run system tests"},
+    {"config-get", &SimpleShell::config_get_command,
+     "config-get sd|cache setting - read a setting", QUERY},
+    {"config-set", &SimpleShell::config_set_command,
+     "config-set sd|cache setting value - write a setting"},
+    {"config",    &SimpleShell::config_command,    "config get|set key [value] - read or write a setting"},
+    {"config-get-all", &SimpleShell::config_get_all_command,
+     "config-get-all [sd|cache] - every setting", QUERY},
+    {"config-restore", &SimpleShell::config_restore_command,
+     "config-restore - the config from config.default"},
+    {"config-default", &SimpleShell::config_default_command,
+     "config-default - save the config as config.default"},
 
     // Unknown command sentinel
     {nullptr, nullptr, nullptr}
@@ -125,11 +136,18 @@ void SimpleShell::on_module_loaded()
 
 SimpleShell::Registered *SimpleShell::registered = nullptr;
 
-void SimpleShell::add_command(Registered &slot, const char *name, command_fn fn, void *context, const char *help)
+void SimpleShell::add_command(Registered &slot, const char *name, command_fn fn, void *context,
+                              const char *help, Access access)
 {
-    slot = Registered{name, fn, context, help, registered};
+    slot.name = name;
+    slot.command = fn;
+    slot.context = context;
+    slot.help = help;
+    slot.access = access;
+    slot.next = registered;
     registered = &slot;
 }
+
 void *SimpleShell::context_of(const char *cmd)
 {
     for (const Registered *r = registered; r != nullptr; r = r->next) {
@@ -139,6 +157,22 @@ void *SimpleShell::context_of(const char *cmd)
     return nullptr;
 }
 
+bool SimpleShell::find(const char *cmd, Access &access) const
+{
+    for (const Registered *r = registered; r != nullptr; r = r->next) {
+        if (strcasecmp(cmd, r->name) == 0) {
+            access = r->access;
+            return true;
+        }
+    }
+    for (const ptentry_t *p = commands_table; p->command != nullptr; ++p) {
+        if (strcasecmp(cmd, p->name) == 0) {
+            access = p->access;
+            return true;
+        }
+    }
+    return false;
+}
 
 bool SimpleShell::parse_command(const char *cmd, std::string args, StreamOutput *stream)
 {
@@ -257,25 +291,7 @@ void SimpleShell::run_command(const std::string &line, StreamOutput *stream)
         //new_message.stream->printf("Received %s\r\n", possible_command.c_str());
         string cmd = shift_parameter(possible_command);
 
-        if (cmd == "config-get"){
-            config_get_command(  possible_command, new_message.stream );
-
-        } else if (cmd == "config-set"){
-            config_set_command(  possible_command, new_message.stream );
-
-        } else if (cmd == "config"){
-            config_command(  possible_command, new_message.stream );
-
-        } else if (cmd == "config-get-all"){
-            config_get_all_command(  possible_command, new_message.stream );
-
-        } else if (cmd == "config-restore"){
-            config_restore_command(  possible_command, new_message.stream );
-
-        } else if (cmd == "config-default"){
-            config_default_command(  possible_command, new_message.stream );
-
-        } else if (cmd.substr(0, 2) == "ok") {
+        if (cmd.substr(0, 2) == "ok") {
             // probably an echo so ignore the whole line
 
         } else if(!parse_command(cmd.c_str(), possible_command, new_message.stream)) {
@@ -1404,7 +1420,7 @@ void SimpleShell::help_command(string parameters, StreamOutput *stream)
     }
 }
 
-static const char *const config_path = "/sd/config.txt";
+static const char *const config_path = SimpleShell::CONFIG_PATH;
 
 // Skips the rest of a line longer than the read buffer, so its tail is not read as a line.
 static void skip_long_line(FILE *fp, const char *line)

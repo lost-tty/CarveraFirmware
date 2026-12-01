@@ -1,20 +1,24 @@
 #include "WebServer.h"
-#include "TcpServer.h"
-#include "HttpRequestHandler.h"
+#include "PlayerTask.h"
+#include "WifiProvider.h"
 #include "ConfigTable.h"
-#include "checksumm.h"
-#include "utils.h"
 #include "libs/Kernel.h"
-#include "libs/Logging.h"
+#include "libs/Frame.h"
+#include "libs/SharedBuffer.h"
 #include "libs/StreamOutput.h"
-#include <string>
-#include <cstring>
-#include <cstdio>
-#include <algorithm>
+#include "modules/communication/ConsoleWatch.h"
+#include "utils.h"
+#include "Program.h"
 
-#include "HelloWorldHandler.h"
-//#include "ConsoleStreamHandler.h"
-//#include "StatusStreamHandler.h"
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <fcntl.h>
+#include <unistd.h>
 
 #define WEBSERVER_CONFIG(X) \
     X(int, port, "port", 80)
@@ -23,221 +27,1051 @@ CONFIG_KEYS(webserver_config_keys, WebServerConfig, WEBSERVER_CONFIG);
 CONFIG_GROUPS(web_server_config_groups,
     CFG_GROUP("webserver", webserver_config_keys, WebServerConfig, nullptr));
 
+namespace {
+    const TickType_t REQUEST_MS = 10000;     // a request's head, from its first byte
+    const TickType_t UPLOAD_MS = 10000;      // an upload's silence
+    const TickType_t LINGER_MS = 2000;       // a reply handed to the module, then the client
+                                             // is dropped if it has not closed
+    const size_t LIST_LINE = 300;            // the longest entry line, NAME_MAX and the numbers
+    const size_t BODY_MAX = WEB_LINE_MAX - 1;
+    const char* const CORS = "Access-Control-Allow-Origin: *\r\n";
 
-WebServer::WebServer(WifiProvider* wifi_provider) : wifi_provider(wifi_provider)
+    const char* reason(int code)
+    {
+        switch (code) {
+            case 200: return "OK";
+            case 201: return "Created";
+            case 202: return "Accepted";
+            case 400: return "Bad Request";
+            case 403: return "Forbidden";
+            case 404: return "Not Found";
+            case 405: return "Method Not Allowed";
+            case 408: return "Request Timeout";
+            case 409: return "Conflict";
+            case 411: return "Length Required";
+            case 413: return "Payload Too Large";
+            case 500: return "Internal Server Error";
+            case 503: return "Service Unavailable";
+            case 507: return "Insufficient Storage";
+        }
+        return "Error";
+    }
+
+    // What a file call's errno tells the client: 4xx when its request is what has to change,
+    // 503 when a retry may do, 500 for the card. A missing parent is 409 on a PUT, so the
+    // client can tell it from a wrong file name, 404 otherwise.
+    int errno_code(int err, bool creating, const char*& why)
+    {
+        switch (err) {
+            case ENOENT:
+            case ENOTDIR:
+                why = creating ? "no such directory" : "no such file";
+                return creating ? 409 : 404;
+
+            case ENOSPC:        why = "card full"; return 507;
+            case EROFS:         why = "card write-protected"; return 403;
+            case EACCES:
+            case EPERM:         why = "access denied"; return 403;
+            case EINVAL:
+            case ENAMETOOLONG:  why = "bad name"; return 400;
+            case EEXIST:        why = "exists"; return 409;
+            case EISDIR:        why = "is a directory"; return 409;
+            case EBUSY:         why = "busy"; return 409;
+            case EXDEV:         why = "not on one card"; return 409;
+            case ENODEV:        why = "no card"; return 503;
+            case ENOMEM:        why = "out of memory"; return 503;
+            case EMFILE:        why = "too many open files"; return 503;
+        }
+        why = "card error";
+        return 500;
+    }
+
+    // length < 0: chunked
+    bool write_head(WifiLink* link, WebPeer* p, int code, const char* type, long length,
+                    const char* extra)
+    {
+        char h[WEB_RING];
+        int n = snprintf(h, sizeof(h), "HTTP/1.1 %d %s\r\nConnection: close\r\n%sContent-Type: %s\r\n",
+                         code, reason(code), CORS, type);
+        if (length >= 0)
+            n += snprintf(h + n, sizeof(h) - n, "Content-Length: %ld\r\n", length);
+        else
+            n += snprintf(h + n, sizeof(h) - n, "Transfer-Encoding: chunked\r\n");
+
+        if (extra != nullptr)
+            n += snprintf(h + n, sizeof(h) - n, "%s", extra);
+
+        n += snprintf(h + n, sizeof(h) - n, "\r\n");
+        n = std::min<int>(n, sizeof(h) - 1);
+        return link->write(p, (const uint8_t*)h, n) == n;
+    }
+
+    // a Makera frame, as Gather and the broadcast pool hand them to puts(): its type and
+    // payload, or false for plain text
+    bool unwrap(const uint8_t* b, size_t n, uint8_t& type, const uint8_t*& payload,
+                size_t& len)
+    {
+        if (n < Frame::OVERHEAD || b[0] != (Frame::HEADER >> 8) || b[1] != (Frame::HEADER & 0xFF))
+            return false;
+
+        type = b[4];
+        payload = b + Frame::PAYLOAD_AT;
+        len = (size_t)(b[2] << 8 | b[3]) - 3;
+        return len + Frame::OVERHEAD <= n;
+    }
+
+    const char* event_name(uint8_t type, char tmp[9])
+    {
+        switch (type) {
+            case Frame::STATUS: return "status";
+            case Frame::DIAG: return "diag";
+            case Frame::LOAD_INFO: return "load";
+            case Frame::LOAD_FINISH: return "load-end";
+            case Frame::LOAD_ERROR: return "load-error";
+            case Frame::JOB: return "job";
+            case Frame::MODAL: return "modal";
+            case Frame::INFO: return "info";
+        }
+        snprintf(tmp, 9, "frame-%02x", type);
+        return tmp;
+    }
+
+    // the payload's lines without their line ends, one call per line
+    template <typename F>
+    void each_line(const uint8_t* p, size_t len, F f)
+    {
+        while (len > 0) {
+            const uint8_t* nl = (const uint8_t*)memchr(p, '\n', len);
+            size_t n = nl == nullptr ? len : (size_t)(nl - p);
+            size_t line = n;
+            if (line > 0 && p[line - 1] == '\r')
+                line--;
+
+            f(p, line);
+            if (nl == nullptr)
+                return;
+
+            p += n + 1;
+            len -= n + 1;
+        }
+    }
+
+    // A chunked text body written straight into the peer's ring: a table command's output
+    // frame by frame, the first frame picking the status, or a listing line by line. A write
+    // the link gives up on ends the reply; the rest is dropped without waiting.
+    class WebReply : public FrameStream {
+    public:
+        WebReply(WifiLink* link, WebPeer* p) : link(link), p(p) {}
+
+        void begin(int code)
+        {
+            started = true;
+            failed = !write_head(link, p, code, "text/plain", -1, nullptr);
+        }
+
+        void send(uint8_t type, const void* payload, size_t len) override
+        {
+            if (failed)
+                return;
+
+            if (!started) {
+                begin(type == Frame::LOAD_ERROR ? 404
+                      : type == Frame::INFO && len >= 6 && memcmp(payload, "error:", 6) == 0
+                            ? 400 : 200);
+            }
+            if (failed || type == Frame::LOAD_FINISH || type == Frame::LOAD_ERROR)
+                return;
+
+            chunk((const uint8_t*)payload, len);
+        }
+
+        void end()
+        {
+            if (!started)
+                begin(200);
+
+            if (!failed)
+                put((const uint8_t*)"0\r\n\r\n", 5);
+        }
+
+        bool ok() const { return !failed; }
+
+        void chunk(const uint8_t* b, size_t n)
+        {
+            if (n == 0)
+                return;
+
+            char size[12];
+            int k = snprintf(size, sizeof(size), "%x\r\n", (unsigned)n);
+            put((const uint8_t*)size, k);
+            while (n > 0 && !failed) {
+                size_t piece = std::min<size_t>(n, WEB_RING);
+                put(b, piece);
+                b += piece;
+                n -= piece;
+            }
+            put((const uint8_t*)"\r\n", 2);
+        }
+
+    private:
+        void put(const uint8_t* b, size_t n)
+        {
+            if (!failed && link->write(p, b, n) != (int)n)
+                failed = true;
+        }
+
+        WifiLink* link;
+        WebPeer* p;
+        bool started = false;
+        bool failed = false;
+    };
+
+    void part_name(char out[WEB_PATH_MAX + 8], const char* path)
+    {
+        snprintf(out, WEB_PATH_MAX + 8, "%s.part", path);
+    }
+
+    // the md5 and the packed copy a console transfer keeps beside a file under gcodes/
+    void remove_sidecars(const char* path)
+    {
+        const char* g = strstr(path, "/gcodes/");
+        if (g == nullptr)
+            return;
+
+        char side[WEB_PATH_MAX + 16];
+        snprintf(side, sizeof(side), "/sd/gcodes/.md5/%s", g + 8);
+        remove(side);
+        snprintf(side, sizeof(side), "/sd/gcodes/.lz/%s", g + 8);
+        remove(side);
+    }
+
+    bool being_played(const char* path)
+    {
+        return program.playing() && strcmp(program.job_name(), path) == 0;
+    }
+
+    bool drained(const WebPeer& p)
+    {
+        return p.tx.queued == 0 && p.tx.source == nullptr;
+    }
+}
+
+void WebConsole::attach(WebServer* owner)
 {
+    this->owner = owner;
+    lock = xSemaphoreCreateMutexStatic(&lock_store);
+}
+
+int FrameStream::puts(const char* s, int size)
+{
+    size_t n = size == 0 ? strlen(s) : size;
+    uint8_t type;
+    const uint8_t* payload;
+    size_t len;
+    if (unwrap((const uint8_t*)s, n, type, payload, len))
+        send(type, payload, len);
+    else
+        send(Frame::INFO, s, n);
+
+    return n;
+}
+
+// One SSE record for the frame: "event: <type>", a "data: " line per payload line, an
+// empty line. Its length is summed first and the record skipped whole when the ring has no
+// room for it, so the main loop never waits on the listener and a status update is lost
+// rather than torn; skipped info records are counted and told as "event: lost". The pieces
+// are several writes, so a record from another task while one is under way is skipped too.
+void WebConsole::send(uint8_t type, const void* payload, size_t len)
+{
+    WebPeer* p = owner->stream_peer();
+    if (p == nullptr)
+        return;
+
+    if (xSemaphoreTake(lock, 0) != pdTRUE) {
+        if (type == Frame::INFO)
+            lost++;
+
+        return;
+    }
+    WifiLink* link = owner->wifi_link();
+    char tmp[9];
+    const char* name = event_name(type, tmp);
+    const uint8_t* b = (const uint8_t*)payload;
+    size_t need = 7 + strlen(name) + 1 + 1;
+    each_line(b, len, [&](const uint8_t*, size_t n) { need += 6 + n + 1; });
+    char lost_rec[32];
+    int lost_len = 0;
+    if (lost != 0) {
+        lost_len = snprintf(lost_rec, sizeof(lost_rec), "event: lost\ndata: %lu\n\n",
+                            (unsigned long)lost);
+        need += lost_len;
+    }
+    if (need > sizeof(record) || need > link->room()) {
+        if (type == Frame::INFO)
+            lost++;
+
+        xSemaphoreGive(lock);
+        return;
+    }
+    uint8_t* w = record;
+    if (lost_len != 0) {
+        memcpy(w, lost_rec, lost_len);
+        w += lost_len;
+        lost = 0;
+    }
+    w += snprintf((char*)w, sizeof(record) - (w - record), "event: %s\n", name);
+    each_line(b, len, [&](const uint8_t* s, size_t n) {
+        memcpy(w, "data: ", 6);
+        w += 6;
+        memcpy(w, s, n);
+        w += n;
+        *w++ = '\n';
+    });
+    *w++ = '\n';
+    link->write(p, record, w - record);
+    xSemaphoreGive(lock);
+}
+
+WebServer::WebServer(WifiProvider* wifi) : wifi(wifi)
+{
+    console.attach(this);
 }
 
 void WebServer::on_module_loaded()
 {
-    // Check if WifiProvider instance is available
-    if (!wifi_provider) {
-        printk("WebServer: WifiProvider is null!\n");
-        return;
-    }
-
-    uint16_t webserver_port = ConfigTable::config<WebServerConfig>(web_server_config_groups).port;
-
-    static TcpServer server(wifi_provider, webserver_port);
-    tcpserver = &server;
-
-    // Register callback for data reception
-    tcpserver->registerDataCallback([this](const Endpoint& endpoint, const std::string& data) {
-        this->on_data_received(endpoint, data);
-    });
-
-    static HelloWorldHandler hello_handler(this);
-    register_handler(&hello_handler);
-
-//    ConsoleStreamHandler* console_handler = new ConsoleStreamHandler(this);
-//    register_handler(console_handler);
-
-//    StatusStreamHandler* status_handler = new StatusStreamHandler(this);
-//    register_handler(status_handler);
+    uint16_t port = ConfigTable::config<WebServerConfig>(web_server_config_groups).port;
+    wifi->add_http(this, port, WEB_PEERS);
 }
 
-void WebServer::on_data_received(const Endpoint& endpoint, const std::string& data)
+void WebServer::attach(WifiLink* link, uint8_t link_no)
 {
-    // Get or create the connection state
-    ConnectionState& conn_state = connections[endpoint];
+    this->link = link;
+    this->link_no = link_no;
+}
 
-    // Append received data to the buffer
-    conn_state.buffer.append(data);
+SharedBuffer& WebServer::shared()
+{
+    return simpleshell.transfer_buffer();
+}
 
-    // If request line is not yet parsed, attempt to parse it
-    if (!conn_state.request_line_parsed) {
-        size_t pos = conn_state.buffer.find("\r\n");
-        if (pos == std::string::npos) {
-            // Request line is incomplete
-            return; // Wait for more data
+WebPeer* WebServer::stream_peer()
+{
+    for (WebPeer& p : peers) {
+        if (p.state == WebPeer::STREAM)
+            return &p;
+    }
+    return nullptr;
+}
+
+WebPeer* WebServer::peer_for(const uint8_t ip[4], uint16_t port)
+{
+    WebPeer* free_slot = nullptr;
+    for (WebPeer& p : peers) {
+        if (!p.live()) {
+            if (free_slot == nullptr)
+                free_slot = &p;
+
+            continue;
         }
-
-        // Extract the request line
-        std::string request_line = conn_state.buffer.substr(0, pos);
-
-        // Remove the request line from the buffer
-        conn_state.buffer.erase(0, pos + 2); // +2 to remove "\r\n"
-
-        // Parse the request line
-        if (!parse_request_line(conn_state, request_line)) {
-            // Malformed request line
-            HttpResponse response;
-            response.http_version = "HTTP/1.1";
-            response.status_code = 400;
-            response.status_message = "Bad Request";
-            response.headers["Content-Type"] = "text/plain";
-            response.headers["Connection"] = "close";
-            response.body = "400 Bad Request";
-            send_http_response(endpoint, response);
-            connections.erase(endpoint);
-            close_connection(endpoint);
-            return;
-        }
-
-        conn_state.request_line_parsed = true;
-
-        // Select the appropriate handler
-        HttpRequestHandler* selected_handler = nullptr;
-        for (auto handler : handlers) {
-            if (handler->can_handle(conn_state.method, conn_state.uri, conn_state.http_version)) {
-                selected_handler = handler;
+        if (p.is(ip, port))
+            return &p;
+    }
+    if (free_slot == nullptr) {
+        // a new connection within the module's limit: a peer still lingering for its
+        // client's close is done with
+        for (WebPeer& p : peers) {
+            if (p.state == WebPeer::DONE && drained(p)) {
+                release(&p);
+                free_slot = &p;
                 break;
             }
         }
-
-        if (!selected_handler) {
-            // No handler found, send 404 Not Found
-            HttpResponse response;
-            response.http_version = "HTTP/1.1";
-            response.status_code = 404;
-            response.status_message = "Not Found";
-            response.headers["Content-Type"] = "text/plain";
-            response.headers["Connection"] = "close";
-            response.body = "404 Not Found";
-            send_http_response(endpoint, response);
-            connections.erase(endpoint);
-            close_connection(endpoint);
-            return;
-        }
-
-        // Assign the handler to the connection
-        conn_state.handler = selected_handler;
-
-        // Delegate all remaining data to the handler
-        if (conn_state.buffer.empty()) {
-            // No more data to process right now
-            return;
-        }
-
-        bool keep_connection = conn_state.handler->handle_data(endpoint, conn_state.buffer);
-
-        // Clear the buffer as it's been delegated
-        conn_state.buffer.clear();
-
-        if (!keep_connection) {
-            // Handler indicates to close the connection
-            connections.erase(endpoint);
-            close_connection(endpoint);
-        } else {
-            // Handler manages the connection (long-running)
-        }
-
-    } else {
-        // Request line already parsed, delegate all incoming data to the handler
-        if (conn_state.handler) {
-            bool keep_connection = conn_state.handler->handle_data(endpoint, data);
-            if (!keep_connection) {
-                // Handler indicates to close the connection
-                connections.erase(endpoint);
-                close_connection(endpoint);
-            } else {
-                // Handler manages the connection (long-running)
-            }
-        } else {
-            // No handler assigned; close the connection for safety
-            connections.erase(endpoint);
-            close_connection(endpoint);
-        }
     }
+    if (free_slot == nullptr)
+        return nullptr;
+
+    WebPeer& p = *free_slot;
+    // what still waits in the slot's ring went to its last client
+    link->forget(&p);
+    p.who = Endpoint(ip, port);
+    p.link = link_no;
+    p.rx_bytes = p.tx_bytes = 0;
+    p.state = WebPeer::REQUEST;
+    p.method = WebPeer::NONE;
+    p.have_length = p.expect_continue = p.line_over = p.attached = false;
+    p.line_len = p.query = 0;
+    p.content_length = p.seen = 0;
+    p.dropped_seen = p.tx.dropped;
+    p.fd = -1;
+    p.path[0] = 0;
+    p.since = xTaskGetTickCount();
+    return &p;
 }
 
-bool WebServer::parse_request_line(ConnectionState& conn_state, const std::string& request_line) {
-    size_t first_space = request_line.find(' ');
-    if (first_space == std::string::npos) {
-        // Malformed request line
-        return false;
+// Request and header lines are read here, then a POST's body; an upload's body is the
+// sink's from the byte after the empty line, what this buffer still holds of it first
+// (WifiLink::attach). A request's head has REQUEST_MS from the connection, however slowly it
+// comes.
+bool WebServer::take(WifiRxBuf& b)
+{
+    WebPeer* p = peer_for(b.ip, b.port);
+    if (p == nullptr) {
+        b.off = b.len;
+        return true;
     }
+    while (b.off < b.len) {
+        if (p->state == WebPeer::BODY) {
+            p->line[p->line_len++] = b.data[b.off++];
+            p->rx_bytes = p->rx_bytes + 1;
+            if (p->line_len == p->content_length)
+                on_body(p);
 
-    size_t second_space = request_line.find(' ', first_space + 1);
-    if (second_space == std::string::npos) {
-        // Malformed request line
-        return false;
+            continue;
+        }
+        if (p->state != WebPeer::REQUEST && p->state != WebPeer::HEADERS) {
+            // a reply under way or sent: the client's further bytes are ignored
+            b.off = b.len;
+            return true;
+        }
+        uint8_t c = b.data[b.off++];
+        p->rx_bytes = p->rx_bytes + 1;
+        if (c != '\n') {
+            if (p->line_len < WEB_LINE_MAX - 1)
+                p->line[p->line_len++] = c;
+            else
+                p->line_over = true;
+
+            continue;
+        }
+        on_line(p);
+        if (p->state == WebPeer::UPLOAD)
+            return false;
     }
-
-    // Extract method, URI, and HTTP version
-    conn_state.method = request_line.substr(0, first_space);
-    conn_state.uri = request_line.substr(first_space + 1, second_space - first_space - 1);
-    conn_state.http_version = request_line.substr(second_space + 1);
-
-    // Optionally, convert method and URI to uppercase or perform validation
-    std::transform(conn_state.method.begin(), conn_state.method.end(), conn_state.method.begin(), ::toupper);
-
     return true;
 }
 
-bool WebServer::send_data(const Endpoint& endpoint, const std::string& data)
+// The sink goes on the link after the receive loop, never inside it: attach() releases the
+// head buffer, and a release after it would drop whatever the task received meanwhile.
+void WebServer::attach_upload(WebPeer* p)
 {
-    return tcpserver->sendData(endpoint, data);
-}
+    p->attached = link->attach(p, &p->up);
+    if (p->attached)
+        return;
 
-bool WebServer::close_connection(const Endpoint& endpoint)
-{
-    return tcpserver->closeConnection(endpoint);
-}
-
-bool WebServer::send_http_response(const Endpoint& endpoint, const HttpResponse& response)
-{
-    // Convert HttpResponse to string
-    std::string response_str = response.to_string();
-
-    // Send the response data
-    return send_data(endpoint, response_str);
-}
-
-std::string HttpResponse::to_string() const
-{
-    std::string response_str;
-    response_str += http_version + " " + std::to_string(status_code) + " " + status_message + "\r\n";
-    for(const auto& header : headers) {
-        response_str += header.first + ": " + header.second + "\r\n";
-    }
-    response_str += "\r\n";
-    response_str += body;
-    return response_str;
-}
-
-std::string WebServer::url_decode(const std::string& str)
-{
-    std::string decoded;
-    char ch;
-    size_t i;
-    int ii;
-    for (i = 0; i < str.length(); i++) {
-        if (str[i] == '%') {
-            if (i + 2 < str.length()) {
-                sscanf(str.substr(i + 1, 2).c_str(), "%x", &ii);
-                ch = static_cast<char>(ii);
-                decoded += ch;
-                i = i + 2;
-            }
-        } else {
-            decoded += str[i];
+    close(p->fd);
+    p->fd = -1;
+    char part[WEB_PATH_MAX + 8];
+    part_name(part, p->path);
+    remove(part);
+    fail(p, 503);
+    if (WifiRxBuf* b = link->rx_head()) {
+        if (b->link == p->link && p->is(b->ip, b->port)) {
+            b->off = b->len;
+            link->rx_release();
         }
     }
-    return decoded;
 }
 
-void WebServer::register_handler(HttpRequestHandler* handler)
+void WebServer::on_line(WebPeer* p)
 {
-    handlers.push_back(handler);
+    if (p->line_len > 0 && p->line[p->line_len - 1] == '\r')
+        p->line_len--;
+
+    p->line[p->line_len] = 0;
+    bool over = p->line_over;
+    p->line_len = 0;
+    p->line_over = false;
+
+    if (p->state == WebPeer::REQUEST) {
+        if (p->line[0] == 0)
+            return;
+
+        if (over || !parse_request(p))
+            fail(p, 400);
+        else
+            p->state = WebPeer::HEADERS;
+
+        return;
+    }
+
+    if (p->line[0] == 0) {
+        dispatch(p);
+        return;
+    }
+    if (over)
+        return;
+
+    if (strncasecmp(p->line, "content-length:", 15) == 0) {
+        char* digits = p->line + 15;
+        while (*digits == ' ')
+            digits++;
+
+        char* end;
+        unsigned long v = strtoul(digits, &end, 10);
+        while (*end == ' ')
+            end++;
+
+        if (end == digits || *end != 0) {
+            fail(p, 400);
+            return;
+        }
+        p->content_length = v;
+        p->have_length = true;
+    } else if (strncasecmp(p->line, "expect:", 7) == 0) {
+        p->expect_continue = strstr(p->line + 7, "100-continue") != nullptr;
+    }
+}
+
+// "METHOD target HTTP/x.y"; the target's path, percent-decoded, and after its NUL the
+// query, a GET command's arguments
+bool WebServer::parse_request(WebPeer* p)
+{
+    char* method = p->line;
+    char* target = strchr(method, ' ');
+    if (target == nullptr)
+        return false;
+
+    *target++ = 0;
+    char* version = strchr(target, ' ');
+    if (version == nullptr || strncmp(version + 1, "HTTP/", 5) != 0)
+        return false;
+
+    *version = 0;
+    if (strcmp(method, "GET") == 0)
+        p->method = WebPeer::GET;
+    else if (strcmp(method, "POST") == 0)
+        p->method = WebPeer::POST;
+    else if (strcmp(method, "PUT") == 0)
+        p->method = WebPeer::PUT;
+    else if (strcmp(method, "DELETE") == 0)
+        p->method = WebPeer::DELETE_;
+    else
+        p->method = WebPeer::OTHER;
+
+    if (target[0] != '/')
+        return false;
+
+    size_t n = 0;
+    for (const char* s = target; *s != 0; s++) {
+        char c = *s;
+        if (c == '?' && p->query == 0) {
+            c = 0;
+            p->query = n + 1;
+        } else if (c == '%') {
+            if (!isxdigit((unsigned char)s[1]) || !isxdigit((unsigned char)s[2]))
+                return false;
+
+            char hex[3] = { s[1], s[2], 0 };
+            c = (char)strtoul(hex, nullptr, 16);
+            s += 2;
+        } else if (c == '+' && p->query != 0) {
+            c = ' ';
+        }
+        if ((c != 0 && (unsigned char)c < 0x20) || n >= WEB_PATH_MAX - 1)
+            return false;
+
+        p->path[n++] = c;
+    }
+    p->path[n] = 0;
+    if (p->query == n + 1)
+        p->query = 0;
+
+    return strstr(p->path, "..") == nullptr;
+}
+
+void WebServer::dispatch(WebPeer* p)
+{
+    if (p->method == WebPeer::OTHER || p->method == WebPeer::NONE) {
+        fail(p, 405);
+        return;
+    }
+    const char* path = p->path;
+    if (strcmp(path, "/events") == 0) {
+        if (p->method == WebPeer::GET)
+            begin_stream(p);
+        else
+            fail(p, 405);
+    } else if (strcmp(path, "/cmd") == 0) {
+        if (p->method == WebPeer::POST)
+            want_body(p);
+        else
+            fail(p, 405);
+    } else if (strncmp(path, "/cmd/", 5) == 0) {
+        // a GET runs a command the table marks as a query, its arguments the query string;
+        // a SHELL command is not here at all, /fs is its way
+        SimpleShell::Access access;
+        if (!simpleshell.find(path + 5, access) || access == SimpleShell::SHELL)
+            fail(p, 404);
+        else if (p->method == WebPeer::POST)
+            want_body(p);
+        else if (p->method != WebPeer::GET || access != SimpleShell::QUERY)
+            fail(p, 405);
+        else
+            run_command(p, path + 5, p->query != 0 ? path + p->query : "");
+    } else if (strcmp(path, "/fs") == 0 || strncmp(path, "/fs/", 4) == 0) {
+        dispatch_fs(p);
+    } else if (strcmp(path, "/config") == 0 || strncmp(path, "/config/", 8) == 0) {
+        dispatch_config(p);
+    } else {
+        fail(p, 404);
+    }
+}
+
+// The peer becomes the web console's listener.
+void WebServer::begin_stream(WebPeer* p)
+{
+    if (stream_peer() != nullptr) {
+        fail(p, 503);
+        return;
+    }
+    static const char head[] = "HTTP/1.1 200 OK\r\nConnection: close\r\n"
+                               "Access-Control-Allow-Origin: *\r\n"
+                               "Content-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
+                               "\r\nretry: 1000\n\n";
+    if (link->write(p, (const uint8_t*)head, sizeof(head) - 1) == 0) {
+        release(p);
+        return;
+    }
+    p->state = WebPeer::STREAM;
+    p->since = xTaskGetTickCount();
+    THEKERNEL->streams.append_stream(&console);
+    console_watch.add(&console);
+}
+
+// a POST's body into the line buffer, then on_body()
+void WebServer::want_body(WebPeer* p)
+{
+    if (!p->have_length) {
+        fail(p, 411);
+        return;
+    }
+    if (p->content_length > BODY_MAX) {
+        fail(p, 413);
+        return;
+    }
+    p->line_len = 0;
+    if (p->content_length == 0) {
+        on_body(p);
+        return;
+    }
+    if (p->expect_continue)
+        link->write(p, (const uint8_t*)"HTTP/1.1 100 Continue\r\n\r\n", 25);
+
+    p->state = WebPeer::BODY;
+}
+
+void WebServer::on_body(WebPeer* p)
+{
+    p->line[p->line_len] = 0;
+    if (strncmp(p->path, "/config/", 8) == 0) {
+        // the value as the body, written to the card and to the owning module
+        if (p->line_len == 0 || !ConfigTable::set(SimpleShell::CONFIG_PATH, p->path + 8, p->line))
+            fail(p, 400);
+        else
+            head(p, 200, "text/plain", 0, nullptr);
+
+        done(p);
+        return;
+    }
+    if (strcmp(p->path, "/cmd") == 0) {
+        // the output, now or later, goes to the event stream
+        head(p, 202, "text/plain", 0, nullptr);
+        done(p);
+        SimpleShell::run(std::string(p->line, p->line_len), &console);
+        return;
+    }
+    run_command(p, p->path + 5, p->line);
+}
+
+// a table command, its output the reply, chunked frame by frame
+void WebServer::run_command(WebPeer* p, const char* name, const char* args)
+{
+    WebReply reply(link, p);
+    bool known;
+    {
+        StreamOutput::Gather gather(&reply);
+        known = simpleshell.parse_command(name, std::string(args), &reply);
+    }
+    if (!known) {
+        fail(p, 404);
+        return;
+    }
+    reply.end();
+    done(p);
+}
+
+// A setting by its key: the value in effect as the body, a PUT's body as the new value, a
+// DELETE back to the default. The listing is the shell's own "config list".
+void WebServer::dispatch_config(WebPeer* p)
+{
+    const char* key = strncmp(p->path, "/config/", 8) == 0 ? p->path + 8 : "";
+    if (key[0] == 0) {
+        if (p->method != WebPeer::GET) {
+            fail(p, 405);
+            return;
+        }
+        const char* prefix = "";
+        if (p->query != 0 && strncmp(p->path + p->query, "prefix=", 7) == 0)
+            prefix = p->path + p->query + 7;
+
+        char args[WEB_PATH_MAX + 8];
+        snprintf(args, sizeof(args), "list %s", prefix);
+        run_command(p, "config", args);
+        return;
+    }
+    switch (p->method) {
+        case WebPeer::GET: {
+            char value[64];
+            if (!ConfigTable::get(key, value, sizeof(value) - 1)) {
+                fail(p, 404);
+                return;
+            }
+            size_t n = strlen(value);
+            value[n++] = '\n';
+            head(p, 200, "text/plain", n, nullptr);
+            link->write(p, (const uint8_t*)value, n);
+            done(p);
+            break;
+        }
+        case WebPeer::PUT:
+            want_body(p);
+            break;
+
+        case WebPeer::DELETE_:
+            if (!ConfigTable::unset(SimpleShell::CONFIG_PATH, key))
+                fail(p, 400);
+            else
+                head(p, 200, "text/plain", 0, nullptr);
+
+            done(p);
+            break;
+
+        default:
+            fail(p, 405);
+    }
+}
+
+void WebServer::dispatch_fs(WebPeer* p)
+{
+    // the VFS under /fs: /fs/sd/gcodes/, /fs/macros/, /fs/ the mounts
+    char* path = p->path;
+    if (strcmp(path, "/fs") == 0)
+        strcpy(path, "/");
+    else
+        memmove(path, path + 3, strlen(path) - 2);
+
+    size_t n = strlen(path);
+    bool dir = path[n - 1] == '/';
+    switch (p->method) {
+        case WebPeer::GET:
+            if (!dir) {
+                get_file(p);
+                break;
+            }
+            if (n > 1)
+                path[n - 1] = 0;
+
+            list_dir(p);
+            break;
+
+        case WebPeer::PUT:
+            if (dir)
+                fail(p, 400);
+            else if (!p->have_length)
+                fail(p, 411);
+            else if (being_played(path))
+                fail(p, 409, "being played");
+            else
+                put_file(p);
+
+            break;
+
+        case WebPeer::DELETE_:
+            if (dir)
+                fail(p, 400);
+            else if (being_played(path))
+                fail(p, 409, "being played");
+            else
+                delete_file(p);
+
+            break;
+
+        default:
+            fail(p, 405);
+    }
+}
+
+void WebServer::get_file(WebPeer* p)
+{
+    int fd = open(p->path, O_RDONLY);
+    if (fd < 0) {
+        fail_errno(p, errno, false);
+        return;
+    }
+    long size = lseek(fd, 0, SEEK_END);
+    if (size < 0) {
+        close(fd);
+        fail_errno(p, errno, false);
+        return;
+    }
+    if (!head(p, 200, "application/octet-stream", size, nullptr)) {
+        close(fd);
+        release(p);
+        return;
+    }
+    if (size == 0) {
+        close(fd);
+        done(p);
+        return;
+    }
+    p->fd = fd;
+    p->file.start(fd, size);
+    if (!link->write_source(p, &p->file)) {
+        close(fd);
+        p->fd = -1;
+        release(p);
+        return;
+    }
+    p->state = WebPeer::DOWNLOAD;
+    p->since = xTaskGetTickCount();
+}
+
+void WebServer::put_file(WebPeer* p)
+{
+    char part[WEB_PATH_MAX + 8];
+    part_name(part, p->path);
+    int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0) {
+        fail_errno(p, errno, true);
+        return;
+    }
+    p->fd = fd;
+    p->up.start(fd, p->content_length, &shared());
+    p->seen = 0;
+    p->since = xTaskGetTickCount();
+    if (p->content_length == 0) {
+        finish_upload(p, true);
+        return;
+    }
+    if (p->expect_continue)
+        link->write(p, (const uint8_t*)"HTTP/1.1 100 Continue\r\n\r\n", 25);
+
+    p->state = WebPeer::UPLOAD;
+}
+
+void WebServer::finish_upload(WebPeer* p, bool ok)
+{
+    if (p->attached)
+        link->detach(p);
+
+    p->attached = false;
+    close(p->fd);
+    p->fd = -1;
+    char part[WEB_PATH_MAX + 8];
+    part_name(part, p->path);
+    if (!ok) {
+        remove(part);
+        if (p->up.failed())
+            fail_errno(p, p->up.error(), true);
+        else
+            fail(p, 408);
+
+        return;
+    }
+    remove(p->path);
+    if (rename(part, p->path) != 0) {
+        int err = errno;
+        remove(part);
+        fail_errno(p, err, true);
+        return;
+    }
+    // a console upload's md5 beside the old file would be sent for this one
+    remove_sidecars(p->path);
+    player_task.file_changed(p->path);
+    head(p, 201, "text/plain", 0, nullptr);
+    done(p);
+}
+
+// The entries as "d|f<TAB>size<TAB>yyyy-mm-ddThh:mm:ss<TAB>name" lines, the name last since
+// it alone may hold spaces, "-" for a time the entry has none of (the mounts); a chunk per
+// entry, into the ring like a command's output.
+void WebServer::list_dir(WebPeer* p)
+{
+    DIR* d = opendir(p->path);
+    if (d == nullptr) {
+        fail_errno(p, errno, false);
+        return;
+    }
+    bool root = strcmp(p->path, "/") == 0;
+    WebReply reply(link, p);
+    reply.begin(200);
+    struct dirent* e;
+    while (reply.ok() && (e = readdir(d)) != nullptr) {
+        if (e->d_name[0] == '.')
+            continue;
+
+        char when[32] = "-";
+        if (!root) {
+            struct tm t;
+            get_fftime(e->d_date, e->d_time, &t);
+            snprintf(when, sizeof(when), "%04d-%02d-%02dT%02d:%02d:%02d", t.tm_year + 1980,
+                     t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
+        }
+        char line[LIST_LINE];
+        int n = snprintf(line, sizeof(line), "%c\t%u\t%s\t%s\n", e->d_isdir ? 'd' : 'f',
+                         e->d_isdir || root ? 0u : e->d_fsize, when, e->d_name);
+        reply.chunk((const uint8_t*)line, std::min<size_t>(n, sizeof(line) - 1));
+    }
+    closedir(d);
+    reply.end();
+    done(p);
+}
+
+void WebServer::delete_file(WebPeer* p)
+{
+    if (remove(p->path) != 0) {
+        fail_errno(p, errno, false);
+        return;
+    }
+    remove_sidecars(p->path);
+    player_task.file_changed(p->path);
+    head(p, 200, "text/plain", 0, nullptr);
+    done(p);
+}
+
+bool WebServer::head(WebPeer* p, int code, const char* type, long length, const char* extra)
+{
+    return write_head(link, p, code, type, length, extra);
+}
+
+// the body is a line for whoever reads curl's output: why, or the status text
+void WebServer::fail(WebPeer* p, int code, const char* why)
+{
+    char text[64];
+    int n = snprintf(text, sizeof(text), "%s\n", why != nullptr ? why : reason(code));
+    n = std::min<int>(n, sizeof(text) - 1);
+    head(p, code, "text/plain", n, code == 503 ? "Retry-After: 1\r\n" : nullptr);
+    link->write(p, (const uint8_t*)text, n);
+    done(p);
+}
+
+void WebServer::fail_errno(WebPeer* p, int err, bool creating)
+{
+    const char* why;
+    int code = errno_code(err, creating, why);
+    fail(p, code, why);
+}
+
+void WebServer::done(WebPeer* p)
+{
+    p->state = WebPeer::DONE;
+    p->since = xTaskGetTickCount();
+}
+
+void WebServer::service()
+{
+    TickType_t now = xTaskGetTickCount();
+    for (WebPeer& p : peers) {
+        if (!p.live())
+            continue;
+
+        // a reply the client did not take: nothing of it is worth keeping
+        if (p.tx.dropped != p.dropped_seen) {
+            release(&p);
+            continue;
+        }
+        switch (p.state) {
+            case WebPeer::REQUEST:
+            case WebPeer::HEADERS:
+            case WebPeer::BODY:
+                if (now - p.since > REQUEST_MS)
+                    release(&p);
+
+                break;
+
+            case WebPeer::UPLOAD:
+                if (!p.attached) {
+                    attach_upload(&p);
+                } else if (p.up.failed()) {
+                    finish_upload(&p, false);
+                } else if (p.up.done()) {
+                    finish_upload(&p, true);
+                } else if (p.up.got() != p.seen) {
+                    p.seen = p.up.got();
+                    p.since = now;
+                } else if (now - p.since > UPLOAD_MS) {
+                    finish_upload(&p, false);
+                }
+                break;
+
+            case WebPeer::DOWNLOAD:
+                // a short body is the only way to tell the client a read went wrong
+                if (p.file.failed()) {
+                    release(&p);
+                } else if (!p.file.busy) {
+                    close(p.fd);
+                    p.fd = -1;
+                    done(&p);
+                }
+                break;
+
+            case WebPeer::DONE:
+                if (!drained(p))
+                    p.since = now;
+                else if (now - p.since > LINGER_MS)
+                    release(&p);
+
+                break;
+
+            default:
+                break;
+        }
+    }
+}
+
+void WebServer::release(WebPeer* p)
+{
+    link->forget(p);
+    if (p->state == WebPeer::UPLOAD) {
+        if (p->attached)
+            link->detach(p);
+
+        char part[WEB_PATH_MAX + 8];
+        part_name(part, p->path);
+        close(p->fd);
+        remove(part);
+    } else if (p->fd >= 0) {
+        close(p->fd);
+    }
+    p->fd = -1;
+    if (p->state == WebPeer::STREAM) {
+        console_watch.remove(&console);
+        THEKERNEL->streams.remove_stream(&console);
+    }
+    ClientInfo c;
+    c.connection_state = 0;
+    memcpy(c.remote_ip, p->who.ip, 4);
+    c.remote_port = p->who.port;
+    u16 status = 0;
+    locked([&] { return M8266WIFI_SPI_Disconnect_TcpClient(link_no, &c, &status); });
+    p->who = Endpoint();
+    p->state = WebPeer::FREE;
+}
+
+void WebServer::list(StreamOutput* stream)
+{
+    static const char* const names[] = { "free", "request", "headers", "body", "upload",
+                                         "download", "stream", "done" };
+    for (int i = 0; i < WEB_PEERS; i++) {
+        const WebPeer& p = peers[i];
+        if (!p.live()) {
+            stream->printf("web %d: free\n", i);
+            continue;
+        }
+        stream->printf("web %d: %u.%u.%u.%u:%u %s %s in %lu out %lu queued %lu dropped %lu\n",
+                       i, p.who.ip[0], p.who.ip[1], p.who.ip[2], p.who.ip[3], p.who.port,
+                       names[p.state], p.path, (unsigned long)p.rx_bytes,
+                       (unsigned long)p.tx_bytes, (unsigned long)p.tx.queued,
+                       (unsigned long)p.tx.dropped);
+    }
 }

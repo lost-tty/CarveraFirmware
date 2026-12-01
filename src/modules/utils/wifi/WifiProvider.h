@@ -8,8 +8,6 @@
 #ifndef WIFIPROVIDER_H_
 #define WIFIPROVIDER_H_
 
-#include <map>
-#include <functional>
 #include <string>
 
 #include "Module.h"
@@ -26,6 +24,7 @@
 #define WIFI_TCP_WINDOW 8                // the console server's receive window, in segments
 
 class Gcode;
+class WebServer;
 
 // A network to join, and how joining it went (the wlan shell command).
 struct ap_conn_info {
@@ -53,11 +52,8 @@ public:
     void service();
     void configure(const void *cfg);
 
-    uint8_t initializeTcpServer(uint16_t local_port, uint8_t max_clients);
-    void removeTcpServer(uint8_t link_no);
-    void registerTcpDataCallback(uint8_t link_no, std::function<void(uint8_t*, uint16_t, uint8_t*, uint16_t)> callback);
-    bool sendTcpDataToClient(const uint8_t* remote_ip, uint16_t remote_port, uint8_t link_no, const uint8_t* data, uint16_t length);
-    bool closeTcpConnection(const uint8_t* remote_ip, uint16_t remote_port, uint8_t link_no);
+    // a TCP server on its own link for the web server, fed from service(); false: no wifi
+    bool add_http(WebServer* web, uint16_t port, uint8_t max_clients);
 
 private:
     WifiLink link;
@@ -97,8 +93,10 @@ private:
 
     uint8_t getNextLinkNo();
     uint8_t next_available_link_no;
+    bool setup_tcp_server(u8 link_no, u16 port, u8 max_clients);
 
-    std::map<u8, std::function<void(u8*, u16, u8*, u16)>> data_callbacks;
+    WebServer* web = nullptr;
+    u8 web_link_no = 0xFF;
 
     int connection_fail_count;
     char ap_address[16];

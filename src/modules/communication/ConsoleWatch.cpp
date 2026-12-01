@@ -9,7 +9,8 @@
 
 #include <algorithm>
 
-static_assert(ConsoleWatch::WATCHERS == MAX_SESSIONS + 1, "the USB console and every session");
+static_assert(ConsoleWatch::WATCHERS == MAX_SESSIONS + 2,
+              "the USB console, every session and the web console");
 
 void ConsoleWatch::on_module_loaded()
 {

@@ -15,13 +15,14 @@ namespace mbed { class InterruptIn; }
 #define WIFI_DATA_MAX_SIZE 1460
 #define WIFI_DATA_TIMEOUT_MS 10
 #define WIFI_POLL_MS 2                   // the task's look at the module when nothing woke it
-#define WIFI_TX_RING 1024                // a client's output not yet sent; a frame finding no room
-                                         // is dropped whole
-#define WIFI_TX_STUCK_MS 200             // a writer waits for room only while its client took
-                                         // something this recently
+#define WIFI_TX_RING 512                 // every client's output not yet sent; a frame finding no
+                                         // room is dropped whole
+#define WIFI_TX_STUCK_MS 200             // a client that took nothing this long loses the frame
+                                         // at the ring's tail, so the others get through
 #define WIFI_TX_STALE_MS 2000            // a client the module takes nothing for this long loses
                                          // what waits for it
-#define WIFI_TX_PEERS 4                  // clients the task serves in turn
+#define WIFI_TX_PEERS 6                  // peers the task serves in turn: the console
+                                         // sessions and the web peers
 #define WIFI_RX_SINK_MAX 4096            // one receive while a sink is attached, at most
 #define WIFI_RX_SINKS 4                  // clients whose bytes go to a sink at once (uploads)
 #define WIFI_REST_MS 50                  // the longest the task works through without a tick's
@@ -70,6 +71,7 @@ public:
     int write(WifiPeer* p, const uint8_t* data, size_t len);
     // a download frame, after what was written before it; false: one is still going out
     bool write_source(WifiPeer* p, TxSource* src);
+    size_t room() const;   // the longest frame the ring takes right now
     // a client's slot is someone else's from now on: what waits for the old one goes
     void forget(WifiPeer* p);
 
@@ -79,15 +81,14 @@ public:
     void detach(WifiPeer* p);
     bool has_sink(const WifiPeer* p) const;
 
-    // For the main loop's own servers (WebServer), which wait for their sends themselves.
-    u16 send_to_client(const u8 ip[4], u16 port, u8 link, const u8* data, size_t len);
-
 private:
     static void task_entry(void* self);
     void run();
     void receive();
     void send_requested();
-    bool send_peer(WifiPeer* p);
+    bool send_tail();
+    bool send_source(WifiPeer* p);
+    void refused(WifiPeer* p, u16 status, TickType_t now);
     void discard(WifiPeer* p);
     bool serve(WifiPeer* p);
     static void give(void* from, u16 at, u8* piece, u8 n);

@@ -19,7 +19,7 @@ public:
     bool add(StreamOutput *stream);
     void remove(StreamOutput *stream);
 
-    static const int WATCHERS = 5;
+    static const int WATCHERS = 6;
 
 private:
     static const unsigned PUSH_MS = 40;

@@ -48,8 +48,25 @@ public:
 
     typedef void (*command_fn)(void *context, const char *name, std::string args, StreamOutput *stream);
 
-    struct Registered { const char *name; command_fn command; void *context; const char *help; Registered *next; };
-    static void add_command(Registered &slot, const char *name, command_fn fn, void *context, const char *help);
+    // What a command does: a QUERY changes nothing and may be run by anything that repeats
+    // or prefetches (an HTTP GET); an ACTION, the default, only on purpose; a SHELL command is
+    // the console's alone, HTTP having its own verb for it (ls, cat, rm, upload, download).
+    enum Access : uint8_t { ACTION, QUERY, SHELL };
+
+    static constexpr const char *CONFIG_PATH = "/sd/config.txt";
+
+    struct Registered {
+        const char *name;
+        command_fn command;
+        void *context;
+        const char *help;
+        Registered *next;
+        Access access;
+    };
+    static void add_command(Registered &slot, const char *name, command_fn fn, void *context,
+                            const char *help, Access access = ACTION);
+    // false: no such command
+    bool find(const char *cmd, Access &access) const;
     static void run(const std::string &line, StreamOutput *stream);
     static bool control_char(char c, StreamOutput *stream);
     void run_command(const std::string &line, StreamOutput *stream);
@@ -58,6 +75,7 @@ public:
     void on_module_loaded();
 
     void service_transfer() { transfer.service(); }
+    SharedBuffer& transfer_buffer() { return transfer.shared; }
     static void cancel_transfer(StreamOutput* s);
     static void transfer_frame(StreamOutput* s, uint8_t type, const uint8_t* p, uint16_t len);
     bool parse_command(const char *cmd, string args, StreamOutput *stream);
@@ -131,6 +149,7 @@ private:
         const char* name;
         void (SimpleShell::*command)(std::string parameters, StreamOutput* stream);
         const char *help;
+        Access access;
     } ptentry_t;
 
     static const ptentry_t commands_table[];
