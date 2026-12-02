@@ -357,7 +357,21 @@ void MachineTask::tick()
     }
 
     THECONVEYOR.service();
+    TickType_t now= xTaskGetTickCount();
+    if(THECONVEYOR.is_idle()) {
+        rested_at= now;
+    } else if(!halted && !stopping && !clearing && !draining && !THECONVEYOR.flushing() &&
+              ticker.motion() == StepTicker::MOVING && !THEKERNEL->get_feed_hold() &&
+              now - rested_at >= pdMS_TO_TICKS(k_rest_ms) &&
+              ticker.steps().ticks_queued() >= (uint32_t)(ticker.rate() * (k_rest_cushion_ms / 1000.0F))) {
+        vTaskDelay(k_rest_ticks);
+        rested_at= xTaskGetTickCount();
+        return;
+    }
     ulTaskNotifyTakeIndexed(k_notify_index, pdTRUE, pdMS_TO_TICKS(k_poll_ms));
+    TickType_t after= xTaskGetTickCount();
+    if(after - now >= k_rest_ticks)
+        rested_at= after;
 }
 
 // from interrupts too, so it only sets flags and cuts power: no queue, no waiting

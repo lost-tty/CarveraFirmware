@@ -147,6 +147,9 @@ private:
     static const UBaseType_t k_notify_index = 1;
     static const uint32_t k_poll_ms = 10;   // the conveyor waits on the same notification
     static const uint32_t k_room_wait_ms = 10;   // short enough to keep feeding the watchdog
+    static const uint32_t k_rest_ms = 40;   // yield to lower-priority tasks when busy this long
+    static const uint32_t k_rest_ticks = 5;   // 4–5 ms slice for Main/Wifi to push and drain
+    static const uint32_t k_rest_cushion_ms = 30;   // only while the step ring has >= low_ticks queued
     static const EventBits_t k_idle = 1 << 0;
     static const EventBits_t k_halted = 1 << 1;
     static const EventBits_t k_held = 1 << 2;
@@ -185,6 +188,7 @@ private:
     int traced_used{-1};
     bool traced_hold{false};
     uint32_t traced_at{0};
+    TickType_t rested_at{0};
 
     EventGroupHandle_t state{nullptr};
     StaticEventGroup_t state_store;
