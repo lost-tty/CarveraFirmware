@@ -179,41 +179,42 @@ void CartGridStrategy::level_command(void *self, const char *, std::string, Stre
     auto *s = static_cast<CartGridStrategy *>(self);
     uint8_t nx, ny;
     float xs, ys, xsz, ysz, md;
-    bool active = false;
+    bool valid = false, active = false;
     {
         vTaskSuspendAll();
         nx = s->current_grid_x_size;
         ny = s->current_grid_y_size;
-        if(THEROBOT.is_compensating() && s->grid_valid()) {
-            active = true;
+        if(s->grid_valid()) {
+            valid = true;
+            active = THEROBOT.is_compensating();
             xs = s->x_start; ys = s->y_start;
             xsz = s->x_size; ysz = s->y_size;
             md = THEROBOT.get_max_delta();
         }
         xTaskResumeAll();
     }
-    if(!active) {
+    if(!valid) {
         stream->printf("off\n");
         return;
     }
-    stream->printf("on %u %u %.3f %.3f %.3f %.3f %.3f\n", nx, ny, xs, ys, xsz, ysz, md);
+    stream->printf("%s %u %u %.3f %.3f %.3f %.3f %.3f\n",
+                   active ? "on" : "paused", nx, ny, xs, ys, xsz, ysz, md);
     for (uint8_t y = 0; y < ny; y++) {
         for (uint8_t x0 = 0; x0 < nx; x0 += 8) {
             float chunk[8];
             uint8_t n = (nx - x0) < 8 ? (nx - x0) : 8;
             vTaskSuspendAll();
-            if(THEROBOT.is_compensating() &&
-               s->current_grid_x_size == nx && s->current_grid_y_size == ny) {
+            if(s->current_grid_x_size == nx && s->current_grid_y_size == ny) {
                 for(uint8_t i = 0; i < n; i++) {
                     float v = s->grid[x0 + i + (size_t)nx * y];
-                    if(!std::isfinite(v)) { active = false; break; }
+                    if(!std::isfinite(v)) { valid = false; break; }
                     chunk[i] = v;
                 }
             } else {
-                active = false;
+                valid = false;
             }
             xTaskResumeAll();
-            if(!active) {
+            if(!valid) {
                 if(x0 > 0) stream->printf("\n");
                 return;
             }
