@@ -61,6 +61,7 @@ class Player : public Module {
         void play_command( string parameters, StreamOutput* stream );
         bool open_job(const string &path, StreamOutput *stream);
         void job_load( string parameters, StreamOutput* stream );
+        void job_unload( string parameters, StreamOutput* stream );
         void progress_command( string parameters, StreamOutput* stream );
         void abort_command( string parameters, StreamOutput* stream );
         void suspend_command( string parameters, StreamOutput* stream );
@@ -88,8 +89,9 @@ class Player : public Module {
             string path;
             Program::Outcome how;
             unsigned long secs;
+            static Last none() { return {{nullptr, 0, 0, 0, true, -1}, "", Program::DONE, 0}; }
         };
-        Last last{{nullptr, 0, 0, 0, true, -1}, "", Program::DONE, 0};
+        Last last = Last::none();
 };
 
 extern Player player;

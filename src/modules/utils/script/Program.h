@@ -32,6 +32,7 @@ public:
         ~Guard();
     };
     bool load_job(const std::string &path, std::string &err);   // waits for resume
+    bool unload();
     bool call(const char *sub, const float *args, unsigned nargs, StreamOutput *reply,
               std::string &err);
     bool call_line(const std::string &line, StreamOutput *reply, std::string &err);
@@ -114,6 +115,7 @@ private:
     int frame_of(uint32_t mark) const;
     std::string file_line(int segment, unsigned line) const;
     void forget();
+    void reset_run_state();
     void end_job();
     void halt(int reason);
 

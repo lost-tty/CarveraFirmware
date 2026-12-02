@@ -122,7 +122,7 @@ const Player::Cmd Player::COMMANDS[] = {
     {"goto",     &Player::goto_command,     "goto line - jump to a line while suspended", SimpleShell::ACTION},
     {"break",    &Player::break_command,    "break [line|clear] - toggle or clear job breakpoints", SimpleShell::ACTION},
     {"buffer",   &Player::buffer_command,   "buffer <gcode> - queue a gcode line to run before the next file line", SimpleShell::ACTION},
-    {"job",      &Player::job_command,      "job status|watch|load", SimpleShell::ACTION},
+    {"job",      &Player::job_command,      "job status|load|unload", SimpleShell::ACTION},
     {nullptr, nullptr, nullptr, SimpleShell::ACTION},
 };
 
@@ -214,6 +214,20 @@ void Player::job_load( string parameters, StreamOutput *stream )
     if (open_job(path, stream)) {
         stream->printf("Loaded %s\r\n", path.c_str());
     }
+}
+
+void Player::job_unload( string, StreamOutput *stream )
+{
+    bool ok;
+    {
+        Program::Guard g;
+        ok = program.unload();
+        if (ok) {
+            last = Last::none();
+            m1_stops = false;
+        }
+    }
+    stream->printf(ok ? "Unloaded\r\n" : "error:busy, abort first\r\n");
 }
 
 void Player::break_command( string parameters, StreamOutput *stream )
@@ -326,6 +340,7 @@ void Player::service()
 const SimpleShell::Sub<Player> Player::JOB_SUBS[] = {
     {"status", &Player::job_status, "job state"},
     {"load",   &Player::job_load,   "<file>: load without starting"},
+    {"unload", &Player::job_unload, "unload loaded or finished job"},
     {nullptr, nullptr, nullptr},
 };
 

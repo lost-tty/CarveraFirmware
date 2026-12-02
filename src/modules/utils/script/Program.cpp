@@ -112,6 +112,23 @@ bool Program::load_job(const std::string &path, std::string &err)
     return true;
 }
 
+bool Program::unload()
+{
+    Guard g;
+    if((playing() && !loaded()) || in_sub())
+        return false;
+
+    if(loaded()) {
+        runner->stop();
+        source.remove_job();
+        forget();
+    }
+    reset_run_state();
+    name[0]= '\0';
+    clear_breakpoints();
+    return true;
+}
+
 bool Program::can_call(std::string &err) const
 {
     if(holding()) {
@@ -599,6 +616,16 @@ bool Program::stop_after_queued(uint32_t at)
     return true;
 }
 
+void Program::reset_run_state()
+{
+    stepper= Stepper{};
+    pause= NONE;
+    waiting= false;
+    stopping= false;
+    pause_asked= false;
+    played= 0;
+}
+
 void Program::stop()
 {
     Guard g;
@@ -610,10 +637,7 @@ void Program::stop()
         finish();
     }
     end_job();
-    stepper= Stepper{};
-    pause= NONE;
-    waiting= false;
-    stopping= false;
+    reset_run_state();
     gcode_dispatch.program_end();
 }
 
