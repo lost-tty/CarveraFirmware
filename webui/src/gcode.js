@@ -1,7 +1,8 @@
-// A line of G-code in pieces, each with its kind, as cli.py colours them: comments, O-words,
-// parameters, and words with a value; inside [expressions] letters are operators and
-// functions. Kinds: text, comment, g, m, tool, feed, lineno, axis, param.
+// A line of G-code in pieces, each with its kind: comments, O-words (label + keyword),
+// parameters, operators/functions, punctuation, and G/M/T/F/S/N/axis words.
+// Kinds: text, comment, g, m, tool, feed, lineno, axis, param, op, sub, punc.
 const KIND = { G: 'g', M: 'm', T: 'tool', F: 'feed', S: 'feed', N: 'lineno' };
+const OP = /^(?:EQ|NE|[GL][TE]|AND|X?OR|MOD|EXISTS|ABS|SQRT|ROUND|F(?:IX|UP)|EXP|LN|A?(?:SIN|COS|TAN))$/i;
 const digit = c => c >= '0' && c <= '9';
 const alpha = c => /[A-Za-z]/.test(c);
 
@@ -32,20 +33,35 @@ export function pieces(t) {
       kind = 'param';
     } else if (c === '[' || c === ']') {
       depth = Math.max(0, depth + (c === '[' ? 1 : -1));
-      i++;
-      continue;
+      end = i + 1;
+      kind = 'punc';
     } else if (alpha(c)) {
       end = i + 1;
       if ((c === 'o' || c === 'O') && (t[end] === '<' || digit(t[end] || ''))) {
-        if (t[end] === '<') {
+        const named = t[end] === '<';
+        if (named) {
           const close = t.indexOf('>', end);
           end = close < 0 ? t.length : close + 1;
         } else {
           while (end < t.length && digit(t[end])) end++;
         }
-        while (t[end] === ' ') end++;
+        put(plain, i, 'text');
+        put(i, end, named ? 'sub' : 'lineno');
+        let kw = end;
+        while (t[kw] === ' ' || t[kw] === '\t') kw++;
+        let kwEnd = kw;
+        while (kwEnd < t.length && alpha(t[kwEnd])) kwEnd++;
+        if (kwEnd > kw) {
+          put(end, kw, 'text');
+          put(kw, kwEnd, 'm');
+          i = plain = kwEnd;
+        } else {
+          i = plain = end;
+        }
+        continue;
+      } else if (end < t.length && alpha(t[end])) {
         while (end < t.length && alpha(t[end])) end++;
-        kind = 'm';
+        if (OP.test(t.slice(i, end))) kind = 'op';
       } else {
         let v = end;
         while (t[v] === ' ') v++;

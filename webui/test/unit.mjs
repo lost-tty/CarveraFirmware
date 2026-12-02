@@ -73,7 +73,12 @@ check(evalDro('-3.175', 50) === -3.175 && evalDro('/2', 50) === 25 && evalDro('*
 const kinds = t => pieces(t).filter(([, k]) => k !== 'text').map(([w, k]) => `${w}:${k}`).join(' ');
 check(kinds('G1 X10 Y-2.5 F600 (cut)') === 'G1:g X10:axis Y-2.5:axis F600:feed (cut):comment',
       'gcode words');
-check(kinds('o100 while [#1 LT 3]') === 'o100 while:m #1:param', 'gcode o-word and expression');
+check(kinds('o100 while [#1 LT 3]') === 'o100:lineno while:m [:punc #1:param LT:op ]:punc',
+      'gcode o-word and expression');
+check(kinds('#<zprobe> = EXISTS[#<o>]') === '#<zprobe>:param EXISTS:op [:punc #<o>:param ]:punc',
+      'gcode multi-letter op');
+check(kinds('o<atc_change> call [0]') === 'o<atc_change>:sub call:m [:punc ]:punc',
+      'gcode named sub');
 check(kinds('M6 T2 ; change') === 'M6:m T2:tool ; change:comment', 'gcode tool');
 check(pieces('G1 X1').map(([w]) => w).join('') === 'G1 X1', 'gcode pieces cover the line');
 
