@@ -263,7 +263,10 @@ bool WifiLink::send_tail()
     bool ours = p != nullptr && p->tx.gen == e.gen;
     bool stuck = ours && now - p->tx.moved_at >= pdMS_TO_TICKS(WIFI_TX_STUCK_MS);
     if (!ours || !p->live() || stuck) {
-        if (ours) {
+        if (stuck && ring_sent != 0) {
+            // a partial frame already went out: close the stream rather than tearing it or wedging the ring
+            discard(p);
+        } else if (ours) {
             taskENTER_CRITICAL();
             if (p->tx.gen == e.gen && p->tx.queued >= e.len)
                 p->tx.queued = p->tx.queued - e.len;
@@ -301,7 +304,7 @@ bool WifiLink::send_tail()
     if (n < len)
         refused(p, status, now);
 
-    return n != 0;
+    return n != 0 || (n < len && !tx_retry);
 }
 
 // The client's download frame, once the bytes written before it have gone out.

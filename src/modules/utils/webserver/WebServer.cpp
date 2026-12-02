@@ -405,91 +405,117 @@ int FrameStream::puts(const char* s, int size)
 // are several writes, so a record from another task while one is under way is skipped too.
 void WebConsole::send(uint8_t type, const void* payload, size_t len)
 {
-    WebPeer* p = owner->stream_peer();
-    if (p == nullptr)
-        return;
-
     if (xSemaphoreTake(lock, 0) != pdTRUE) {
-        if (type == Frame::INFO)
-            lost++;
-
+        if (type == Frame::INFO) {
+            taskENTER_CRITICAL();
+            lost = lost + 1;
+            taskEXIT_CRITICAL();
+        }
+        return;
+    }
+    int n_ws = 0, n_sse = 0;
+    WebPeer* ws_peers[WEB_PEERS];
+    WebPeer* sse_peers[WEB_PEERS];
+    for (int i = 0; i < WEB_PEERS; i++) {
+        WebPeer* p = owner->peer(i);
+        if (p->state == WebPeer::WS) ws_peers[n_ws++] = p;
+        else if (p->state == WebPeer::STREAM) sse_peers[n_sse++] = p;
+    }
+    if (n_ws == 0 && n_sse == 0) {
+        xSemaphoreGive(lock);
         return;
     }
     WifiLink* link = owner->wifi_link();
     char tmp[9];
     const char* name = event_name(type, tmp);
     const uint8_t* b = (const uint8_t*)payload;
-    if (p->state == WebPeer::WS) {
+    uint32_t lost_now = lost;
+    bool sent_lost = false;
+    bool missed = false;
+
+    if (n_ws > 0) {
         size_t nlen = strlen(name);
         size_t plen = nlen + 1 + len;
         size_t hdr = plen < 126 ? 2 : 4;
         size_t need = hdr + plen;
-        if (lost != 0) {
+        uint8_t lf[32];
+        size_t lfn = 0;
+        if (lost_now != 0) {
             char lbuf[24];
-            int ll = snprintf(lbuf, sizeof(lbuf), "lost\n%lu", (unsigned long)lost);
-            if (ll > 0 && (size_t)(2 + ll) <= link->room()) {
-                uint8_t lf[32];
-                size_t lfn = ws_frame(lf, 0x1, lbuf, (size_t)ll);
-                if (link->write(p, lf, lfn) > 0)
-                    lost = 0;
+            int ll = snprintf(lbuf, sizeof(lbuf), "lost\n%lu", (unsigned long)lost_now);
+            if (ll > 0) lfn = ws_frame(lf, 0x1, lbuf, (size_t)ll);
+        }
+        if (need <= sizeof(record)) {
+            size_t h = 0;
+            record[h++] = 0x81;
+            if (plen < 126) {
+                record[h++] = (uint8_t)plen;
+            } else {
+                record[h++] = 126;
+                record[h++] = (uint8_t)(plen >> 8);
+                record[h++] = (uint8_t)plen;
             }
-        }
-        if (need > sizeof(record) || need > link->room()) {
-            if (type == Frame::INFO)
-                lost++;
-
-            xSemaphoreGive(lock);
-            return;
-        }
-        size_t h = 0;
-        record[h++] = 0x81;
-        if (plen < 126) {
-            record[h++] = (uint8_t)plen;
+            memcpy(record + h, name, nlen);
+            record[h + nlen] = '\n';
+            if (len > 0)
+                memcpy(record + h + nlen + 1, b, len);
+            for (int i = 0; i < n_ws; i++) {
+                WebPeer* p = ws_peers[i];
+                if (lfn != 0 && lfn <= link->room() && link->write(p, lf, lfn) > 0)
+                    sent_lost = true;
+                if (need <= link->room() && link->write(p, record, h + plen) > 0)
+                    continue;
+                missed = true;
+            }
         } else {
-            record[h++] = 126;
-            record[h++] = (uint8_t)(plen >> 8);
-            record[h++] = (uint8_t)plen;
+            missed = true;
         }
-        memcpy(record + h, name, nlen);
-        record[h + nlen] = '\n';
-        if (len > 0)
-            memcpy(record + h + nlen + 1, b, len);
-        link->write(p, record, h + plen);
-        xSemaphoreGive(lock);
-        return;
     }
-    size_t need = 7 + strlen(name) + 1 + 1;
-    each_line(b, len, [&](const uint8_t*, size_t n) { need += 6 + n + 1; });
-    char lost_rec[32];
-    int lost_len = 0;
-    if (lost != 0) {
-        lost_len = snprintf(lost_rec, sizeof(lost_rec), "event: lost\ndata: %lu\n\n",
-                            (unsigned long)lost);
-        need += lost_len;
-    }
-    if (need > sizeof(record) || need > link->room()) {
-        if (type == Frame::INFO)
-            lost++;
 
-        xSemaphoreGive(lock);
-        return;
+    if (n_sse > 0) {
+        size_t need = 7 + strlen(name) + 1 + 1;
+        each_line(b, len, [&](const uint8_t*, size_t n) { need += 6 + n + 1; });
+        char lost_rec[32];
+        int lost_len = 0;
+        if (lost_now != 0) {
+            lost_len = snprintf(lost_rec, sizeof(lost_rec), "event: lost\ndata: %lu\n\n",
+                                (unsigned long)lost_now);
+            need += lost_len;
+        }
+        if (need <= sizeof(record)) {
+            uint8_t* w = record;
+            if (lost_len != 0) {
+                memcpy(w, lost_rec, lost_len);
+                w += lost_len;
+            }
+            w += snprintf((char*)w, sizeof(record) - (w - record), "event: %s\n", name);
+            each_line(b, len, [&](const uint8_t* s, size_t n) {
+                memcpy(w, "data: ", 6);
+                w += 6;
+                memcpy(w, s, n);
+                w += n;
+                *w++ = '\n';
+            });
+            *w++ = '\n';
+            size_t total = w - record;
+            for (int i = 0; i < n_sse; i++) {
+                if (total <= link->room() && link->write(sse_peers[i], record, total) > 0) {
+                    if (lost_len != 0) sent_lost = true;
+                } else {
+                    missed = true;
+                }
+            }
+        } else {
+            missed = true;
+        }
     }
-    uint8_t* w = record;
-    if (lost_len != 0) {
-        memcpy(w, lost_rec, lost_len);
-        w += lost_len;
-        lost = 0;
+
+    if (sent_lost || (missed && type == Frame::INFO)) {
+        taskENTER_CRITICAL();
+        if (sent_lost) lost = lost >= lost_now ? lost - lost_now : 0;
+        if (missed && type == Frame::INFO) lost = lost + 1;
+        taskEXIT_CRITICAL();
     }
-    w += snprintf((char*)w, sizeof(record) - (w - record), "event: %s\n", name);
-    each_line(b, len, [&](const uint8_t* s, size_t n) {
-        memcpy(w, "data: ", 6);
-        w += 6;
-        memcpy(w, s, n);
-        w += n;
-        *w++ = '\n';
-    });
-    *w++ = '\n';
-    link->write(p, record, w - record);
     xSemaphoreGive(lock);
 }
 
@@ -515,13 +541,14 @@ SharedBuffer& WebServer::shared()
     return simpleshell.transfer_buffer();
 }
 
-WebPeer* WebServer::stream_peer()
+int WebServer::stream_count() const
 {
-    for (WebPeer& p : peers) {
+    int n = 0;
+    for (const WebPeer& p : peers) {
         if (p.state == WebPeer::STREAM || p.state == WebPeer::WS)
-            return &p;
+            n++;
     }
-    return nullptr;
+    return n;
 }
 
 WebPeer* WebServer::peer_for(const uint8_t ip[4], uint16_t port)
@@ -826,7 +853,7 @@ void WebServer::begin_ws(WebPeer* p)
         fail(p, 400);
         return;
     }
-    if (stream_peer() != nullptr) {
+    if (stream_count() >= WEB_STREAMS) {
         fail(p, 503);
         return;
     }
@@ -978,7 +1005,7 @@ bool WebServer::get_asset(WebPeer* p)
 // The peer becomes the web console's listener.
 void WebServer::begin_stream(WebPeer* p)
 {
-    if (stream_peer() != nullptr) {
+    if (stream_count() >= WEB_STREAMS) {
         fail(p, 503);
         return;
     }
@@ -1509,9 +1536,12 @@ void WebServer::release(WebPeer* p)
         close(p->fd);
     }
     p->fd = -1;
-    if (p->state == WebPeer::STREAM || p->state == WebPeer::WS) {
-        console_watch.remove(&console);
-        THEKERNEL->streams.remove_stream(&console);
+    bool was_stream = (p->state == WebPeer::STREAM || p->state == WebPeer::WS);
+    if (was_stream) {
+        console.acquire();
+        p->state = WebPeer::FREE;
+        link->forget(p);
+        console.release_lock();
     }
     ClientInfo c;
     c.connection_state = 0;
@@ -1521,6 +1551,10 @@ void WebServer::release(WebPeer* p)
     locked([&] { return M8266WIFI_SPI_Disconnect_TcpClient(link_no, &c, &status); });
     p->who = Endpoint();
     p->state = WebPeer::FREE;
+    if (was_stream && stream_count() == 0) {
+        console_watch.remove(&console);
+        THEKERNEL->streams.remove_stream(&console);
+    }
 }
 
 void WebServer::list(StreamOutput* stream)
