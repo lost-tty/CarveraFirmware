@@ -379,7 +379,7 @@ const char *Kernel::get_diagnose_string(size_t &len)
     }
 
     // get states
-    char data[11];
+    char data[11] = {};
     endstops.get_endstop_states(data);
     r.put("|E:%d,%d,%d,%d,%d,%d", data[0], data[1], data[2], data[3], data[4], data[5]);
 
