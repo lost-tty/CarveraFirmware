@@ -2,8 +2,9 @@
 // decoded alarm banner with recovery action, WPos-first DRO with per-axis zeroing,
 // live feed/spindle overrides, and tool/WCS/probe indicators.
 import { h } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
-import { parseStatus, nums, haltInfo, activeWcs } from '../parse.js';
+import { parseStatus, nums, haltInfo, activeWcs, evalDro } from '../parse.js';
 import { send, realtime } from '../api.js';
 import { RUN, runOf, active } from '../run.js';
 
@@ -18,21 +19,86 @@ function clampPct(p, min = 10) {
   return Math.max(min, Math.min(200, Math.round(p / 10) * 10));
 }
 
-function Dro({ st, busy, rotary }) {
+function setAxisCmd(a, v) {
+  const n = Math.abs(v) < 1e-6 ? '0' : v.toFixed(4).replace(/\.?0+$/, '');
+  return a === 'A' ? `G92 A${n}` : `G10 L20 P0 ${a}${n}`;
+}
+
+function Dro({ st, locked, rotary, wcs, unit }) {
+  const [edit, setEdit] = useState(null); // { axis, text, base, bad }
+  const inRef = useRef(null);
   const m = nums(st.fields.MPos);
   const w = nums(st.fields.WPos);
+
+  useEffect(() => {
+    if (locked && edit) setEdit(null);
+  }, [locked]);
+  useEffect(() => {
+    if (edit && inRef.current) {
+      inRef.current.focus();
+      inRef.current.select();
+    }
+  }, [edit && edit.axis]);
+
   if (m.length < 3) return null;
   const showA = rotary || (m.length > 3 && Math.abs(m[3]) > 0.001);
   const axes = showA ? ['X', 'Y', 'Z', 'A'] : ['X', 'Y', 'Z'];
+
+  const start = (a, i) => {
+    if (locked || !Number.isFinite(w[i])) return;
+    setEdit({ axis: a, text: w[i].toFixed(3), base: w[i], bad: false });
+  };
+  const commit = () => {
+    if (!edit) return;
+    const v = evalDro(edit.text, edit.base);
+    if (!Number.isFinite(v)) {
+      setEdit(e => (e ? { ...e, bad: true } : null));
+      return;
+    }
+    send(setAxisCmd(edit.axis, v));
+    setEdit(null);
+  };
+  const onKey = e => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); commit(); }
+    else if (e.key === 'Escape') { e.preventDefault(); setEdit(null); }
+  };
+
   return h('div', { class: 'dro' },
-    axes.map((a, i) => h('div', { class: 'dro-row' },
-      h('span', { class: 'dro-ax' }, a),
-      h('span', { class: 'dro-w' }, w[i] != null ? w[i].toFixed(3) : '-'),
-      h('span', { class: 'dro-m', title: 'Machine position' }, m[i].toFixed(1)),
-      h('button', {
-        class: 'dro-z', disabled: busy, title: `Zero work ${a} (G10 L20 P0 ${a}0)`,
-        onClick: () => send(`G10 L20 P0 ${a}0`),
-      }, a + '0'))));
+    axes.map((a, i) => {
+      const editing = edit && edit.axis === a;
+      const tip = a === 'A'
+        ? 'Click to set A (deg, G92) — Enter to apply, Esc to cancel'
+        : `Click to set ${wcs || 'WCS'} ${a} (${unit}) — type /2 to center, Enter to apply`;
+      return h('div', { key: a, class: 'dro-row' },
+        h('span', { class: 'dro-ax' }, a),
+        editing
+          ? h('input', {
+              ref: inRef, type: 'text', inputMode: 'decimal',
+              class: 'dro-in' + (edit.bad ? ' bad' : ''),
+              value: edit.text,
+              onInput: e => setEdit(ed => (ed ? { ...ed, text: e.target.value, bad: false } : null)),
+              onKeyDown: onKey,
+              onBlur: () => setEdit(null),
+            })
+          : h('span', {
+              class: 'dro-w' + (!locked && Number.isFinite(w[i]) ? ' ed' : ''),
+              title: !locked && Number.isFinite(w[i]) ? tip : '',
+              onClick: () => start(a, i),
+            }, Number.isFinite(w[i]) ? w[i].toFixed(3) : '-'),
+        h('span', { class: 'dro-m', title: 'Machine position' }, m[i].toFixed(1)),
+        editing
+          ? h('button', {
+              class: 'dro-z ok', title: 'Apply (Enter)',
+              onPointerDown: e => e.preventDefault(),
+              onClick: commit,
+            }, '↵')
+          : h('button', {
+              class: 'dro-z', disabled: locked,
+              title: a === 'A' ? 'Zero A (G92 A0)' : `Zero work ${a} (G10 L20 P0 ${a}0)`,
+              onClick: () => send(setAxisCmd(a, 0)),
+            }, a + '0'));
+    }));
 }
 
 function OverrideRow({ label, val, unit, mcode, min = 10, disabled, lamp }) {
@@ -56,12 +122,15 @@ export function Hud() {
   const halt = st.fields.H;
   const alarm = /^Alarm/.test(st.state) || !!halt;
   const held = /^(Hold|Pause)/.test(st.state);
-  const running = /^(Run|Home)/.test(st.state);
   const offline = s.link !== 'up';
-  const busy = offline || active(runOf(s.job)) || running;
+  const j = s.job;
+  const jr = runOf(j);
+  const busy = offline || active(jr) || st.state === 'Home';
+  const droLocked = busy || alarm || held || /^(Run|Home|Jog)/.test(st.state);
   const rotary = (s.setup.mount || '') === 'rotary';
   const info = halt ? haltInfo(halt) : null;
-  const feedUnit = /\bG20\b/.test(s.modal || '') ? 'in/m' : 'mm/m';
+  const inch = /\bG20\b/.test(s.modal || '');
+  const feedUnit = inch ? 'in/m' : 'mm/m';
 
   const fv = nums(st.fields.F);
   const sv = nums(st.fields.S);
@@ -76,8 +145,6 @@ export function Hud() {
   const wp = st.fields.W;
   const al = st.fields.O;
 
-  const j = s.job;
-  const jr = runOf(j);
   const jPct = active(jr) ? (s.percent || 0) : jr === RUN.FINISHED ? 100 : 0;
   const jWord = jr === RUN.RUNNING ? ['Running', 'green']
               : jr === RUN.HELD ? ['Paused', 'orange']
@@ -89,16 +156,20 @@ export function Hud() {
   const jName = j.known ? (j.path || '').split('/').pop() : '';
 
   return h('div', { class: 'hud' + (offline ? ' stale' : '') },
-    h('div', { class: 'row hud-top' },
+    h('div', { class: 'hud-top' },
       !offline
         ? h('span', { class: 'badge ' + stateClass(st.state) }, st.state || '...')
         : h('span', { class: 'badge' }, 'Offline'),
-      h('button', { class: 'ctl orange', disabled: offline, title: 'Feed hold (!)',
-                    onClick: () => realtime('!', 'Feed hold') }, 'Hold'),
-      h('button', { class: 'ctl green', disabled: offline, title: 'Cycle resume (~)',
-                    onClick: () => realtime('~', 'Resume') }, 'Resume'),
-      alarm && h('button', { class: 'ctl orange', disabled: offline, title: 'Unlock alarm ($X)',
-                             onClick: () => send('$X') }, 'Unlock'),
+      h('div', { class: 'hud-job' + (j.known ? ' on' : ''),
+                 title: j.known ? j.path : '',
+                 onClick: () => j.known && update(st => { st.ui.tab = 'job'; }, 'ui') },
+        jPct > 0 && h('div', { class: 'hud-jfill', style: `width:${jPct}%` }),
+        h('span', { class: 'hud-jstate ' + jWord[1] }, jWord[0]),
+        jName && h('span', { class: 'hud-jname' }, jName),
+        active(jr) && h('span', { class: 'hud-jpct' }, `${jPct.toFixed(0)}%`)),
+      alarm && !info &&
+        h('button', { class: 'ctl orange', disabled: offline, title: 'Unlock alarm ($X)',
+                      onClick: () => send('$X') }, 'Unlock'),
       h('button', { class: 'ctl estop', disabled: offline, title: 'Soft E-Stop (^X)',
                     onClick: () => realtime('\x18', 'E-STOP (^X)') }, 'E-STOP')),
 
@@ -108,26 +179,29 @@ export function Hud() {
       info.action === 'home' && h('button', { disabled: offline, onClick: () => send('$H') }, 'Home')),
 
     h('div', { class: 'hud-grid' },
-      h(Dro, { st, busy, rotary }),
+      h(Dro, { st, locked: droLocked, rotary, wcs, unit: inch ? 'in' : 'mm' }),
       h('div', { class: 'ov-box' },
         st.fields.F && h(OverrideRow, { label: 'Feed', val: fv, unit: feedUnit, mcode: 'M220',
                                         min: 10, disabled: offline }),
         st.fields.S && h(OverrideRow, { label: 'Spindle', val: sv, unit: 'rpm', mcode: 'M223',
                                         min: 50, disabled: offline, lamp: spindleLamp }))),
 
-    h('div', { class: 'hud-chips' },
+    (wcs || inch || tParts[0] || wp || al || held) && h('div', { class: 'hud-chips' },
       wcs && h('span', { class: 'tag g' }, wcs),
+      inch && h('span', { class: 'tag g', title: 'Inch mode (G20)' }, 'G20'),
       tParts[0] && h('span', { class: 'tag t' },
         `T${tParts[0]}` + (tParts[1] ? ` TLO ${(+tParts[1]).toFixed(2)}` : '')),
       wp && h('span', { class: 'tag', title: 'Wireless probe battery' }, `Probe ${wp}V`),
       al && h('span', { class: 'tag g', title: 'Auto-leveling active' }, `AL ${al}`),
       held && h('span', { class: 'tag m' }, 'Held')),
 
-    h('div', { class: 'hud-job' + (j.known ? ' on' : ''),
-               title: j.known ? j.path : '',
-               onClick: () => j.known && update(st => { st.ui.tab = 'job'; }, 'ui') },
-      jPct > 0 && h('div', { class: 'hud-jfill', style: `width:${jPct}%` }),
-      h('span', { class: 'hud-jstate ' + jWord[1] }, jWord[0]),
-      jName && h('span', { class: 'hud-jname' }, jName),
-      active(jr) && h('span', { class: 'hud-jpct' }, `${jPct.toFixed(0)}%`)));
+    h('div', { class: 'hud-keys' },
+      h('button', { class: 'tkey', disabled: busy || alarm || held, title: 'Clearance position (G28)',
+                    onClick: () => send('G28') }, 'Safety'),
+      h('button', { class: 'tkey', disabled: busy || alarm || held, title: 'Work X0 Y0 (M496.2)',
+                    onClick: () => send('M496.2') }, 'Go XY0'),
+      h('button', { class: 'tkey hold', disabled: offline, title: 'Feed hold (!)',
+                    onClick: () => realtime('!', 'Feed hold') }, 'Hold'),
+      h('button', { class: 'tkey resume', disabled: offline, title: 'Cycle resume (~)',
+                    onClick: () => realtime('~', 'Resume') }, 'Resume')));
 }
