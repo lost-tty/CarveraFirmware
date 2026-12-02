@@ -3,90 +3,155 @@
 #include "I2C.h"
 #include "wait_api.h"
 #include "Logging.h"
+#include "task.h"
 
 #include <cstring>
 #include <cmath>
 
-#define EEP_MAX_PAGE_SIZE     32
-#define EEPROM_DATA_STARTPAGE 1
+static constexpr uint8_t  PAGE_SIZE = 32;
+static constexpr uint16_t RECORD_ADDR = 1 * PAGE_SIZE; // page 1
 
 Persist persist;
 
+struct Lock {
+    SemaphoreHandle_t m;
+    explicit Lock(SemaphoreHandle_t h) : m(nullptr) {
+        if(h != nullptr && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+            xSemaphoreTake(h, portMAX_DELAY);
+            m = h;
+        }
+    }
+    ~Lock() { if(m != nullptr) xSemaphoreGive(m); }
+};
+
+static void write_wait()
+{
+    // AT24C64 max t_WR is 5 ms; yield once the scheduler is running.
+    if(xTaskGetSchedulerState() == taskSCHEDULER_RUNNING)
+        vTaskDelay(pdMS_TO_TICKS(10));
+    else
+        wait(0.01);
+}
+
 void Persist::init(mbed::I2C *bus)
 {
+    static_assert(RECORD_ADDR + sizeof(Record) <= k_grid_addr, "Record overlaps k_grid_addr");
+    if(lock == nullptr) lock = xSemaphoreCreateMutexStatic(&lock_buf);
+    Lock g(lock);
     i2c = bus;
-
-    size_t size = sizeof(Record);
-    char buf[size];
-
-    short address = EEPROM_DATA_STARTPAGE * EEP_MAX_PAGE_SIZE;
-    i2c->start();
-    i2c->write(0xA0);
-    i2c->write((unsigned char)(address >> 8));
-    i2c->write((unsigned char)(address & 0xff));
-    i2c->start();
-    i2c->write(0xA1);
-    for (size_t i = 0; i < size; i++) buf[i] = i2c->read(1);
-    i2c->stop();
-    i2c->stop();
-    wait(0.05);
-
-    memcpy(&record, buf, size);
-    written = record;
+    read_raw(RECORD_ADDR, &record, sizeof(Record));
 }
 
 // a chip written before this field existed reads as NaN there, which is no offset at all
 float Persist::work_offset(uint8_t wcs, uint8_t axis) const
 {
     if(wcs >= k_work_offsets || axis > 2) return 0;
-    float v= wcs == 0 ? record.work_offset[axis] : record.more_work_offsets[wcs - 1][axis];
+    float v = wcs == 0 ? record.work_offset[axis] : record.more_work_offsets[wcs - 1][axis];
     return std::isnan(v) ? 0 : v;
 }
+
+float Persist::user_var(uint8_t n) const
+{
+    return n < k_user_vars ? record.user_vars[n] : NAN;
+}
+
+template<typename T>
+void Persist::set_field(T &dst, T val)
+{
+    Lock g(lock);
+    if(memcmp(&dst, &val, sizeof(T)) == 0) return;
+    dst = val;
+    save_slice(&dst, sizeof(T));
+}
+
+template void Persist::set_field<int>(int &, int);
+template void Persist::set_field<float>(float &, float);
 
 void Persist::set_work_offset(uint8_t wcs, float x, float y, float z)
 {
     if(wcs >= k_work_offsets) return;
-    float *o= wcs == 0 ? record.work_offset : record.more_work_offsets[wcs - 1];
-    o[0]= x;
-    o[1]= y;
-    o[2]= z;
-    save();
+    Lock g(lock);
+    float *o = wcs == 0 ? record.work_offset : record.more_work_offsets[wcs - 1];
+    float v[3] = { x, y, z };
+    if(memcmp(o, v, sizeof(v)) == 0) return;
+    memcpy(o, v, sizeof(v));
+    save_slice(o, sizeof(v));
 }
 
-void Persist::save()
+void Persist::set_user_var(uint8_t n, float v)
 {
-    store(&record);
+    if(n < k_user_vars) set_field(record.user_vars[n], v);
 }
 
 bool Persist::erase()
 {
-    Record zero{};
-    record = zero;
-    return store(&record);
+    Lock g(lock);
+    record = Record{};
+    bool ok = write_pages(RECORD_ADDR, &record, sizeof(Record));
+    uint8_t zero[PAGE_SIZE]{};
+    return write_pages(k_grid_addr, zero, sizeof(zero)) && ok;
 }
 
-// each page costs a tenth of a second, so only the ones that differ from the chip are written
-bool Persist::store(const void *from)
+bool Persist::read_blob(uint16_t addr, void *dst, unsigned len) const
 {
-    size_t size = sizeof(Record);
-    char buf[size];
-    memcpy(buf, from, size);
+    Lock g(lock);
+    return read_raw(addr, dst, len);
+}
 
-    const uint8_t *p = (const uint8_t *)buf;
-    uint8_t *cached = (uint8_t *)&written;
+bool Persist::write_blob(uint16_t addr, const void *src, unsigned len)
+{
+    if(addr < k_grid_addr) return false;
+    Lock g(lock);
+    return write_pages(addr, src, len);
+}
 
-    for (size_t done = 0, page = 0; done < size; page++) {
-        uint8_t len = size - done >= EEP_MAX_PAGE_SIZE ? EEP_MAX_PAGE_SIZE : size - done;
-        if(memcmp(p, cached + done, len) != 0) {
-            if(!page_write(EEPROM_DATA_STARTPAGE + page, len, p)) {
+bool Persist::save_slice(const void *field, unsigned len)
+{
+    const uint8_t *base = (const uint8_t *)&record;
+    unsigned off = (const uint8_t *)field - base;
+    unsigned start = (off / PAGE_SIZE) * PAGE_SIZE;
+    unsigned end = ((off + len + PAGE_SIZE - 1) / PAGE_SIZE) * PAGE_SIZE;
+    if(end > sizeof(Record)) end = sizeof(Record);
+    return write_pages(RECORD_ADDR + start, base + start, end - start);
+}
+
+bool Persist::read_raw(uint16_t addr, void *dst, unsigned len) const
+{
+    if(i2c == nullptr || len == 0 || (uint32_t)addr + len > k_eeprom_size) return false;
+    uint8_t *out = (uint8_t *)dst;
+    i2c->start();
+    bool ok = i2c->write(0xA0) == 1
+           && i2c->write((unsigned char)(addr >> 8)) == 1
+           && i2c->write((unsigned char)(addr & 0xff)) == 1;
+    if(ok) {
+        i2c->start();
+        ok = i2c->write(0xA1) == 1;
+        for (unsigned i = 0; ok && i < len; i++) out[i] = i2c->read(i + 1 < len ? 1 : 0);
+    }
+    i2c->stop();
+    return ok;
+}
+
+// Writes page-aligned chunks, skipping any 32-byte page whose EEPROM contents already match.
+bool Persist::write_pages(uint16_t addr, const void *src, unsigned len)
+{
+    if(i2c == nullptr || len == 0 || (addr % PAGE_SIZE) != 0 ||
+       (uint32_t)addr + len > k_eeprom_size)
+        return false;
+    const uint8_t *p = (const uint8_t *)src;
+    uint8_t cur[PAGE_SIZE];
+    for (unsigned done = 0; done < len; ) {
+        uint8_t n = (len - done) >= PAGE_SIZE ? PAGE_SIZE : (uint8_t)(len - done);
+        uint16_t a = addr + done;
+        if(!read_raw(a, cur, n) || memcmp(cur, p + done, n) != 0) {
+            uint8_t page = (uint8_t)(a / PAGE_SIZE);
+            if(!page_write(page, n, p + done)) {
                 printk("ALARM: EEPROM write failed at page %u\n", (unsigned)page);
                 return false;
             }
-            wait(0.1);
-            memcpy(cached + done, p, len);
+            write_wait();
         }
-        done += len;
-        p += len;
+        done += n;
     }
     return true;
 }
@@ -95,14 +160,11 @@ bool Persist::store(const void *from)
 bool Persist::page_write(uint8_t page, uint8_t len, const uint8_t *from)
 {
     unsigned int address = (unsigned int)page << 5;
-
     i2c->start();
-    bool ok= i2c->write(0xA0) == 1
-          && i2c->write((unsigned char)(address >> 8)) == 1
-          && i2c->write((unsigned char)address) == 1;
-    for (uint8_t i = 0; ok && i < len; i++) ok= i2c->write(from[i]) == 1;
+    bool ok = i2c->write(0xA0) == 1
+           && i2c->write((unsigned char)(address >> 8)) == 1
+           && i2c->write((unsigned char)address) == 1;
+    for (uint8_t i = 0; ok && i < len; i++) ok = i2c->write(from[i]) == 1;
     i2c->stop();
-    i2c->stop();
-
     return ok;
 }
