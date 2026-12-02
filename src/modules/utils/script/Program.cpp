@@ -530,11 +530,20 @@ void Program::follow_fence()
     pause= NONE;
 }
 
-bool Program::toggle_breakpoint(unsigned line, bool &added)
+bool Program::toggle_breakpoint(unsigned &line, bool &added, const char **err)
 {
     Guard g;
-    if(line == 0)
+    if(line == 0) {
+        if(err) *err= "bad line number";
         return false;
+    }
+
+    unsigned snapped= library.next_executable(line);
+    if(snapped == 0) {
+        if(err) *err= "no executable line at or after target";
+        return false;
+    }
+    line= snapped;
 
     for (unsigned i= 0; i < n_breakpoints; i++) {
         if(breakpoints[i] == line) {
@@ -543,8 +552,10 @@ bool Program::toggle_breakpoint(unsigned line, bool &added)
             return true;
         }
     }
-    if(n_breakpoints >= MAX_BREAKPOINTS)
+    if(n_breakpoints >= MAX_BREAKPOINTS) {
+        if(err) *err= "breakpoint table full";
         return false;
+    }
 
     breakpoints[n_breakpoints++]= line;
     added= true;

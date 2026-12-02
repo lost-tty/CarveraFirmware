@@ -80,7 +80,7 @@ public:
     void stop();            // the job and any sub on it, or a sub alone
 
     static const unsigned MAX_BREAKPOINTS = 8;
-    bool toggle_breakpoint(unsigned line, bool &added);
+    bool toggle_breakpoint(unsigned &line, bool &added, const char **err = nullptr);
     void clear_breakpoints();
     bool has_breakpoint(unsigned line) const;
     unsigned get_breakpoints(uint32_t *out) const;

@@ -245,12 +245,14 @@ void Player::break_command( string parameters, StreamOutput *stream )
             stream->printf("error:bad line number\r\n");
             return;
         }
+        unsigned bp_line = (unsigned)line;
         bool added = false;
-        if (!program.toggle_breakpoint((unsigned)line, added)) {
-            stream->printf("error:breakpoint table full (max %u)\r\n", Program::MAX_BREAKPOINTS);
+        const char *err = nullptr;
+        if (!program.toggle_breakpoint(bp_line, added, &err)) {
+            stream->printf("error:%s\r\n", err ? err : "cannot set breakpoint");
             return;
         }
-        stream->printf("Breakpoint %s at line %lu\r\n", added ? "set" : "removed", line);
+        stream->printf("Breakpoint %s at line %u\r\n", added ? "set" : "removed", bp_line);
         return;
     }
     uint32_t bps[Program::MAX_BREAKPOINTS];

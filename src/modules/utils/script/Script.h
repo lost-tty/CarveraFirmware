@@ -122,6 +122,7 @@ public:
     int find(const char *name, std::string &err); // find_sub, reading the file on a miss
     void reset();
     void forget(int segment);                     // its subs
+    unsigned next_executable(unsigned line);      // first G-code-emitting line >= line in job, or 0
     const char *name(int i) const { return subs[i].name; }
 
     Source *source = nullptr;

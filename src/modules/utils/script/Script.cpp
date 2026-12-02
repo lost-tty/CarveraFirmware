@@ -624,6 +624,37 @@ void Library::forget(int segment)
     n_subs = kept;
 }
 
+unsigned Library::next_executable(unsigned line)
+{
+    int job = source ? source->job() : -1;
+    if (job < 0 || line == 0)
+        return line;
+
+    const Source::Segment &s = source->segment(job);
+    unsigned at = s.base, end = s.base + s.size, n = 1;
+    while (n < line && at < end) {
+        unsigned next = source->next(at);
+        if (next <= at)
+            return 0;
+        at = next;
+        n++;
+    }
+    size_t size;
+    for (unsigned next; at < end && source->line_at(at, text, MAX_TEXT, size, next);
+         at = next, n++) {
+        if (size >= MAX_TEXT)
+            return n;
+        const char *t = trim(text, size);
+        if (size == 0 || t[0] == ';' || t[0] == '#' || is_control(t))
+            continue;
+        gcode::Line words;
+        if (words.parse(t, nullptr) && words.words().empty())
+            continue;
+        return n;
+    }
+    return 0;
+}
+
 int Library::find(const char *name, std::string &err)
 {
     int i = find_sub(name);
