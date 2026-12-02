@@ -251,6 +251,7 @@ namespace {
             case Frame::LOAD_ERROR: return "load-error";
             case Frame::JOB: return "job";
             case Frame::MODAL: return "modal";
+            case Frame::ATC: return "atc";
             case Frame::INFO: return "info";
         }
         snprintf(tmp, 9, "frame-%02x", type);

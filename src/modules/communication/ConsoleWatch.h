@@ -39,7 +39,7 @@ private:
     SoftTimer push_timer{"Watch", PUSH_MS, true, this, &ConsoleWatch::push_due};
 
     StreamOutput *watchers[WATCHERS] = {};
-    Pushed job, status, modal;
+    Pushed job, status, modal, atc;
     volatile bool due = false;
     SimpleShell::Registered shell_slot;
 };

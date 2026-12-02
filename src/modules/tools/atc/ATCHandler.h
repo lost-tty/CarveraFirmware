@@ -31,6 +31,7 @@ public:
 
     void on_module_loaded();
     void clamp_gcode(Gcode *);
+    void print_state(StreamOutput *stream) { sub_state("", stream); }
     void detect_gcode(Gcode *);
     void tool_gcode(Gcode *);
     void probe_laser_gcode(Gcode *);

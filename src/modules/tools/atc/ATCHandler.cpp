@@ -61,7 +61,9 @@ void ATCHandler::on_module_loaded()
     this->on_config_reload(this);
 
     this->register_params();
-    SimpleShell::add_command(shell_slot, "atc", &ATCHandler::shell, this, "atc [rack] - tool and clamp state, rack geometry");
+    SimpleShell::add_command(shell_slot, "atc", &ATCHandler::shell, this,
+                             "atc [rack] - tool and clamp state, rack geometry",
+                             SimpleShell::QUERY);
 }
 
 void ATCHandler::on_config_reload(void *argument)

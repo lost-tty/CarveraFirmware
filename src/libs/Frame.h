@@ -17,6 +17,7 @@ enum Type : uint8_t {
     LOAD_ERROR  = 0x85,  // list reply failed
     JOB         = 0x86,  // job status
     MODAL       = 0x87,  // modal state, as $G prints it
+    ATC         = 0x88,  // ATC tool and clamp state
     INFO        = 0x90,  // any other text, including "ok"
     // client -> firmware
     CTRL_SINGLE = 0xA1,  // one realtime byte: ? ! ~ ^X

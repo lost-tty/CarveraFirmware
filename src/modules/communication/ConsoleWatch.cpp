@@ -2,6 +2,7 @@
 
 #include "ConsoleServer.h"
 #include "Player.h"
+#include "ATCHandler.h"
 #include "libs/Kernel.h"
 #include "libs/Frame.h"
 #include "libs/StringStream.h"
@@ -45,7 +46,7 @@ bool ConsoleWatch::add(StreamOutput *stream)
 
     *slot = stream;
     TickType_t again = xTaskGetTickCount() - pdMS_TO_TICKS(AGAIN_MS);
-    job.at = status.at = modal.at = again;
+    job.at = status.at = modal.at = atc.at = again;
     due = true;
     push_timer.start();
     return true;
@@ -78,6 +79,10 @@ void ConsoleWatch::service()
     text.clear();
     simpleshell.print_state(&text);
     push(Frame::MODAL, modal, text.getOutput().data(), text.getOutput().size(), now);
+
+    text.clear();
+    atc_handler.print_state(&text);
+    push(Frame::ATC, atc, text.getOutput().data(), text.getOutput().size(), now);
 }
 
 void ConsoleWatch::push(uint8_t type, Pushed &last, const char *text, size_t len, TickType_t now)
