@@ -1,69 +1,22 @@
-// The job: its state, Start, Pause, Resume and Stop, stepping a line at a time, and the
-// program with the executing line marked by what the firmware says of it and the lines read
-// ahead dotted. While a macro runs, each frame that called it around the line it waits at,
-// the innermost one filling the rest. The buttons keep their places and are only greyed.
+// Program tab: live G-code and macro call-stack viewer with executing line, read-ahead
+// markers, breakpoints, jump-to-line, and Single Block stepping. Transport controls live
+// permanently in the HUD operator panel.
 import { h } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
-import { send, realtime } from '../api.js';
+import { send } from '../api.js';
 import { RUN, runOf, active } from '../run.js';
 import { pieces } from '../gcode.js';
-import { toolpath } from '../toolpath.js';
 import { programLines, refusedTimes, again } from '../programs.js';
 import { ask } from './dialog.js';
 import { openMenu } from './menu.js';
 
-const ROW = 20;
+const ROW = 18;
 
 const baseName = p => (p || '').split('/').pop();
 
-function clock(s) {
-  const t = Math.floor(s || 0);
-  const two = n => String(n).padStart(2, '0');
-  return `${two(Math.floor(t / 3600))}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`;
-}
-
-function word(r, j) {
-  switch (r) {
-  case RUN.NONE: return ['No job', 'dim'];
-  case RUN.READY: return ['Ready', ''];
-  case RUN.RUNNING: return ['Running', 'green'];
-  case RUN.HELD: return ['Paused', 'orange'];
-  case RUN.SUSPENDED: return ['Suspended', 'orange'];
-  case RUN.FINISHED: return ['Finished', 'green'];
-  case RUN.STOPPED: return [`Stopped at line ${j.line}`, 'orange'];
-  default: return [`Alarm at line ${j.line}`, 'red'];
-  }
-}
-
-// the view keeps the executing line in sight until scrolled by hand; Start and its button
-// turn that on again
+// the view keeps the executing line in sight until scrolled by hand; Follow turns it back on
 let following = true;
-
-function Controls({ r, stepping, offline }) {
-  const [showStep, setShowStep] = useState(false);
-  const b = (label, on, act, tip, cls) => h('button', { disabled: offline || !on, title: tip,
-                                                        class: cls, onClick: act }, label);
-  const may = r === RUN.READY || active(r);
-  const openStep = showStep || stepping;
-  return h('div', { class: 'controls' },
-    h('div', { class: 'four' },
-      b('Start', [RUN.READY, RUN.FINISHED, RUN.STOPPED, RUN.HALTED].includes(r), () => {
-        send('play');
-        following = true;
-      }, 'Start job', 'ctl green'),
-      b('Pause', r === RUN.RUNNING || r === RUN.HELD, () => send('suspend'), 'Suspend job'),
-      b('Resume', r === RUN.HELD || r === RUN.SUSPENDED,
-        () => (r === RUN.HELD ? realtime('~', 'Resume') : send('resume')), 'Resume job'),
-      b('Stop', active(r), () => ask('Stop job and abort?', () => send('abort'), 'Stop'),
-        'Abort job')),
-    openStep
-      ? h('div', { class: 'three' + (stepping ? ' stepping' : '') },
-          b('Step', may, () => send('step'), 'Next line (into sub)'),
-          b('Over', may, () => send('step over'), 'Next line (over sub)'),
-          b('Out', may, () => send('step out'), 'Finish current sub'))
-      : h('button', { class: 'step-toggle', onClick: () => setShowStep(true) }, 'Single-step'));
-}
 
 // A line: its marker (breakpoint / active), its number and its words.
 function Row({ n, text, here, ahead, caller, r, top, bp, sel, onSel, onBp }) {
@@ -97,24 +50,36 @@ function Waiting({ path }) {
   return h('p', { class: 'dim' }, `Loading ${baseName(path)}…`);
 }
 
-// A frame that called the one below it: its heading, and its line with four either side.
+// A caller frame in the call stack: collapsed to a 1-line clickable row by default,
+// expanding on click to show its arguments and a 5-line context window.
 function Caller({ path, more, line }) {
+  const [open, setOpen] = useState(false);
   const lines = programLines(path);
-  const around = 4;
+  const args = (more || '').trim();
+  const nArgs = args ? args.split(/\s+/).length : 0;
+  const callText = lines && lines[line - 1] ? lines[line - 1].trim() : '';
+  const around = 2;
   let rows = null;
-  if (lines) {
+  if (open && lines) {
     const to = Math.min(lines.length, Math.max(line + around, 2 * around + 1));
     const from = Math.max(1, to - 2 * around);
     rows = [];
     for (let n = from; n <= to; n++)
       rows.push(h(Row, { n, text: lines[n - 1], here: n === line, caller: true }));
   }
-  return h('div', { class: 'frame' },
-    h('div', { class: 'fhead' }, baseName(path), h('span', { class: 'dim' }, more)),
-    rows || h(Waiting, { path }));
+  return h('div', { class: 'frame',
+                    style: lines ? `--nw:${Math.max(2, String(lines.length).length)}ch` : '' },
+    h('div', { class: 'fhead', onClick: () => setOpen(v => !v) },
+      h('span', { class: 'fchev' }, open ? '▾' : '▸'),
+      h('span', { class: 'floc', title: path }, baseName(path), h('b', null, `:${line}`)),
+      !open && callText && h('span', { class: 'fcall' }, callText),
+      nArgs > 0 && h('span', { class: 'farg-pill', title: args }, `${nArgs} args`)),
+    open && args && h('div', { class: 'fargs' }, args),
+    open && h('div', { class: 'fbody' }, rows || h(Waiting, { path })));
 }
 
-function Program({ path, title, line, read, choosable, r, bps, selLine, offline }) {
+function Program({ path, name, macro, args, line, read, choosable, caller, r, bps, selLine,
+                   offline, stepping, showStep, onToggleStep }) {
   const lines = programLines(path);
   const box = useRef(null);
   const [view, setView] = useState({ top: 0, h: 400 });
@@ -148,12 +113,12 @@ function Program({ path, title, line, read, choosable, r, bps, selLine, offline 
   const rows = [];
   for (let i = first; i < last; i++) {
     const n = i + 1;
-    rows.push(h(Row, { n, text: lines[i], here: n === line, top: i * ROW, r,
+    rows.push(h(Row, { n, text: lines[i], here: n === line, caller, top: i * ROW, r,
                        ahead: active(r) && n > line && n <= read,
                        bp: choosable && bpSet.has(n), sel: choosable && selLine === n,
                        onSel, onBp }));
   }
-  const mayJump = choosable && !offline && (r === RUN.SUSPENDED || !active(r));
+  const mayJump = choosable && !offline && (r === RUN.READY || r === RUN.SUSPENDED);
   const menu = e => {
     const el = e.target.closest('.line');
     if (!el || !choosable) return;
@@ -169,17 +134,34 @@ function Program({ path, title, line, read, choosable, r, bps, selLine, offline 
       }, 'Set')]);
     if (items.length) openMenu(e, items);
   };
-  return h('div', { class: 'program' },
+  const mayStep = !offline && (r === RUN.READY || active(r));
+  const openStep = !caller && (showStep || stepping);
+  const argText = (args || '').trim();
+  return h('div', { class: 'program' + (caller ? ' main-open' : '') },
     h('div', { class: 'phdr' },
-      h('span', { class: choosable ? 'dim' : 'orange' }, title),
-      h('div', { class: 'row' },
+      h('div', { class: 'ptitle' },
+        macro && h('span', { class: 'mbadge' }, 'MACRO'),
+        h('span', { class: 'pname', title: path }, name)),
+      h('div', { class: 'pctl' },
+        !caller && h('button', { class: openStep ? 'on' : '', title: 'Single-block stepping controls',
+                                 onClick: onToggleStep }, 'Step'),
         choosable && bpSet.size > 0 && h('button', {
-          disabled: offline, onClick: () => send('break clear'),
-        }, `Clear BPs (${bpSet.size})`),
+          disabled: offline, title: 'Clear all breakpoints',
+          onClick: () => send('break clear'),
+        }, `BPs (${bpSet.size})`),
         h('button', { class: following ? 'on' : '', title: 'Follow active line',
                       onClick: () => { following = !following; redraw(n => n + 1); } },
           'Follow'))),
+    argText && h('div', { class: 'pargs', title: argText }, argText),
+    openStep && h('div', { class: 'step-row' + (stepping ? ' stepping' : '') },
+      h('button', { disabled: !mayStep, title: 'Next line (into sub)',
+                    onClick: () => send('step') }, 'Step'),
+      h('button', { disabled: !mayStep, title: 'Next line (over sub)',
+                    onClick: () => send('step over') }, 'Over'),
+      h('button', { disabled: !mayStep, title: 'Finish current sub',
+                    onClick: () => send('step out') }, 'Out')),
     h('div', { class: 'lines', ref: box, onWheel: byHand, onContextMenu: menu,
+               style: `--nw:${Math.max(2, String(lines.length).length)}ch`,
                onScroll: e => setView({ top: e.currentTarget.scrollTop,
                                         h: e.currentTarget.clientHeight }),
                onPointerDown: e => { if (e.offsetX > e.currentTarget.clientWidth) byHand(); } },
@@ -188,43 +170,32 @@ function Program({ path, title, line, read, choosable, r, bps, selLine, offline 
 
 export function Job() {
   const s = useStore();
+  const [showStep, setShowStep] = useState(false);
+  const toggleStep = () => setShowStep(v => !v);
   const j = s.job;
   const r = runOf(j);
-  const [w, cls] = word(r, j);
+  const offline = s.link !== 'up';
   const stack = j.stack || [];
-  let body = null;
-  if (!stack.length) {
-    if (j.known) body = h(Program, { path: j.path, title: baseName(j.path), line: j.line,
-                                     read: j.read, choosable: true, r, bps: j.bps,
-                                     selLine: s.selLine, offline: s.link !== 'up' });
-  } else {
-    const inner = stack[stack.length - 1];
-    body = [
-      j.known && h(Caller, { path: j.path, line: j.line,
-                             more: `line ${j.line}   ${s.percent || 0}%   ${clock(j.secs)}` }),
-      ...stack.slice(0, -1).map(f => h(Caller, { path: f.path, more: f.args, line: f.line })),
-      h(Program, { path: inner.path, line: inner.line, read: inner.line, choosable: false, r,
-                   title: `macro ${baseName(inner.path)}${inner.args ? '   ' + inner.args
-                                                                     : ''}` }),
-    ];
+  if (!j.known && !stack.length) {
+    return h('div', { class: 'job' }, h('p', { class: 'dim empty-prog' }, 'No program loaded.'));
   }
-  const tp = toolpath(j.known ? programLines(j.path) : null);
-  const bounds = tp && isFinite(tp.lo[0])
-    ? `X ${tp.lo[0].toFixed(1)}..${tp.hi[0].toFixed(1)}  Y ${tp.lo[1].toFixed(1)}..${tp.hi[1].toFixed(1)}  Z ${tp.lo[2].toFixed(1)}..${tp.hi[2].toFixed(1)}`
-    : null;
-  const percent = active(r) ? s.percent || 0 : r === RUN.FINISHED ? 100 : 0;
-  const eta = active(r) && percent >= 2 && j.secs > 0
-    ? clock(j.secs * (100 - percent) / percent) : null;
-  return h('div', { class: 'job' },
-    h('div', { class: 'row' },
-      h('span', { class: cls }, w),
-      j.known && h('span', null, baseName(j.path)),
-      j.known && active(r) && h('span', { class: 'dim' },
-        clock(j.secs) + (eta ? ` / -${eta}` : ''))),
-    bounds && h('div', { class: 'job-bounds' }, bounds),
-    j.known && h('div', { class: 'bar' },
-      h('div', { style: `width:${percent}%` }),
-      active(r) && h('span', null, `line ${j.line}   ${percent.toFixed(0)}%`)),
-    h(Controls, { r, stepping: j.stepping, offline: s.link !== 'up' }),
-    h('div', { class: 'frames' }, body));
+  const main = j.known && h(Program, {
+    key: 'main', path: j.path, name: baseName(j.path), line: j.line, read: j.read,
+    choosable: true, caller: stack.length > 0, r, bps: j.bps, selLine: s.selLine,
+    offline, stepping: j.stepping, showStep, onToggleStep: toggleStep,
+  });
+  let sub = null;
+  if (stack.length) {
+    const inner = stack[stack.length - 1];
+    const callers = stack.slice(0, -1).map((f, idx) =>
+      h(Caller, { key: idx, path: f.path, more: f.args, line: f.line }));
+    const pane = [
+      callers.length > 0 && h('div', { class: 'stack' }, callers),
+      h(Program, { key: 'sub', path: inner.path, name: baseName(inner.path), macro: true,
+                   args: inner.args, line: inner.line, read: inner.line, choosable: false, r,
+                   offline, stepping: j.stepping, showStep, onToggleStep: toggleStep }),
+    ];
+    sub = main ? h('div', { class: 'sub-pane' }, pane) : pane;
+  }
+  return h('div', { class: 'job' }, h('div', { class: 'frames' }, main, sub));
 }

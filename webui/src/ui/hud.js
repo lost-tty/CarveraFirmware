@@ -1,6 +1,6 @@
-// Operator HUD: machine state, safety controls (Hold, Resume, Unlock, E-STOP),
-// decoded alarm banner with recovery action, WPos-first DRO with per-axis zeroing,
-// live feed/spindle overrides, and tool/WCS/probe indicators.
+// Operator HUD: machine state, permanent CNC operator panel (Cycle Start, Feed Hold,
+// Suspend, Stop, E-STOP), decoded alarm banner with recovery action, WPos-first DRO with
+// inline editing and per-axis zeroing, live feed/spindle overrides, and modal chips.
 import { h } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
@@ -121,12 +121,16 @@ export function Hud() {
   const st = parseStatus(s.status || '');
   const halt = st.fields.H;
   const alarm = /^Alarm/.test(st.state) || !!halt;
-  const held = /^(Hold|Pause)/.test(st.state);
+  const held = /^Hold/.test(st.state);
+  const paused = /^Pause/.test(st.state);
   const offline = s.link !== 'up';
   const j = s.job;
   const jr = runOf(j);
-  const busy = offline || active(jr) || st.state === 'Home';
-  const droLocked = busy || alarm || held || /^(Run|Home|Jog)/.test(st.state);
+  const feedHeld = held || jr === RUN.HELD;
+  const suspended = paused || jr === RUN.SUSPENDED;
+  const running = /^(Run|Jog)/.test(st.state);
+  const moving = running || st.state === 'Home';
+  const droLocked = offline || active(jr) || alarm || feedHeld || suspended || moving;
   const rotary = (s.setup.mount || '') === 'rotary';
   const info = halt ? haltInfo(halt) : null;
   const inch = /\bG20\b/.test(s.modal || '');
@@ -147,13 +151,21 @@ export function Hud() {
 
   const jPct = active(jr) ? (s.percent || 0) : jr === RUN.FINISHED ? 100 : 0;
   const jWord = jr === RUN.RUNNING ? ['Running', 'green']
-              : jr === RUN.HELD ? ['Paused', 'orange']
+              : jr === RUN.HELD ? ['Held', 'orange']
               : jr === RUN.SUSPENDED ? ['Suspended', 'orange']
               : jr === RUN.FINISHED ? ['Finished', 'green']
               : jr === RUN.STOPPED ? ['Stopped', 'orange']
               : jr === RUN.HALTED ? ['Alarm', 'red']
               : jr === RUN.READY ? ['Ready', ''] : ['No job', 'dim'];
   const jName = j.known ? (j.path || '').split('/').pop() : '';
+  const canUnload = [RUN.READY, RUN.FINISHED, RUN.STOPPED, RUN.HALTED].includes(jr);
+  const startOn = !offline && !alarm && ((canUnload && !moving) || feedHeld || suspended);
+  const holdOn = !offline && !alarm && !feedHeld && !suspended && (jr === RUN.RUNNING || running);
+  const suspOn = !offline && !alarm && !suspended && (jr === RUN.RUNNING || jr === RUN.HELD);
+  const stopOn = !offline && (active(jr) || feedHeld || suspended || running ||
+                              (j.stack && j.stack.length > 0));
+  const onStart = () => (suspended ? send('resume')
+                       : feedHeld ? realtime('~', 'Cycle Start') : send('play'));
 
   return h('div', { class: 'hud' + (offline ? ' stale' : '') },
     h('div', { class: 'hud-top' },
@@ -163,10 +175,17 @@ export function Hud() {
       h('div', { class: 'hud-job' + (j.known ? ' on' : ''),
                  title: j.known ? j.path : '',
                  onClick: () => j.known && update(st => { st.ui.tab = 'job'; }, 'ui') },
-        jPct > 0 && h('div', { class: 'hud-jfill', style: `width:${jPct}%` }),
+        jPct > 0 && h('div', {
+          class: 'hud-jfill' + (jr === RUN.HELD || jr === RUN.SUSPENDED ? ' held' : ''),
+          style: `width:${jPct}%`,
+        }),
         h('span', { class: 'hud-jstate ' + jWord[1] }, jWord[0]),
         jName && h('span', { class: 'hud-jname' }, jName),
-        active(jr) && h('span', { class: 'hud-jpct' }, `${jPct.toFixed(0)}%`)),
+        active(jr) && h('span', { class: 'hud-jpct' }, `${jPct.toFixed(0)}%`),
+        canUnload && h('button', {
+          class: 'pill-x', disabled: offline, title: 'Unload job (job unload)',
+          onClick: e => { e.stopPropagation(); send('job unload'); },
+        }, '×')),
       alarm && !info &&
         h('button', { class: 'ctl orange', disabled: offline, title: 'Unlock alarm ($X)',
                       onClick: () => send('$X') }, 'Unlock'),
@@ -178,14 +197,6 @@ export function Hud() {
       info.action === 'unlock' && h('button', { disabled: offline, onClick: () => send('$X') }, 'Unlock'),
       info.action === 'home' && h('button', { disabled: offline, onClick: () => send('$H') }, 'Home')),
 
-    h('div', { class: 'hud-grid' },
-      h(Dro, { st, locked: droLocked, rotary, wcs, unit: inch ? 'in' : 'mm' }),
-      h('div', { class: 'ov-box' },
-        st.fields.F && h(OverrideRow, { label: 'Feed', val: fv, unit: feedUnit, mcode: 'M220',
-                                        min: 10, disabled: offline }),
-        st.fields.S && h(OverrideRow, { label: 'Spindle', val: sv, unit: 'rpm', mcode: 'M223',
-                                        min: 50, disabled: offline, lamp: spindleLamp }))),
-
     (wcs || inch || tParts[0] || wp || al || held) && h('div', { class: 'hud-chips' },
       wcs && h('span', { class: 'tag g' }, wcs),
       inch && h('span', { class: 'tag g', title: 'Inch mode (G20)' }, 'G20'),
@@ -195,13 +206,33 @@ export function Hud() {
       al && h('span', { class: 'tag g', title: 'Auto-leveling active' }, `AL ${al}`),
       held && h('span', { class: 'tag m' }, 'Held')),
 
-    h('div', { class: 'hud-keys' },
-      h('button', { class: 'tkey', disabled: busy || alarm || held, title: 'Clearance position (G28)',
-                    onClick: () => send('G28') }, 'Safety'),
-      h('button', { class: 'tkey', disabled: busy || alarm || held, title: 'Work X0 Y0 (M496.2)',
-                    onClick: () => send('M496.2') }, 'Go XY0'),
-      h('button', { class: 'tkey hold', disabled: offline, title: 'Feed hold (!)',
-                    onClick: () => realtime('!', 'Feed hold') }, 'Hold'),
-      h('button', { class: 'tkey resume', disabled: offline, title: 'Cycle resume (~)',
-                    onClick: () => realtime('~', 'Resume') }, 'Resume')));
+    h('div', { class: 'hud-grid' },
+      h(Dro, { st, locked: droLocked, rotary, wcs, unit: inch ? 'in' : 'mm' }),
+      h('div', { class: 'ov-box' },
+        st.fields.F && h(OverrideRow, { label: 'Feed', val: fv, unit: feedUnit, mcode: 'M220',
+                                        min: 10, disabled: offline }),
+        st.fields.S && h(OverrideRow, { label: 'Spindle', val: sv, unit: 'rpm', mcode: 'M223',
+                                        min: 50, disabled: offline, lamp: spindleLamp }))),
+
+    h('div', { class: 'op-panel' },
+      h('button', {
+        class: 'op-start', disabled: !startOn, onClick: onStart,
+        title: suspended ? 'Resume suspended job (resume)'
+             : feedHeld ? 'Resume feed hold (~)' : 'Start program (play)',
+      }, 'Cycle Start'),
+      h('button', {
+        class: 'op-hold', disabled: !holdOn,
+        title: 'Instant feed hold (!)',
+        onClick: () => realtime('!', 'Feed hold'),
+      }, 'Feed Hold'),
+      h('button', {
+        class: 'op-susp', disabled: !suspOn,
+        title: 'Safe suspend: retract Z & spindle off (suspend)',
+        onClick: () => send('suspend'),
+      }, 'Suspend'),
+      h('button', {
+        class: 'op-stop', disabled: !stopOn,
+        title: 'Abort running program or motion (abort)',
+        onClick: () => send('abort'),
+      }, 'Stop')));
 }

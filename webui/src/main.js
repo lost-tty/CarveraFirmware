@@ -20,7 +20,7 @@ const icon = d => h('svg', { viewBox: '0 0 24 24' }, h('path', { d }));
 const TABS = [
   { name: 'jog', label: 'Control', draw: Jog,
     icon: 'M12 2l3 4h-2v5h5V9l4 3-4 3v-2h-5v5h2l-3 4-3-4h2v-5H6v2l-4-3 4-3v2h5V6H9z' },
-  { name: 'job', label: 'Job', draw: Job,
+  { name: 'job', label: 'Program', draw: Job,
     icon: 'M6 2h9l5 5v15H6zm8 1v5h5M10 10v8l6-4z' },
   { name: 'files', label: 'Files', draw: Files,
     icon: 'M2 5h7l2 2h11v13H2z' },
