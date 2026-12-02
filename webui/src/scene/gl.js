@@ -16,7 +16,7 @@ const FS = `precision mediump float; varying vec4 vc; void main() { gl_FragColor
 export const COLOURS = {
   mdf: [0.19, 0.20, 0.24, 1], hole: [0.10, 0.11, 0.13, 1], anchor: [0.62, 0.52, 0.28, 1],
   frame: [0.26, 0.28, 0.33, 1], metal: [0.48, 0.52, 0.60, 1], head: [0.76, 0.78, 0.84, 1],
-  tool: [0.88, 0.89, 0.91, 1], stock: [0.27, 0.25, 0.22, 1],
+  tool: [0.88, 0.89, 0.91, 1], stock: [0.36, 0.32, 0.26, 0.38],
 };
 
 // solids as triangles: x y z, normal, rgba per vertex
@@ -164,9 +164,10 @@ export function renderer(canvas) {
         attrib(p, 'c', 4, 7, 3);
       }
       if (d.depth === false) gl.disable(gl.DEPTH_TEST);
-      if (!d.b.mesh) gl.depthMask(false);
+      const noMask = !d.b.mesh || d.depthWrite === false;
+      if (noMask) gl.depthMask(false);
       gl.drawArrays(d.b.mesh ? gl.TRIANGLES : gl.LINES, 0, d.b.count);
-      if (!d.b.mesh) gl.depthMask(true);
+      if (noMask) gl.depthMask(true);
       gl.enable(gl.DEPTH_TEST);
     }
   };

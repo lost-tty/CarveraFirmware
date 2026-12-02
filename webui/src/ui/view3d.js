@@ -4,7 +4,7 @@
 import { h } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
-import { parseStatus, nums, activeWcs } from '../parse.js';
+import { parseStatus, nums, activeWcs, parseDiag } from '../parse.js';
 import { send } from '../api.js';
 import { runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
@@ -14,11 +14,53 @@ import { setup, rack, blockPlaced, heldTool, angleA } from '../setup.js';
 import { renderer, solids, wireframe } from '../scene/gl.js';
 import { matrices, ray, screen } from '../scene/math.js';
 import { openMenu } from './menu.js';
+import { ask } from './dialog.js';
+import { levelBuffers, parseLevel, previewGrid } from './levelgrid.js';
 
 const ISO = { yaw: -35, pitch: 35 };
 const CUT = [0.25, 0.72, 1.0, 1.0], RAPID = [0.75, 0.78, 0.85, 0.30];
 const DONE = [0.22, 0.92, 0.52, 1.0], SEL = [1.0, 0.35, 0.85, 1.0];
 const LINE_NOW = [1.0, 0.90, 0.20, 1.0];
+const DROP = [0.22, 0.88, 0.78, 0.65], HOVER = [1.0, 0.68, 0.25, 0.85];
+const BND_OK = [0.36, 0.58, 0.90], BND_WARN = [0.90, 0.43, 0.36];
+const EMPTY = new Float32Array(0);
+const AUX = [
+  ['Vac', 'V', 'M801', 'M802', 'Vacuum (M801/M802)'],
+  ['Air', 'R', 'M7', 'M9', 'Air assist (M7/M9)'],
+  ['Light', 'G', 'M821', 'M822', 'Light (M821/M822)'],
+];
+
+function boundsBuffers(lo, hi, warn) {
+  const c = warn ? BND_WARN : BND_OK;
+  const [x0, y0, z0] = lo, [x1, y1, z1] = hi;
+  const fill = solids([{ kind: 'box', min: lo, max: hi, colour: [...c, 0.14] }]);
+  const ec = [...c, 0.85], e = [];
+  const seg = (a, b) => e.push(a[0], a[1], a[2], ...ec, b[0], b[1], b[2], ...ec);
+  const p = [
+    [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+    [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
+  ];
+  for (let i = 0; i < 4; i++) {
+    seg(p[i], p[(i + 1) % 4]);
+    seg(p[i + 4], p[(i + 1) % 4 + 4]);
+    seg(p[i], p[i + 4]);
+  }
+  return [fill, new Float32Array(e)];
+}
+
+function crossLines(x, y, z, r, gap, c, dropFrom) {
+  const out = [
+    x - r, y, z, ...c, x - gap, y, z, ...c,
+    x + gap, y, z, ...c, x + r, y, z, ...c,
+    x, y - r, z, ...c, x, y - gap, z, ...c,
+    x, y + gap, z, ...c, x, y + r, z, ...c,
+  ];
+  if (dropFrom != null && dropFrom > z + 0.3) {
+    out.push(x, y, dropFrom, c[0], c[1], c[2], c[3] * 0.55,
+             x, y, z, c[0], c[1], c[2], c[3] * 0.85);
+  }
+  return new Float32Array(out);
+}
 
 // the head: spindle body over the nose and collet below it, built about the nose
 const HEAD = [
@@ -102,9 +144,32 @@ export function View3d() {
   const tool = heldTool(), a = angleA();
   const tp = toolpath(s.job.known ? programLines(s.job.path) : null);
   const st = parseStatus(s.status || '');
-  const m = nums(st.fields.MPos), w = nums(st.fields.WPos);
-  const known = m.length >= 3 && w.length >= 3;
-  const busy = s.link !== 'up' || active(runOf(s.job)) || /^(Run|Home)/.test(st.state);
+  const alVal = st.fields.O || '';
+  useEffect(() => {
+    if (s.link !== 'up') return;
+    let dead = false;
+    fetch('/cmd/level').then(res => (res.ok ? res.text() : ''))
+      .then(t => { if (!dead) update(st => {
+        st.level = parseLevel(t);
+        if (alVal) st.alPreview = false;
+      }, 'level'); })
+      .catch(() => {});
+    return () => { dead = true; };
+  }, [alVal, s.link, s.levelTick]);
+  const inch = /\bG20\b/.test(s.modal || '');
+  const uScale = inch ? 25.4 : 1;
+  const fmtU = mm => (mm / uScale).toFixed(inch ? 4 : 3);
+  const mRaw = nums(st.fields.MPos), wRaw = nums(st.fields.WPos);
+  const known = mRaw.length >= 3 && wRaw.length >= 3;
+  const m = known ? mRaw.slice(0, 3).map(v => v * uScale) : [];
+  const w = known ? wRaw.slice(0, 3).map(v => v * uScale) : [];
+  const offline = s.link !== 'up';
+  const busy = offline || active(runOf(s.job)) || st.state === 'Home';
+  const diag = parseDiag(s.diag);
+  const toggleAux = (onCmd, offCmd, cur) => {
+    send(cur ? offCmd : onCmd);
+    setTimeout(() => send('diagnose', true), 150);
+  };
   const wcs = activeWcs(s.modal);
   const L = tool.len;
   const nose = known ? [m[0], m[1], m[2]] : null;
@@ -120,26 +185,23 @@ export function View3d() {
   }, []);
 
   const r = gl.current, b = bufs.current;
-  if (r && !b.scene) {
-    const empty = new Float32Array(0);
-    b.scene = r.buffer(solids(parts), true);
-    b.wire = r.buffer(wireframe(parts), false);
-    b.sceneKey = key;
-    b.tool = r.buffer(empty, true);
-    b.turning = r.buffer(empty, true);
-    b.mark = r.buffer(empty, false);
-    b.head = r.buffer(solids(HEAD), true);
-    b.rapids = r.buffer(empty, false);
-    b.cuts = r.buffer(empty, false);
-    b.done = r.buffer(empty, false);
-    b.sel = r.buffer(empty, false);
-    b.here = r.buffer(empty, false);
-  }
-  if (r && b.sceneKey !== key) {
-    r.set(b.scene, solids(parts));
+  const setScene = () => {
+    r.set(b.scene, solids(parts.filter(p => p.colour !== 'stock')));
+    r.set(b.stock, solids(parts.filter(p => p.colour === 'stock')));
     r.set(b.wire, wireframe(parts));
     b.sceneKey = key;
+  };
+  if (r && !b.scene) {
+    b.scene = r.buffer(EMPTY, true);
+    b.stock = r.buffer(EMPTY, true);
+    b.wire = r.buffer(EMPTY, false);
+    b.head = r.buffer(solids(HEAD), true);
+    for (const k of ['tool', 'turning', 'lvlMesh', 'bndMesh']) b[k] = r.buffer(EMPTY, true);
+    for (const k of ['mark', 'rapids', 'cuts', 'done', 'sel', 'here', 'lvlLine', 'drop', 'hover', 'bndLine'])
+      b[k] = r.buffer(EMPTY, false);
+    setScene();
   }
+  if (r && b.sceneKey !== key) setScene();
   const toolKey = `${tool.len} ${tool.dia}`;
   if (r && b.toolKey !== toolKey) {
     r.set(b.tool, tool.len > 0 ? solids([{ kind: 'cyl', at: [0, 0, -tool.len],
@@ -186,9 +248,58 @@ export function View3d() {
     b.selLine = s.selLine;
   }
 
-  const mx = matrices(viewCam, size.w, size.h);
+  const stockTopZ = hold.mount !== 'rotary' && hold.blockOn ? BED_Z + block.z + block.h : null;
+  const lvlZ = (stockTopZ != null ? stockTopZ : BED_Z) + 0.15;
+  const al = s.ui.al;
+  const showPrev = !alVal && known && s.alPreview;
+  const lvlMode = alVal && s.level ? 'active' : showPrev ? 'preview' : s.level ? 'paused' : '';
+  const lvlKey = lvlMode === 'preview'
+    ? `p ${al.x} ${al.y} ${al.w} ${al.d} ${al.nx} ${al.ny} ${offset[0].toFixed(2)} ${offset[1].toFixed(2)} ${lvlZ}`
+    : lvlMode
+      ? `${lvlMode} ${s.level.nx} ${s.level.ny} ${s.level.delta} ${lvlZ}`
+      : '';
+  if (r && (b.lvlRef !== s.level || b.lvlKey !== lvlKey)) {
+    const g = lvlMode === 'preview' ? previewGrid(al, offset) : (lvlMode ? s.level : null);
+    const [lm, ll] = levelBuffers(g, lvlZ, lvlMode || 'active');
+    r.set(b.lvlMesh, lm);
+    r.set(b.lvlLine, ll);
+    b.lvlRef = s.level;
+    b.lvlKey = lvlKey;
+  }
 
-  useLayoutEffect(() => {
+  const dropHit = mode === '3d' && tip
+    ? pick({ origin: [tip[0], tip[1], 1000], dir: [0, 0, -1] }, parts) : null;
+  const dropZ = dropHit ? dropHit[2] : BED_Z;
+  const dropKey = mode === '3d' && tip
+    ? `${tip[0].toFixed(2)} ${tip[1].toFixed(2)} ${tip[2].toFixed(2)} ${dropZ.toFixed(2)}`
+    : '';
+  if (r && b.dropKey !== dropKey) {
+    r.set(b.drop, dropKey ? crossLines(tip[0], tip[1], dropZ + 0.15, 6, 1.5, DROP, tip[2]) : EMPTY);
+    b.dropKey = dropKey;
+  }
+  if (r && mode !== '3d' && b.hoverOn) {
+    r.set(b.hover, EMPTY);
+    b.hoverOn = false;
+  }
+
+  const showBounds = !!s.ui.bounds;
+  const hasBounds = tp && isFinite(tp.lo[0]);
+  const bx0 = hasBounds ? tp.lo[0] + offset[0] : 0, bx1 = hasBounds ? tp.hi[0] + offset[0] : 0;
+  const by0 = hasBounds ? tp.lo[1] + offset[1] : 0, by1 = hasBounds ? tp.hi[1] + offset[1] : 0;
+  const px0 = at.anchor1_x + PLATE.x, py0 = at.anchor1_y + PLATE.y;
+  const outOfBed = known && hasBounds && (bx0 < px0 || bx1 > px0 + PLATE.w ||
+                                          by0 < py0 || by1 > py0 + PLATE.d);
+  const bndKey = showBounds && hasBounds
+    ? `${tp.lo.join(',')} ${tp.hi.join(',')} ${outOfBed ? 1 : 0}` : '';
+  if (r && b.bndKey !== bndKey) {
+    const [bm, bl] = bndKey ? boundsBuffers(tp.lo, tp.hi, outOfBed) : [EMPTY, EMPTY];
+    r.set(b.bndMesh, bm);
+    r.set(b.bndLine, bl);
+    b.bndKey = bndKey;
+  }
+
+  const mx = matrices(viewCam, size.w, size.h);
+  const drawFrame = () => {
     if (!r) return;
     const dpr = devicePixelRatio || 1, cv = canvas.current;
     const pw = Math.round(size.w * dpr), ph = Math.round(size.h * dpr);
@@ -200,15 +311,41 @@ export function View3d() {
     const draws = [
       ...(mode === '3d' ? [{ b: b.scene }, { b: b.turning }, { b: b.mark }]
                         : [{ b: b.wire, depth: false }]),
+      { b: b.lvlMesh, depth: pathDepth },
+      { b: b.lvlLine, depth: pathDepth },
       { b: b.rapids, off: offset, depth: pathDepth },
       { b: b.cuts, off: offset, depth: pathDepth },
       { b: b.done, off: offset, depth: pathDepth },
       { b: b.sel, off: offset, depth: false },
       { b: b.here, off: offset, depth: false },
     ];
+    if (showBounds && hasBounds) {
+      if (mode === '3d') draws.push({ b: b.bndMesh, off: offset, depth: true, depthWrite: false });
+      draws.push({ b: b.bndLine, off: offset, depth: pathDepth });
+    }
+    if (mode === '3d') {
+      draws.push({ b: b.stock, depth: true, depthWrite: false });
+      if (tip) draws.push({ b: b.drop, depth: true });
+      if (b.hoverOn) draws.push({ b: b.hover, depth: true });
+    }
     if (nose && mode === '3d') draws.push({ b: b.head, off: nose }, { b: b.tool, off: nose });
     r.frame(mx.mvp, cv.width, cv.height, draws);
-  });
+  };
+
+  useLayoutEffect(drawFrame);
+
+  const setHover = hit => {
+    if (!r) return;
+    if (!hit) {
+      if (!b.hoverOn) return;
+      r.set(b.hover, new Float32Array(0));
+      b.hoverOn = false;
+    } else {
+      r.set(b.hover, crossLines(hit[0], hit[1], hit[2] + 0.15, 5, 1.2, HOVER, null));
+      b.hoverOn = true;
+    }
+    drawFrame();
+  };
 
   const local = e => {
     const rc = canvas.current.getBoundingClientRect();
@@ -220,9 +357,15 @@ export function View3d() {
   };
   const move = e => {
     const d = drag.current;
-    if (!d) return;
+    if (!d) {
+      if (mode === '3d' && !busy) {
+        const [px, py] = local(e);
+        setHover(pick(ray(mx, px, py, size.w, size.h), parts));
+      }
+      return;
+    }
     const p = local(e), dx = p[0] - d.p[0], dy = p[1] - d.p[1];
-    if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+    if (Math.abs(dx) + Math.abs(dy) > 3) { d.moved = true; setHover(null); }
     if (!d.moved) return;
     d.p = p;
     if (d.pan) {
@@ -241,15 +384,23 @@ export function View3d() {
     const [px, py] = local(e);
     const hit = pick(ray(matrices(viewCam, size.w, size.h), px, py, size.w, size.h), parts);
     if (!hit) return;
-    const here = `X${hit[0].toFixed(3)} Y${hit[1].toFixed(3)}`;
-    const wx = hit[0] - offset[0], wy = hit[1] - offset[1];
-    const probe = `o<z_probe> call [${wx.toFixed(3)}] [${wy.toFixed(3)}]`;
+    const here = `X${fmtU(hit[0])} Y${fmtU(hit[1])}`;
+    const wxMm = hit[0] - offset[0], wyMm = hit[1] - offset[1];
+    // o<z_probe> switches to G21 internally, so its args are always mm
+    const probe = `o<z_probe> call [${wxMm.toFixed(3)}] [${wyMm.toFixed(3)}]`;
+    const clearZ = inch ? 'G53 G0 Z[#<_clearance_z> / 25.4]' : 'G53 G0 Z#<_clearance_z>';
+    const doProbe = () => (tool.n === 0 ? send(probe)
+      : ask('Probe Z with current tool?', () => send(probe), 'Probe'));
     openMenu(e, [
-      ['Go here', true, () => { send('G53 G0 Z#<_clearance_z>'); send('G53 G0 ' + here); }],
+      ['Go here', true, () => { send(clearZ); send('G53 G0 ' + here); }],
       ['Set XY0 here', true, () => send('G10 L2 P0 ' + here)],
-      ['Fetch T0 & Probe Z', known, () => { send('M6 T0'); send(probe); }],
-      ['Probe Z here', known, () => send(probe)],
-    ]);
+      ['Fetch T0 & Probe Z', known, () => send(`M495 X${wxMm.toFixed(3)} Y${wyMm.toFixed(3)} O0 F0`)],
+      ['Probe Z here', known, doProbe],
+    ], {
+      hit,
+      title: known ? `X ${(wxMm / uScale).toFixed(inch ? 3 : 2)}  Y ${(wyMm / uScale).toFixed(inch ? 3 : 2)}`
+                   : `MX ${(hit[0] / uScale).toFixed(inch ? 3 : 2)}  MY ${(hit[1] / uScale).toFixed(inch ? 3 : 2)}`,
+    });
   };
   const wheel = e => {
     e.preventDefault();
@@ -284,16 +435,19 @@ export function View3d() {
     return fitBed();
   };
 
-  // Job bounds & out-of-bed check (only when machine position is known)
-  const hasBounds = tp && isFinite(tp.lo[0]);
-  const bx0 = hasBounds ? tp.lo[0] + offset[0] : 0, bx1 = hasBounds ? tp.hi[0] + offset[0] : 0;
-  const by0 = hasBounds ? tp.lo[1] + offset[1] : 0, by1 = hasBounds ? tp.hi[1] + offset[1] : 0;
-  const px0 = at.anchor1_x + PLATE.x, py0 = at.anchor1_y + PLATE.y;
-  const outOfBed = known && hasBounds && (bx0 < px0 || bx1 > px0 + PLATE.w ||
-                                          by0 < py0 || by1 > py0 + PLATE.d);
-
-  const wcsAt = known ? screen(mx, [offset[0], offset[1], BED_Z], size.w, size.h) : null;
+  const wcsAt = known ? screen(mx, [offset[0], offset[1], offset[2]], size.w, size.h) : null;
+  let wcsTf = '';
+  if (wcsAt && mode === '3d') {
+    const px = screen(mx, [offset[0] + 10, offset[1], offset[2]], size.w, size.h);
+    const py = screen(mx, [offset[0], offset[1] + 10, offset[2]], size.w, size.h);
+    const k = Math.max(1e-6, Math.hypot(px[0] - wcsAt[0], px[1] - wcsAt[1]),
+                             Math.hypot(py[0] - wcsAt[0], py[1] - wcsAt[1])) / 1.35;
+    const a = (px[0] - wcsAt[0]) / k, b1 = (px[1] - wcsAt[1]) / k;
+    const c = (py[0] - wcsAt[0]) / k, d1 = (py[1] - wcsAt[1]) / k;
+    wcsTf = `transform:matrix(${a.toFixed(4)},${b1.toFixed(4)},${c.toFixed(4)},${d1.toFixed(4)},0,0)`;
+  }
   const headAt = tip ? screen(mx, tip, size.w, size.h) : null;
+  const pickAt = s.menu && s.menu.hit ? screen(mx, s.menu.hit, size.w, size.h) : null;
   const headCls = /^(Run|Home)/.test(st.state) ? 'run'
                 : /^Alarm/.test(st.state) ? 'alarm'
                 : /^(Hold|Pause)/.test(st.state) ? 'hold' : 'idle';
@@ -301,11 +455,32 @@ export function View3d() {
   // Z depth gauge (machine Z from 5 down to BED_Z - 5)
   const zMin = BED_Z - 5, zMax = 5;
   const zPct = z => Math.max(0, Math.min(100, ((zMax - z) / (zMax - zMin)) * 100));
-  const stockTopZ = hold.mount !== 'rotary' && hold.blockOn ? BED_Z + block.z + block.h : null;
+  const pickZ = s.menu && s.menu.pickZ != null ? s.menu.pickZ : null;
+  const onZClick = e => {
+    if (e.button !== 0 || busy || !known) return;
+    e.stopPropagation();
+    const rc = e.currentTarget.getBoundingClientRect();
+    const f = Math.max(0, Math.min(1, (e.clientY - rc.top) / Math.max(1, rc.height)));
+    const mz = Math.max(BED_Z, Math.min(0, zMax - f * (zMax - zMin)));
+    const wz = mz - offset[2];
+    const items = [
+      ['Set Z0 here', true, () => send(`G10 L2 P0 Z${fmtU(mz + L)}`)],
+      ['Go to Z here', true, () => send(`G53 G0 Z${fmtU(Math.min(0, mz + L))}`)],
+    ];
+    if (stockTopZ != null) {
+      items.push(['Set Z0 at stock top', true, () => send(`G10 L2 P0 Z${fmtU(stockTopZ + L)}`)]);
+    }
+    items.push(['Set Z0 at current tip', true, () => send('G10 L20 P0 Z0')]);
+    openMenu(e, items, {
+      pickZ: mz,
+      title: `Z ${(wz / uScale).toFixed(inch ? 3 : 2)}  (MZ ${(mz / uScale).toFixed(inch ? 3 : 2)})`,
+    });
+  };
 
   return h('div', { class: 'view3d', ref: wrap },
     h('canvas', { ref: canvas, style: `width:${size.w}px;height:${size.h}px`,
-                  onPointerDown: down, onPointerMove: move, onPointerUp: up, onWheel: wheel,
+                  onPointerDown: down, onPointerMove: move, onPointerUp: up,
+                  onPointerLeave: () => setHover(null), onWheel: wheel,
                   onContextMenu: e => e.preventDefault() }),
 
     h('div', { class: 'view-bar' },
@@ -315,23 +490,37 @@ export function View3d() {
       mode === '3d' && h('button', { onClick: () => setCam({ ...cam, ...ISO }) }, 'Iso'),
       h('button', { onClick: fitSmart, title: 'Fit job or stock' }, 'Fit'),
       h('button', { onClick: fitBed, title: 'Fit machine bed' }, 'Bed'),
-      hasBounds && h('span', { class: 'bounds-pill' + (outOfBed ? ' warn' : '') },
-        `${(bx1 - bx0).toFixed(1)}×${(by1 - by0).toFixed(1)} mm` + (outOfBed ? ' Out of bed' : ''))),
+      hasBounds && h('button', {
+        class: 'bounds-pill' + (showBounds ? ' on' : '') + (outOfBed ? ' warn' : ''),
+        title: `Toggle bounds box — X ${tp.lo[0].toFixed(1)}..${tp.hi[0].toFixed(1)}  Y ${tp.lo[1].toFixed(1)}..${tp.hi[1].toFixed(1)}  Z ${tp.lo[2].toFixed(1)}..${tp.hi[2].toFixed(1)} mm`,
+        onClick: () => update(st => { st.ui.bounds = !st.ui.bounds; }, 'ui'),
+      }, `${(bx1 - bx0).toFixed(1)}×${(by1 - by0).toFixed(1)}×${(tp.hi[2] - tp.lo[2]).toFixed(1)} mm` +
+         (outOfBed ? ' Out of bed' : '')),
+      h('div', { class: 'view-seg view-aux' },
+        AUX.map(([lab, key, onCmd, offCmd, tip]) => {
+          const on = !!(diag[key] && diag[key].startsWith('1'));
+          return h('button', { class: on ? 'on' : '', disabled: offline, title: tip,
+                               onClick: () => toggleAux(onCmd, offCmd, on) }, lab);
+        }))),
 
     wcsAt && h('div', { class: 'wcs-pin', style: `left:${wcsAt[0].toFixed(1)}px;top:${wcsAt[1].toFixed(1)}px` },
-      h('span', { class: 'wcs-cross' }),
+      h('span', { class: 'wcs-cross', style: wcsTf }),
       h('span', { class: 'wcs-lbl' }, wcs || 'W0')),
     headAt && h('div', { class: 'head-pin ' + headCls,
                          style: `left:${headAt[0].toFixed(1)}px;top:${headAt[1].toFixed(1)}px` },
       mode === '2d' && h('span', { class: 'head-ret' }),
-      h('span', { class: 'head-tag' }, `Z ${w[2].toFixed(1)}${tool.n >= 0 ? ' T' + tool.n : ''}`)),
+      h('span', { class: 'head-tag' }, `Z ${wRaw[2].toFixed(inch ? 2 : 1)}${tool.n >= 0 ? ' T' + tool.n : ''}`)),
+    pickAt && h('div', { class: 'pick-pin',
+                         style: `left:${pickAt[0].toFixed(1)}px;top:${pickAt[1].toFixed(1)}px` },
+      h('span', { class: 'pick-cross' })),
 
-    h('div', { class: 'zgauge', title: 'Spindle Z height (machine coords; teal = work Z0)' },
+    h('div', { class: 'zgauge', title: 'Click Z bar to set Z0 or move Z (teal = work Z0)' },
       h('span', { class: 'z-cap' }, 'Z0'),
-      h('div', { class: 'z-track' },
+      h('div', { class: 'z-track' + (!busy && known ? ' click' : ''), onPointerDown: onZClick },
         stockTopZ != null && h('div', { class: 'z-stock', style: `top:${zPct(stockTopZ)}%;bottom:${100 - zPct(BED_Z)}%` }),
         h('div', { class: 'z-bed', style: `top:${zPct(BED_Z)}%` }),
         known && h('div', { class: 'z-w0', style: `top:${zPct(offset[2])}%` }),
+        pickZ != null && h('div', { class: 'z-pick', style: `top:${zPct(pickZ)}%` }),
         known && h('div', { class: 'z-nose', style: `top:${zPct(m[2])}%` }),
         tip && tool.len > 0 && h('div', { class: 'z-tip ' + headCls, style: `top:${zPct(tip[2])}%` })),
       h('span', { class: 'z-cap' }, 'Bed')),
