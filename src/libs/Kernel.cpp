@@ -169,22 +169,22 @@ void Kernel::init()
 uint8_t Kernel::get_state()
 {
     bool homing = endstops.is_homing();
-    if (sleeping) {
-    	return SLEEP;
-    } else if (program.suspended()) {
-    	return SUSPEND;
-    } else if(machine_task.is_halted()) {
-    	return ALARM;
+    if (machine_task.is_halted()) {
+        return ALARM;
+    } else if (sleeping) {
+        return SLEEP;
     } else if (homing) {
-    	return HOME;
+        return HOME;
     } else if (feed_hold) {
-    	return HOLD;
+        return HOLD;
     } else if (machine_task.is_jogging()) {
-    	return JOG;
+        return JOG;
+    } else if (program.suspended()) {
+        return SUSPEND;
     } else if (THECONVEYOR.is_idle() && !program.busy()) {
-    	return IDLE;
+        return IDLE;
     } else {
-    	return RUN;
+        return RUN;
     }
 }
 
