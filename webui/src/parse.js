@@ -127,3 +127,24 @@ export function parseDiag(text) {
   }
   return out;
 }
+
+// DRO inline coordinate expression: plain number (-3.175), leading / or * (/2, *2), or a op b
+export function evalDro(text, base) {
+  const s = (text || '').trim();
+  if (!s) return NaN;
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(s)) return parseFloat(s);
+  let m = s.match(/^([*/])\s*([+-]?(?:\d+\.?\d*|\.\d+))$/);
+  if (m) {
+    const rhs = parseFloat(m[2]);
+    return m[1] === '/' ? (rhs === 0 ? NaN : base / rhs) : base * rhs;
+  }
+  m = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*([+\-*/])\s*([+-]?(?:\d+\.?\d*|\.\d+))$/);
+  if (m) {
+    const a = parseFloat(m[1]), b = parseFloat(m[3]);
+    if (m[2] === '+') return a + b;
+    if (m[2] === '-') return a - b;
+    if (m[2] === '*') return a * b;
+    return b === 0 ? NaN : a / b;
+  }
+  return NaN;
+}

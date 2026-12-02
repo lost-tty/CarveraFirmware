@@ -50,6 +50,9 @@ function dispatchEvent(type, d) {
     }, 'status');
   } else if (type === 'modal') {
     update(s => { s.modal = d; }, 'modal');
+  } else if (type === 'atc') {
+    const m = d.match(/\bclamp\s+(clamped|loosed|unhomed)\b/);
+    if (m) update(s => { s.clamp = m[1]; });
   } else if (type === 'job') {
     heads(d);
   } else if (type === 'info') {
@@ -59,7 +62,6 @@ function dispatchEvent(type, d) {
     }
   } else if (type === 'diag') {
     update(s => { s.diag = d; });
-    log(d);
   }
 }
 
@@ -123,7 +125,7 @@ export function realtime(ch, words) {
 
 // The machine's files under /fs by their own paths ("/sd/gcodes/part.nc", "/macros/"): a
 // file's text, a folder's entries, one written, one removed. 409: the file is being played.
-const fs = path => '/fs' + encodeURI(path);
+const fs = path => '/fs' + path.split('/').map(encodeURIComponent).join('/');
 
 async function asked(r, want) {
   if (r.status === want) return r;

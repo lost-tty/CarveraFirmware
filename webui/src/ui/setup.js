@@ -10,9 +10,10 @@ import { MOUNTS, setup, setSetup, rack, anchorCorner } from '../setup.js';
 
 const LABEL = { none: 'None', anchor1: 'Anchor 1', anchor2: 'Anchor 2', rotary: '4th axis' };
 
+import { NumInput } from './num.js';
+
 function Num({ value, onChange, step = 0.1, disabled }) {
-  return h('input', { class: 'num', type: 'number', step, value, disabled,
-                      onChange: e => onChange(parseFloat(e.target.value) || 0) });
+  return h(NumInput, { step, value, disabled, onChange });
 }
 
 function Block({ hold }) {

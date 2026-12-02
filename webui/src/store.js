@@ -36,10 +36,17 @@ function flush() {
 }
 addEventListener('pagehide', flush);
 
+export const AL_DEFAULT = { x: 0, y: 0, w: 50, d: 40, nx: 5, ny: 4, h: 2 };
+
+const savedUi = load('ui', {});
+
 export const S = {
   link: 'connecting',                 // connecting, up, down
   status: load('status', ''),         // "<Idle|MPos:...>" as the machine last said it
+  level: load('level', null),         // active bed-leveling grid (synced from GET /cmd/level)
+  alPreview: false,                   // ephemeral pre-leveling probe grid overlay
   modal: load('modal', ''),           // "[G0 G54 ...]"
+  clamp: '',                          // "clamped" | "loosed" | "unhomed" (pushed by ConsoleWatch)
   diag: '',                           // "{S:...|V:...|G:...}"
   job: load('job', { known: false }),
   done: load('done', { key: '', line: 0 }),
@@ -49,8 +56,12 @@ export const S = {
   programs: load('programs', {}),
   setup: load('setup', {}),
   rack: load('rack', {}),
-  ui: Object.assign({ tab: 'jog', view: '2d', jog: { rate: 25, step: 2, stepping: false } },
-                    load('ui', {})),
+  ui: {
+    tab: 'jog', view: '2d',
+    ...savedUi,
+    jog: { rate: 25, step: 2, stepping: false, ...(savedUi.jog || {}) },
+    al: { ...AL_DEFAULT, ...(savedUi.al || {}) },
+  },
 };
 
 const listeners = new Set();

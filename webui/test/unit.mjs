@@ -6,7 +6,7 @@ import { gunzipSync } from 'zlib';
 import { tmpdir } from 'os';
 import { encode, Unframer, T } from '../tools/frame.mjs';
 import { parseStatus, parseJob, promptWords, parseListing,
-         haltInfo, activeWcs, parseDiag } from '../src/parse.js';
+         haltInfo, activeWcs, parseDiag, evalDro } from '../src/parse.js';
 import { pieces } from '../src/gcode.js';
 import { toolpath } from '../src/toolpath.js';
 import { matrices, ray, screen } from '../src/scene/math.js';
@@ -66,6 +66,9 @@ check(haltInfo('11').text === 'Cover open' && haltInfo('11').action === 'unlock'
 check(haltInfo('21').action === 'reset' && haltInfo('15').action === 'home', 'halt actions');
 check(activeWcs('[G1 G55 G17 G90]') === 'G55' && activeWcs('[G0 G90]') === '', 'active wcs');
 check(parseDiag('{S:1,8000|V:1,100|G:0}').V === '1,100', 'diag parse');
+check(evalDro('-3.175', 50) === -3.175 && evalDro('/2', 50) === 25 && evalDro('*2', 12.5) === 25 &&
+      Math.abs(evalDro('50-3.175', 0) - 46.825) < 1e-6 && evalDro('25.4+0.1', 0) === 25.5 &&
+      Number.isNaN(evalDro('/0', 10)) && Number.isNaN(evalDro('abc', 10)), 'dro eval');
 
 const kinds = t => pieces(t).filter(([, k]) => k !== 'text').map(([w, k]) => `${w}:${k}`).join(' ');
 check(kinds('G1 X10 Y-2.5 F600 (cut)') === 'G1:g X10:axis Y-2.5:axis F600:feed (cut):comment',
