@@ -1,69 +1,52 @@
 #pragma once
 
 #include "LevelingStrategy.h"
+#include "libs/McodeRegistry.h"
+#include "SimpleShell.h"
 
-#include <string>
-#include <tuple>
 #include <cstdint>
+#include <string>
 
 class StreamOutput;
 class Gcode;
 
-#include "libs/McodeRegistry.h"
-
 class CartGridStrategy : public LevelingStrategy
 {
 public:
+    static constexpr uint16_t MAX_CELLS = 225; // up to 15x15 (or e.g. 25x9)
+
     CartGridStrategy(ZProbe *zprobe);
-    ~CartGridStrategy();
-    bool handleGcode(Gcode* gcode);
-    bool handleConfig();
-    void report_settings() override;
+    bool handleGcode(Gcode *gcode) override;
+    bool handleConfig() override;
     void register_mcodes() override;
 
     void clear_bed(Gcode *);
+    void grid_begin_gcode(Gcode *);
+    void grid_point_gcode(Gcode *);
+    void grid_apply_gcode(Gcode *);
     void save_grid_gcode(Gcode *);
     void load_grid_gcode(Gcode *);
-    void set_probe_offsets(Gcode *);
 
 private:
-    McodeRegistry::Mcode m370, m374, m375, m561, m565;
+    static void level_command(void *self, const char *, std::string, StreamOutput *stream);
+    McodeRegistry::Mcode m370, m371, m372, m373, m374, m375, m561;
+    SimpleShell::Registered level_cmd;
 
-
-    bool doProbe(Gcode *gc);
-    bool scan_bed(Gcode *gc);
-    bool findBed(float x, float y, float z);
     void setAdjustFunction(bool on);
     void print_bed_level();
     void doCompensation(float *target, bool inverse, bool debug);
     void reset_bed_level();
-    void save_grid();
-    bool load_grid();
-
-    float initial_height;
+    bool grid_valid() const;
+    void save_grid(bool enabled);
+    void erase_grid();
+    bool load_grid(bool *enabled_out = nullptr);
 
     float damping_interval;
     float height_limit, dampening_start;
 
-    float *grid;
-    std::tuple<float, float, float> probe_offsets;
-    float *m_attach;
-    float x_start,y_start;
-    float x_size,y_size;
-
-    struct {
-        uint8_t configured_grid_x_size:8;
-        uint8_t configured_grid_y_size:8;
-        uint8_t current_grid_x_size:8;
-        uint8_t current_grid_y_size:8;
-    };
-
-    struct {
-        bool do_manual_attach:1;
-        bool only_by_two_corners:1;
-        bool new_file_format:1;
-        bool save:1;
-        bool do_home:1;
-        bool human_readable:1;
-    };
+    float x_start, y_start;
+    float x_size, y_size;
+    uint8_t current_grid_x_size{0};
+    uint8_t current_grid_y_size{0};
+    float grid[MAX_CELLS];
 };

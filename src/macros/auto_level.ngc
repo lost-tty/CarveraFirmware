@@ -1,8 +1,61 @@
 (grid probe #3 x #4 mm from work #1 #2 with #5 x #6 points, safe height #7)
+(locals: #8=mx0 #9=my0 #10=h #11=dx #12=dy #13=sz #14=z0 #15=iy #16=dir #17=ix)
 o<auto_level> sub
-  G21 G90
+  G21 G90 G91.1 G17
+  M370
   M497.6
   G53 G0 Z#<_clearance_z>
   G90 G0 X#1 Y#2
-  G32 R1 X0 Y0 A#3 B#4 I#5 J#6 H#7
+  #8 = #5021
+  #9 = #5022
+  M371 X#8 Y#9 A#3 B#4 I#5 J#6
+  #10 = #7
+  o10 if [#10 LT 0.5]
+    #10 = 2
+  o10 endif
+  #11 = [#3 / [#5 - 1]]
+  #12 = [#4 / [#6 - 1]]
+  (first point 0,0: fast find, retract H, single slow precision touch)
+  G38.2 Z#<_probe_mz> F#<_atc_probe_fast_rate>
+  #13 = [#<_probe_z> + #10]
+  o11 if [#13 GT #<_clearance_z>]
+    #13 = #<_clearance_z>
+  o11 endif
+  G53 G0 Z#13
+  G38.2 Z[-#10 - 2] F#<_atc_probe_slow_rate>
+  #14 = #<_probe_z>
+  M372 I0 J0 Z0
+  #13 = [#14 + #10]
+  o12 if [#13 GT #<_clearance_z>]
+    #13 = #<_clearance_z>
+  o12 endif
+  G53 G0 Z#13
+  (remaining points in serpentine order, skipping 0,0)
+  #15 = 0
+  #16 = 1
+  o20 while [#15 LT #6]
+    o21 if [#16 GT 0]
+      #17 = 0
+      o22 if [#15 EQ 0]
+        #17 = 1
+      o22 endif
+    o21 else
+      #17 = [#5 - 1]
+    o21 endif
+    o30 while [[#17 GE 0] AND [#17 LT #5]]
+      G53 G0 X[#8 + #11 * #17] Y[#9 + #12 * #15]
+      G38.2 Z[-2 * #10 - 5] F#<_atc_probe_slow_rate>
+      M372 I#17 J#15 Z[#<_probe_z> - #14]
+      #13 = [#<_probe_z> + #10]
+      o31 if [#13 GT #<_clearance_z>]
+        #13 = #<_clearance_z>
+      o31 endif
+      G53 G0 Z#13
+      #17 = [#17 + #16]
+    o30 endwhile
+    #16 = [-#16]
+    #15 = [#15 + 1]
+  o20 endwhile
+  M373
+  G53 G0 Z#<_clearance_z>
 o<auto_level> endsub

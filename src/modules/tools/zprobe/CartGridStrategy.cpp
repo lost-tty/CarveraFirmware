@@ -1,274 +1,152 @@
 /*
- This code is derived from (and mostly copied from) Johann Rocholls code at https://github.com/jcrocholl/Marlin/blob/deltabot/Marlin/Marlin_main.cpp
- license is the same as his code.
-
-    Summary
-    -------
-    Probes grid_size points in X and Y (total probes grid_size * grid_size) and stores the relative offsets from the 0,0 Z height
-    When enabled every move will calculate the Z offset based on interpolating the height offset within the grids nearest 4 points.
-
-    Configuration
-    -------------
-    The strategy must be enabled in the config as well as zprobe.
-
-      leveling-strategy.rectangular-grid.enable         true
-
-    The size of the grid can be set with...
-      leveling-strategy.rectangular-grid.size        7
-    or
-      leveling-strategy.rectangular-grid.grid_x_size        7
-      leveling-strategy.rectangular-grid.grid_y_size        7
-    this is the X and Y size of the grid, it must be an odd number, the default is 7 which is 49 probe points
-
-    If both "size" and "grid_x_size" and "grid_x_size defined "grid_x_size" and "grid_x_size" will be used.
-    If "grid_x_size" and "grid_x_size" omitted then "size" will be used.
-    If "size" omitted default value will be used.
-
-    I and J params used for grid size. If both omitted values from config will be used. If only one provided (I or J) then it will be used for both x_size and y-size.
-
-    The width and length of the rectangle that is probed is set with...
-
-      leveling-strategy.rectangular-grid.x_size       100
-      leveling-strategy.rectangular-grid.y_size       90
-
-   Optionally probe offsets from the nozzle or tool head can be defined with...
-
-      leveling-strategy.rectangular-grid.probe_offsets  0,0,0  # probe offsets x,y (z is always 0)
-
-      they may also be set with M565 X0 Y0
-
-    If the saved grid is to be loaded on boot then this must be set in the config...
-
-      leveling-strategy.rectangular-grid.save        true
-
-      Then when M500 is issued it will save M375 which will cause the grid to be loaded on boot. The default is to not autoload the grid on boot
-
-    An initial_height can be set that moves the Z to that Z position before the initial probe, this should be around 5-10mm above the bed.
-    NOTE this is the ABSOLUTE Z machine position and presumes the Z axis home has been set correctly. The default is disabled.
-    If this is not set the probe will start from the current position.
-
-      leveling-strategy.rectangular-grid.initial_height  10
-
-    If two corners rectangular mode is activated using "leveling-strategy.rectangular-grid.only_by_two_corners true" then G29/31/32 will not work without providing XYAB parameters
-        XY - start point, AB rectangle size from starting point
-        "Two corners"" is not absolutely the correct name for this mode, because it uses only one corner and rectangle size.
-        It can be turned off with G32 R0 and turned on with G32 R1.
-
-    Display mode of current grid can be changed to human readable mode (table with coordinates) by using
-       leveling-strategy.rectangular-grid.human_readable  true
-
-    For probes like the bltouch you can define a before probe and after probe GCode sequence (to deploy and stow the probe)
-
-
-    Usage
-    -----
-    G29 test probes a rectangle of width Xnnn and Ynnn starting at the current XY probe position, optionally Innn Jnnn can be used to change the grid size
-
-    G31/G32 probes the grid and turns the compensation on, this will remain in effect until reset or M561/M370
-        optional parameters Xn Yn sets the size for this rectangular probe, which gets saved with M375
-        if in two corners mode X and Y are the start position and A and B are the width and length of probe area
-        R1 forces two corners mode, using current position as the start position offset by X and Y
-        (R1 is sticky, use R0 to turn it off)
-    M370 clears the grid and turns off compensation
-    M374 Save grid to /sd/cartesian.grid (Note grid cannot be saved in two corners mode)
-    M374.1 delete /sd/cartesian.grid
-    M375 Load the grid from /sd/cartesian.grid and enable compensation
-    M375.1 display the current grid
-    M561 clears the grid and turns off compensation
-    M565 defines the probe offsets from the nozzle or tool head
-
-
-    M500 saves the probe points
-    M503 displays the current settings
+    Rectangular bed-leveling grid compensation strategy.
+    Probing is performed by the auto_level macro using:
+      M371 X<x0> Y<y0> A<w> B<d> I<nx> J<ny>  begin a new grid
+      M372 I<ix> J<iy> Z<delta>               store one probed grid point
+      M373 [S0|S1]                            enable (default/S1) or pause (S0) compensation
+      M370 / M561                             clear grid and disable compensation
+      M374 / M374.1                           save / erase grid in EEPROM
+      M375 / M375.1                           load from EEPROM / print grid
+      level                                   SimpleShell query for active grid
 */
 
 #include "CartGridStrategy.h"
 
+#include "FreeRTOS.h"
+#include "task.h"
 #include "Kernel.h"
+#include "Persist.h"
 #include "Robot.h"
+#include "MachineTask.h"
 #include "Logging.h"
+#include "StreamOutput.h"
 #include "Gcode.h"
-#include "GcodeDispatch.h"
-#include "checksumm.h"
-#include "Conveyor.h"
-#include "ZProbe.h"
 #include "ZProbeConfig.h"
 #include "nuts_bolts.h"
-#include "utils.h"
 
-#include <string>
 #include <algorithm>
-#include <cstdlib>
 #include <cmath>
-#include <fastmath.h>
+#include <cstddef>
+#include <string>
 
 CONFIG_KEYS(cartgrid_config_keys, CartGridConfigT, CART_GRID_CONFIG);
-// No change hook: ZProbe creates the strategy at boot, so changes require a restart.
 CONFIG_GROUPS(cart_grid_strategy_config_groups,
     CFG_GROUP("leveling-strategy.rectangular-grid", cartgrid_config_keys, CartGridConfigT,
               nullptr));
 
-
-#define GRIDFILE "/sd/cartesian.grid"
-#define GRIDFILE_NM "/sd/cartesian_nm.grid"
-
-CartGridStrategy::CartGridStrategy(ZProbe *zprobe) : LevelingStrategy(zprobe)
-{
-    grid = nullptr;
-}
-
-CartGridStrategy::~CartGridStrategy()
-{
-    if(grid != nullptr) free(grid);
-}
+CartGridStrategy::CartGridStrategy(ZProbe *zprobe) : LevelingStrategy(zprobe) {}
 
 bool CartGridStrategy::handleConfig()
 {
-    const CartGridConfigT &cartgrid_config = cartgrid_cfg();
-    save = cartgrid_config.save;
-    do_home = cartgrid_config.do_home;
-    human_readable = cartgrid_config.human_readable;
-    height_limit = cartgrid_config.height_limit;
-    dampening_start = cartgrid_config.dampening_start;
+    const CartGridConfigT &cfg = cartgrid_cfg();
+    height_limit = cfg.height_limit;
+    dampening_start = cfg.dampening_start;
+    damping_interval = (!std::isnan(height_limit) && !std::isnan(dampening_start))
+        ? (height_limit - dampening_start) : NAN;
 
-    uint8_t grid_size = cartgrid_config.grid_size;
-    this->current_grid_x_size = this->configured_grid_x_size =
-        cartgrid_config.grid_x_size >= 0 ? cartgrid_config.grid_x_size : grid_size;
-    this->current_grid_y_size = this->configured_grid_y_size =
-        cartgrid_config.grid_y_size >= 0 ? cartgrid_config.grid_y_size : grid_size;
-
-    // we use a different file format depending on whether it is square or not
-    this->new_file_format= (configured_grid_x_size != configured_grid_y_size);
-
-    only_by_two_corners = cartgrid_config.only_by_two_corners;
-    do_manual_attach = cartgrid_config.do_manual_attach;
-
-    if(!std::isnan(cartgrid_config.height_limit) && !std::isnan(cartgrid_config.dampening_start)) {
-        this->damping_interval = cartgrid_config.height_limit - cartgrid_config.dampening_start;
-    } else {
-        this->damping_interval = NAN;
-    }
-
-    this->x_start = 0.0F;
-    this->y_start = 0.0F;
-    this->x_size = cartgrid_config.x_size;
-    this->y_size = cartgrid_config.y_size;
-    if (this->x_size == 0.0F || this->y_size == 0.0F) {
-        printk("Error: Invalid config, x_size and y_size must be defined\n");
-        return false;
-    }
-
-    // the initial height above the bed we stop the intial move down after home to find the bed
-    // this should be a height that is enough that the probe will not hit the bed and is an offset from max_z (can be set to 0 if max_z takes into account the probe offset)
-    this->initial_height = cartgrid_config.initial_height;
-    if(initial_height <= 0) initial_height= NAN;
-
-    // Probe offsets xxx,yyy,zzz
-    {
-        const float *v = cartgrid_config.probe_offsets;
-        if(!std::isnan(v[2])) {
-            this->probe_offsets = std::make_tuple(v[0], v[1], v[2]);
-        }
-    }
-
-    //  manual attachment point xxx,yyy,zzz
-    if (do_manual_attach)
-    {
-        const float *w = cartgrid_config.mount_position;
-        if(!std::isnan(w[2])) {
-            m_attach = new float[3];
-            m_attach[0]= w[0];
-            m_attach[1]= w[1];
-            m_attach[2]= w[2];
-        }else{
-            // error
-            m_attach= nullptr;
-            do_manual_attach= false;
-        }
-    }else{
-        m_attach= nullptr;
-    }
-
-
-    // for the gcode commands we need to replace _ for space
-
-    grid = (float *)malloc(configured_grid_x_size * configured_grid_y_size * sizeof(float));
-
-    if(grid == nullptr) {
-        printk("Error: Not enough memory\n");
-        return false;
-    }
-
+    x_start = y_start = x_size = y_size = 0.0f;
     reset_bed_level();
 
+    bool was_enabled = false;
+    if(load_grid(&was_enabled) && was_enabled) {
+        setAdjustFunction(true);
+    }
     return true;
 }
 
-struct GridFileHeader {
+struct GridHeader {
     uint32_t magic;
     uint8_t nx, ny;
+    uint8_t enabled;
+    uint8_t pad;
     float x_start, y_start, x_size, y_size, max_delta;
+    uint32_t checksum;
 };
-static constexpr uint32_t GRID_MAGIC = 0x43475232u; // "CGR2"
+static_assert(sizeof(GridHeader) == 32, "GridHeader fits in one EEPROM page");
+static constexpr uint32_t GRID_MAGIC = 0x43475233u; // "CGR3"
 
-void CartGridStrategy::save_grid()
+static uint32_t grid_checksum(const GridHeader &hdr, const float *data, size_t count)
 {
-    if(std::isnan(grid[0]) || current_grid_x_size < 2 || current_grid_y_size < 2) {
+    uint32_t h = 2166136261u;
+    auto mix = [&](const void *src, size_t n) {
+        const uint8_t *p = (const uint8_t *)src;
+        for(size_t i = 0; i < n; i++) {
+            h ^= p[i];
+            h *= 16777619u;
+        }
+    };
+    mix(&hdr, offsetof(GridHeader, checksum));
+    mix(data, count * sizeof(float));
+    return h;
+}
+
+bool CartGridStrategy::grid_valid() const
+{
+    if(current_grid_x_size < 2 || current_grid_y_size < 2) return false;
+    size_t count = (size_t)current_grid_x_size * current_grid_y_size;
+    if(count > MAX_CELLS) return false;
+    for(size_t i = 0; i < count; i++) {
+        if(!std::isfinite(grid[i])) return false;
+    }
+    return true;
+}
+
+void CartGridStrategy::erase_grid()
+{
+    GridHeader zero{};
+    persist.write_blob(Persist::k_grid_addr, &zero, sizeof(zero));
+}
+
+void CartGridStrategy::save_grid(bool enabled)
+{
+    if(!grid_valid()) {
         printk("error:No grid to save\n");
         return;
     }
-
-    const char *filename = (this->new_file_format) ? GRIDFILE_NM : GRIDFILE;
-    FILE *fp = fopen(filename, "wb");
-    if(fp == NULL) {
-        printk("error:Failed to open grid file %s\n", filename);
-        return;
-    }
-    GridFileHeader hdr{GRID_MAGIC, current_grid_x_size, current_grid_y_size,
-                       x_start, y_start, x_size, y_size, THEROBOT.get_max_delta()};
     size_t count = (size_t)current_grid_x_size * current_grid_y_size;
-    bool ok = fwrite(&hdr, sizeof(hdr), 1, fp) == 1 &&
-              fwrite(grid, sizeof(float), count, fp) == count;
-    fclose(fp);
+    GridHeader hdr{
+        GRID_MAGIC, current_grid_x_size, current_grid_y_size,
+        (uint8_t)(enabled ? 1 : 0), 0,
+        x_start, y_start, x_size, y_size, THEROBOT.get_max_delta(), 0
+    };
+    hdr.checksum = grid_checksum(hdr, grid, count);
+    bool ok = persist.write_blob(Persist::k_grid_addr + sizeof(GridHeader), grid, count * sizeof(float)) &&
+              persist.write_blob(Persist::k_grid_addr, &hdr, sizeof(hdr));
     if(!ok) {
-        printk("error:Failed to write grid\n");
+        printk("error:Failed to save grid to EEPROM\n");
         return;
     }
-    printk("grid saved to %s (%dx%d)\n", filename, current_grid_x_size, current_grid_y_size);
+    printk("grid saved to EEPROM (%dx%d, %s)\n", current_grid_x_size, current_grid_y_size,
+           enabled ? "on" : "paused");
 }
 
-bool CartGridStrategy::load_grid()
+bool CartGridStrategy::load_grid(bool *enabled_out)
 {
-    const char *filename = (this->new_file_format) ? GRIDFILE_NM : GRIDFILE;
-    FILE *fp = fopen(filename, "rb");
-    if(fp == NULL) {
-        printk("error:Failed to open grid %s\n", filename);
-        return false;
-    }
-
-    GridFileHeader hdr{};
-    if(fread(&hdr, sizeof(hdr), 1, fp) != 1 || hdr.magic != GRID_MAGIC) {
-        printk("error:Invalid or incompatible grid file %s\n", filename);
-        fclose(fp);
+    GridHeader hdr{};
+    if(!persist.read_blob(Persist::k_grid_addr, &hdr, sizeof(hdr)) || hdr.magic != GRID_MAGIC) {
         return false;
     }
     size_t count = (size_t)hdr.nx * hdr.ny;
-    size_t max_count = (size_t)configured_grid_x_size * configured_grid_y_size;
-    if(hdr.nx < 2 || hdr.ny < 2 || count > max_count || hdr.x_size == 0 || hdr.y_size == 0) {
-        printk("error:Grid dimensions invalid (%dx%d)\n", hdr.nx, hdr.ny);
-        fclose(fp);
+    if(hdr.nx < 2 || hdr.ny < 2 || count > MAX_CELLS ||
+       !std::isfinite(hdr.x_start) || !std::isfinite(hdr.y_start) ||
+       !std::isfinite(hdr.x_size) || !std::isfinite(hdr.y_size) ||
+       !std::isfinite(hdr.max_delta) || hdr.x_size == 0.0f || hdr.y_size == 0.0f) {
         return false;
     }
 
     setAdjustFunction(false);
     reset_bed_level();
-    if(fread(grid, sizeof(float), count, fp) != count) {
-        printk("error:Failed to read grid\n");
+    if(!persist.read_blob(Persist::k_grid_addr + sizeof(GridHeader), grid, count * sizeof(float)) ||
+       grid_checksum(hdr, grid, count) != hdr.checksum) {
         reset_bed_level();
-        fclose(fp);
         return false;
     }
-    fclose(fp);
+    for(size_t i = 0; i < count; i++) {
+        if(!std::isfinite(grid[i])) {
+            reset_bed_level();
+            return false;
+        }
+    }
 
     current_grid_x_size = hdr.nx;
     current_grid_y_size = hdr.ny;
@@ -277,112 +155,185 @@ bool CartGridStrategy::load_grid()
     x_size = hdr.x_size;
     y_size = hdr.y_size;
     THEROBOT.set_max_delta(hdr.max_delta);
-    printk("grid loaded: %dx%d at (%.2f, %.2f) size (%.2f, %.2f)\n",
-           hdr.nx, hdr.ny, x_start, y_start, x_size, y_size);
+    if(enabled_out != nullptr) *enabled_out = (hdr.enabled != 0);
+    printk("grid loaded from EEPROM: %dx%d at (%.2f, %.2f) size (%.2f, %.2f) [%s]\n",
+           hdr.nx, hdr.ny, x_start, y_start, x_size, y_size, hdr.enabled ? "on" : "paused");
     return true;
-}
-
-void CartGridStrategy::report_settings()
-{
-    float x, y, z;
-    std::tie(x, y, z) = probe_offsets;
-    printk(";Probe offsets:\nM565 X%1.5f Y%1.5f Z%1.5f\n", x, y, z);
-    if(save && !std::isnan(grid[0])) printk(";Load saved grid\nM375\n");
 }
 
 void CartGridStrategy::register_mcodes()
 {
     ADD_MCODE(m370, 370, BARRIER, CartGridStrategy::clear_bed);
+    ADD_MCODE(m371, 371, BARRIER, CartGridStrategy::grid_begin_gcode);
+    ADD_MCODE(m372, 372, BARRIER, CartGridStrategy::grid_point_gcode);
+    ADD_MCODE(m373, 373, BARRIER, CartGridStrategy::grid_apply_gcode);
     ADD_MCODE(m561, 561, BARRIER, CartGridStrategy::clear_bed);
     ADD_MCODE(m374, 374, BARRIER, CartGridStrategy::save_grid_gcode);
     ADD_MCODE(m375, 375, BARRIER, CartGridStrategy::load_grid_gcode);
-    ADD_MCODE(m565, 565, BARRIER, CartGridStrategy::set_probe_offsets);
+    SimpleShell::add_command(level_cmd, "level", level_command, this,
+                             "level - show active bed-leveling grid", SimpleShell::QUERY);
 }
 
-// M370, M561: clear the bed
-void CartGridStrategy::clear_bed(Gcode *gcode)
+void CartGridStrategy::level_command(void *self, const char *, std::string, StreamOutput *stream)
+{
+    auto *s = static_cast<CartGridStrategy *>(self);
+    uint8_t nx, ny;
+    float xs, ys, xsz, ysz, md;
+    bool active = false;
+    {
+        vTaskSuspendAll();
+        nx = s->current_grid_x_size;
+        ny = s->current_grid_y_size;
+        if(THEROBOT.is_compensating() && s->grid_valid()) {
+            active = true;
+            xs = s->x_start; ys = s->y_start;
+            xsz = s->x_size; ysz = s->y_size;
+            md = THEROBOT.get_max_delta();
+        }
+        xTaskResumeAll();
+    }
+    if(!active) {
+        stream->printf("off\n");
+        return;
+    }
+    stream->printf("on %u %u %.3f %.3f %.3f %.3f %.3f\n", nx, ny, xs, ys, xsz, ysz, md);
+    for (uint8_t y = 0; y < ny; y++) {
+        for (uint8_t x0 = 0; x0 < nx; x0 += 8) {
+            float chunk[8];
+            uint8_t n = (nx - x0) < 8 ? (nx - x0) : 8;
+            vTaskSuspendAll();
+            if(THEROBOT.is_compensating() &&
+               s->current_grid_x_size == nx && s->current_grid_y_size == ny) {
+                for(uint8_t i = 0; i < n; i++) {
+                    float v = s->grid[x0 + i + (size_t)nx * y];
+                    if(!std::isfinite(v)) { active = false; break; }
+                    chunk[i] = v;
+                }
+            } else {
+                active = false;
+            }
+            xTaskResumeAll();
+            if(!active) {
+                if(x0 > 0) stream->printf("\n");
+                return;
+            }
+            for(uint8_t i = 0; i < n; i++) {
+                stream->printf((x0 + i) ? " %.4f" : "%.4f", chunk[i]);
+            }
+        }
+        stream->printf("\n");
+    }
+}
+
+// M370, M561: clear the bed and erase saved EEPROM grid
+void CartGridStrategy::clear_bed(Gcode *)
 {
     setAdjustFunction(false);
     reset_bed_level();
+    erase_grid();
     printk("grid cleared and disabled\n");
 }
 
-// M374: save the grid, M374.1: delete the saved one
+// M371 X<x0> Y<y0> A<w> B<d> I<nx> J<ny>: start a macro-probed grid
+void CartGridStrategy::grid_begin_gcode(Gcode *gc)
+{
+    setAdjustFunction(false);
+    reset_bed_level();
+
+    if(!gc->has_letter('X') || !gc->has_letter('Y') ||
+       !gc->has_letter('A') || !gc->has_letter('B') ||
+       !gc->has_letter('I') || !gc->has_letter('J')) {
+        printk("M371 requires X Y A B I J\n");
+        machine_task.halt(PROBE_FAIL, "invalid grid");
+        return;
+    }
+    float xs = gc->get_value('X');
+    float ys = gc->get_value('Y');
+    float w = gc->get_value('A');
+    float d = gc->get_value('B');
+    int nx = gc->get_int('I');
+    int ny = gc->get_int('J');
+    if(!std::isfinite(xs) || !std::isfinite(ys) ||
+       !std::isfinite(w) || !std::isfinite(d) || w == 0.0f || d == 0.0f ||
+       nx < 2 || ny < 2 || nx > 255 || ny > 255 || (size_t)nx * ny > MAX_CELLS) {
+        printk("M371 invalid grid (%dx%d, max %u cells)\n", nx, ny, (unsigned)MAX_CELLS);
+        machine_task.halt(PROBE_FAIL, "invalid grid");
+        return;
+    }
+    x_start = xs;
+    y_start = ys;
+    x_size = w;
+    y_size = d;
+    current_grid_x_size = (uint8_t)nx;
+    current_grid_y_size = (uint8_t)ny;
+    reset_bed_level();
+}
+
+// M372 I<ix> J<iy> Z<delta>: store one probed grid point
+void CartGridStrategy::grid_point_gcode(Gcode *gc)
+{
+    if(!gc->has_letter('I') || !gc->has_letter('J') || !gc->has_letter('Z')) return;
+    int ix = gc->get_int('I');
+    int iy = gc->get_int('J');
+    float z = gc->get_value('Z');
+    if(ix < 0 || ix >= current_grid_x_size || iy < 0 || iy >= current_grid_y_size || !std::isfinite(z)) return;
+    grid[ix + (size_t)current_grid_x_size * iy] = z;
+}
+
+// M373 [S0|S1]: enable (default/S1) or pause (S0) compensation without clearing the grid
+void CartGridStrategy::grid_apply_gcode(Gcode *gc)
+{
+    if(gc->has_letter('S') && gc->get_int('S') == 0) {
+        setAdjustFunction(false);
+        if(grid_valid()) save_grid(false);
+        printk("leveling paused (grid retained)\n");
+        return;
+    }
+    if(!grid_valid()) {
+        printk("M373: grid incomplete\n");
+        return;
+    }
+    size_t count = (size_t)current_grid_x_size * current_grid_y_size;
+    float z_min = grid[0], z_max = grid[0];
+    for(size_t i = 1; i < count; i++) {
+        if(grid[i] < z_min) z_min = grid[i];
+        if(grid[i] > z_max) z_max = grid[i];
+    }
+    THEROBOT.set_max_delta(z_max - z_min);
+    setAdjustFunction(true);
+    save_grid(true);
+    print_bed_level();
+}
+
+// M374: save the grid to EEPROM, M374.1: erase the saved grid
 void CartGridStrategy::save_grid_gcode(Gcode *gcode)
 {
     if(gcode->subcode() == 1) {
-        const char *filename= (this->new_file_format) ? GRIDFILE_NM : GRIDFILE;
-        remove(filename);
-        printk("%s deleted\n", filename);
+        erase_grid();
+        printk("saved grid erased from EEPROM\n");
         return;
     }
-
-    save_grid();
+    save_grid(THEROBOT.is_compensating());
 }
 
-// M375: load the grid, M375.1: show it
+// M375: load the grid from EEPROM and enable, M375.1: print current grid
 void CartGridStrategy::load_grid_gcode(Gcode *gcode)
 {
-    if(gcode->subcode() == 1) print_bed_level();
-    else if(load_grid()) setAdjustFunction(true);
-}
-
-void CartGridStrategy::set_probe_offsets(Gcode *gcode)
-{
-    float x = 0, y = 0, z = 0;
-    if(gcode->has_letter('X')) x = gcode->get_value('X');
-    if(gcode->has_letter('Y')) y = gcode->get_value('Y');
-    if(gcode->has_letter('Z')) z = gcode->get_value('Z');
-    probe_offsets = std::make_tuple(x, y, z);
-}
-
-bool CartGridStrategy::handleGcode(Gcode *gcode)
-{
-    if(gcode->has_g()) {
-        if(gcode->g() == 31 || gcode->g() == 32) { // do a grid probe
-            // first wait for an empty queue i.e. no moves left
-            THECONVEYOR.wait_for_idle();
-
-            // home if needed
-            if (do_home && !only_by_two_corners && !(gcode->has_letter('R') && gcode->get_int('R') == 1)){
-                zprobe->home();
-            }
-
-            if(!doProbe(gcode)) {
-                reset_bed_level();
-                printk("Probe failed to complete, check the initial probe height and/or initial_height settings\n");
-                if(!machine_task.is_halted())
-                    machine_task.halt(PROBE_FAIL, "auto-leveling probe failed");
-            } else {
-                printk("Probe completed.\n");
-            }
-
-            return true;
-
-        }else if(gcode->g() == 29) {
-            // first wait for an empty queue i.e. no moves left
-            THECONVEYOR.wait_for_idle();
-
-            // home if needed
-            if (do_home && !only_by_two_corners && !(gcode->has_letter('R') && gcode->get_int('R') == 1)){
-                zprobe->home();
-            }
-
-            if(!scan_bed(gcode)) {
-                printk("scan failed to complete\n");
-            }
-
-            return true;
-        }
-
+    if(gcode->subcode() == 1) {
+        print_bed_level();
+        return;
     }
+    bool was_enabled = false;
+    if(load_grid(&was_enabled)) {
+        setAdjustFunction(true);
+        if(!was_enabled) save_grid(true);
+    }
+}
 
+bool CartGridStrategy::handleGcode(Gcode *)
+{
     return false;
 }
-
-#define X_PROBE_OFFSET_FROM_EXTRUDER std::get<0>(probe_offsets)
-#define Y_PROBE_OFFSET_FROM_EXTRUDER std::get<1>(probe_offsets)
-#define Z_PROBE_OFFSET_FROM_EXTRUDER std::get<2>(probe_offsets)
 
 void CartGridStrategy::setAdjustFunction(bool on)
 {
@@ -392,274 +343,52 @@ void CartGridStrategy::setAdjustFunction(bool on)
         using std::placeholders::_3;
         THEROBOT.set_compensation(std::bind(&CartGridStrategy::doCompensation, this, _1, _2, _3));
     } else {
-        // clear it
         THEROBOT.clear_compensation();
     }
 }
 
-bool CartGridStrategy::findBed(float x, float y, float z)
-{
-    if(!std::isnan(initial_height)) {
-        zprobe->coordinated_move(NAN, NAN, initial_height, zprobe->getFastFeedrate()); // move Z only to initial_height
-    }
-    zprobe->coordinated_move(x - X_PROBE_OFFSET_FROM_EXTRUDER, y - Y_PROBE_OFFSET_FROM_EXTRUDER, NAN, zprobe->getFastFeedrate()); // move at initial_height to x, y
-
-    // find bed at 0,0 run at fast feed rate
-    float mm;
-    if(!zprobe->run_probe_return(mm, zprobe->getFastFeedrate())) return false;
-
-    // leave head probe_height above bed
-    float dz = z - mm;
-    zprobe->coordinated_move(NAN, NAN, dz, zprobe->getFastFeedrate(), true); // relative move
-
-    return true;
-}
-
-bool CartGridStrategy::scan_bed(Gcode *gc)
-{
-    float _x_start, _y_start, _x_size, _y_size;
-    int n = gc->has_letter('I') ? gc->get_value('I') : configured_grid_x_size;
-    int m = gc->has_letter('J') ? gc->get_value('J') : configured_grid_y_size;
-
-    if((n < 5)||(m < 5)) {
-        printk("Need at least a 5x5 grid to scan\n");
-        return false;
-    }
-
-    if(gc->has_letter('X') && gc->has_letter('Y')) {
-        _x_size = gc->get_value('X'); // override default probe width
-        _y_size = gc->get_value('Y'); // override default probe length
-    } else {
-        printk("X and Y parameters needed to specify x size and y size\n");
-        return false;
-    }
-
-    // NOTE as we are positioning the probe we need to reverse offset for the probe offset
-    _x_start = THEROBOT.get_axis_position(X_AXIS) + X_PROBE_OFFSET_FROM_EXTRUDER;
-    _y_start = THEROBOT.get_axis_position(Y_AXIS) + Y_PROBE_OFFSET_FROM_EXTRUDER;
-
-    if(!findBed(_x_start, _y_start, gc->has_letter('H') ? gc->get_value('H') : zprobe->getProbeHeight())) return false;
-
-    // do first reference probe at start
-    float mm;
-    if(!zprobe->doProbeAt(mm, _x_start - X_PROBE_OFFSET_FROM_EXTRUDER, _y_start - Y_PROBE_OFFSET_FROM_EXTRUDER)) return false;
-    float z_reference = (gc->has_letter('H') ? gc->get_value('H') : zprobe->getProbeHeight()) - mm;
-    printk("first probe at X%1.3f, Y%1.3f is %1.3f mm\n", _x_start, _y_start, z_reference);
-    float max_delta= fabs(z_reference);
-
-    float x_step = _x_size / n;
-    float y_step = _y_size / m;
-    for (int c = 0; c < m; ++c) {
-        std::string scanline;
-        float y = _y_start + y_step * c;
-        for (int r = 0; r < n; ++r) {
-            float x = _x_start + x_step * r;
-            if(!zprobe->doProbeAt(mm, x - X_PROBE_OFFSET_FROM_EXTRUDER, y - Y_PROBE_OFFSET_FROM_EXTRUDER)) return false;
-            float z = (gc->has_letter('H') ? gc->get_value('H') : zprobe->getProbeHeight()) - mm - z_reference;
-            char buf[16];
-            size_t n= snprintf(buf, sizeof(buf), "%1.3f ", z);
-            scanline.append(buf, n);
-            if(fabs(z) > max_delta) max_delta= fabs(z);
-        }
-        printk("%s\n", scanline.c_str());
-    }
-    printk("Maximum delta: %1.3f\n", max_delta);
-    return true;
-}
-
-bool CartGridStrategy::doProbe(Gcode *gc)
-{
-    Robot::NoSegmentation no_segmentation;
-    bool use_wcs= false;
-    printk("Rectangular Grid Probe...\n");
-
-    // if R1 then force only_by_two_corners using current position for start point
-    // R0 turns off two corners mode
-    if(gc->has_letter('R')) {
-        if(gc->get_int('R') == 1) {
-            only_by_two_corners= true;
-            use_wcs= true;
-            printk("Leveling start, offset by XY\n");
-        }else{
-            only_by_two_corners= false;
-        }
-    }
-
-    setAdjustFunction(false);
-    reset_bed_level();
-
-    if(only_by_two_corners){
-        if(gc->has_letter('X') && gc->has_letter('Y') && gc->has_letter('A') && gc->has_letter('B')){
-            if(use_wcs) {
-                float xo = gc->get_value('X'); // offset current start position
-                float yo = gc->get_value('Y');
-                // NOTE as we are positioning the probe we need to reverse offset for the probe offset
-                this->x_start = THEROBOT.get_axis_position(X_AXIS) + xo + X_PROBE_OFFSET_FROM_EXTRUDER;
-                this->y_start = THEROBOT.get_axis_position(Y_AXIS) + yo + Y_PROBE_OFFSET_FROM_EXTRUDER;
-            }else{
-                this->x_start = gc->get_value('X'); // override default probe start point
-                this->y_start = gc->get_value('Y'); // override default probe start point
-            }
-            this->x_size = gc->get_value('A'); // override default probe width
-            this->y_size = gc->get_value('B'); // override default probe length
-        } else {
-            printk("In only_by_two_corners mode all XYAB parameters needed\n");
-            return false;
-        }
-    } else {
-        if(gc->has_letter('X')) this->x_size = gc->get_value('X'); // override default probe width, will get saved
-        if(gc->has_letter('Y')) this->y_size = gc->get_value('Y'); // override default probe length, will get saved
-        this->x_start= 0;
-        this->y_start= 0;
-    }
-
-    if(x_size == 0 || y_size == 0) {
-        printk("ERROR: Probe Size cannot be 0\n");
-        return false;
-    }
-
-    int new_x = gc->has_letter('I') ? gc->get_int('I') : this->configured_grid_x_size;
-    int new_y = gc->has_letter('J') ? gc->get_int('J') : this->configured_grid_y_size;
-    int max_cells = (int)this->configured_grid_x_size * (int)this->configured_grid_y_size;
-    if(new_x < 2 || new_y < 2 || new_x > 255 || new_y > 255 || (new_x * new_y) > max_cells) {
-        printk("Grid size (%d x %d) invalid (min 2x2, max %d points)\n", new_x, new_y, max_cells);
-        return false;
-    }
-    this->current_grid_x_size = (uint8_t)new_x;
-    this->current_grid_y_size = (uint8_t)new_y;
-
-    if (do_manual_attach) {
-        // Move to the attachment point defined
-        zprobe->coordinated_move( m_attach[0], m_attach[1], m_attach[2], zprobe->getFastFeedrate());
-
-        printk(" ************************************************************\n");
-        printk("     Ensure probe is attached and trigger probe when done\n");
-        printk(" ************************************************************\n");
-
-        while( !zprobe->getProbeStatus()) {
-            if(machine_task.is_halted()) return(false);
-        }
-    }
-
-    // find bed, and leave probe probe_height above bed
-    if(!findBed(x_start, y_start, gc->has_letter('H') ? gc->get_value('H') : zprobe->getProbeHeight())) {
-        printk("Finding bed failed, check the initial height setting\n");
-        return false;
-    }
-
-    printk("Probe start ht: %0.3f mm, start MCS x,y: %0.3f,%0.3f, rectangular bed width,height in mm: %0.3f,%0.3f, grid size: %dx%d\n", gc->has_letter('H') ? gc->get_value('H') : zprobe->getProbeHeight(),
-    		x_start, y_start, x_size, y_size, current_grid_x_size, current_grid_y_size);
-
-    // do first probe at start point
-    float mm;
-    if(!zprobe->doProbeAt(mm, this->x_start - X_PROBE_OFFSET_FROM_EXTRUDER, this->y_start - Y_PROBE_OFFSET_FROM_EXTRUDER)) return false;
-    float z_reference = (gc->has_letter('H') ? gc->get_value('H') : zprobe->getProbeHeight()) - mm; // this should be zero
-    printk("probe at 0,0 is %1.3f mm\n", z_reference);
-
-    // keep track of peak-to-valley delta
-    float z_min = 0.0f, z_max = 0.0f;
-
-    // probe all the points of the grid
-    for (int yCount = 0; yCount < this->current_grid_y_size; yCount++) {
-        float yProbe = this->y_start + (this->y_size / (this->current_grid_y_size - 1)) * yCount;
-        int xStart, xStop, xInc;
-        if (yCount % 2) {
-            xStart = this->current_grid_x_size - 1;
-            xStop = -1;
-            xInc = -1;
-        } else {
-            xStart = 0;
-            xStop = this->current_grid_x_size;
-            xInc = 1;
-        }
-
-        for (int xCount = xStart; xCount != xStop; xCount += xInc) {
-            float xProbe = this->x_start + (this->x_size / (this->current_grid_x_size - 1)) * xCount;
-
-            if(!zprobe->doProbeAt(mm, xProbe - X_PROBE_OFFSET_FROM_EXTRUDER, yProbe - Y_PROBE_OFFSET_FROM_EXTRUDER)){
-                return false;
-            }
-
-            float measured_z = (gc->has_letter('H') ? gc->get_value('H') : zprobe->getProbeHeight()) - mm - z_reference; // this is the delta z from bed at 0,0
-            printk("DEBUG: X%1.3f, Y%1.3f, Z%1.3f\n", xProbe, yProbe, measured_z);
-            grid[xCount + (this->current_grid_x_size * yCount)] = measured_z;
-            if(measured_z < z_min) z_min = measured_z;
-            if(measured_z > z_max) z_max = measured_z;
-        }
-    }
-    float max_delta = z_max - z_min;
-
-    print_bed_level();
-
-    printk("Maximum delta: %1.3f\n", max_delta);
-
-    if (do_manual_attach) {
-        // Move to the attachment point defined for removal of probe
-        zprobe->coordinated_move( m_attach[0], m_attach[1], m_attach[2], zprobe->getFastFeedrate());
-
-        printk(" ********************\n");
-        printk("     Remove probe\n");
-        printk(" ********************\n");
-    }
-
-    setAdjustFunction(true);
-
-    THEROBOT.set_max_delta(max_delta);
-
-    return true;
-}
-
 void CartGridStrategy::doCompensation(float *target, bool inverse, bool debug)
 {
-    // Adjust print surface height by linear interpolation over the bed_level array.
-    // offset scale: 1 for default (use offset as is)
-    float scale = 1.0;
-    if (!std::isnan(this->damping_interval)) {
-        // if the height is below our compensation limit:
+    float scale = 1.0f;
+    if (!std::isnan(damping_interval)) {
         if(target[Z_AXIS] <= height_limit) {
-            // scale the offset as necessary:
             if(target[Z_AXIS] >= dampening_start) {
-                scale = (1.0 - ((target[Z_AXIS] - dampening_start) / this->damping_interval));
-            } // else leave scale at 1.0;
+                scale = 1.0f - ((target[Z_AXIS] - dampening_start) / damping_interval);
+            }
         } else {
-            return; // if Z is higher than max, no compensation
+            return;
         }
     }
 
-    // find min/maxes, and handle the case where size is negative (assuming this is possible? Legacy code supported this)
-    float min_x = std::min(this->x_start, this->x_start + this->x_size);
-    float max_x = std::max(this->x_start, this->x_start + this->x_size);
-    float min_y = std::min(this->y_start, this->y_start + this->y_size);
-    float max_y = std::max(this->y_start, this->y_start + this->y_size);
+    float min_x = std::min(x_start, x_start + x_size);
+    float max_x = std::max(x_start, x_start + x_size);
+    float min_y = std::min(y_start, y_start + y_size);
+    float max_y = std::max(y_start, y_start + y_size);
 
-    // clamp the input to the bounds of the compensation grid
-    // if a point is beyond the bounds of the grid, it will get the offset of the closest grid point
-    //    float x_target = std::min(std::max(target[X_AXIS], min_x), max_x);
-    //    float y_target = std::min(std::max(target[Y_AXIS], min_y), max_y);
-
-    // change to set offset = 0 if a point is beyond the bounds of the grid
     float x_target = target[X_AXIS];
     float y_target = target[Y_AXIS];
-    if (x_target < min_x - 0.001 || x_target > max_x + 0.001 || y_target < min_y - 0.001 || y_target > max_y + 0.001) {
-    	return;
+
+    if (x_target < min_x - 0.001f || x_target > max_x + 0.001f ||
+        y_target < min_y - 0.001f || y_target > max_y + 0.001f) {
+        return;
     }
 
-    // we need to make sure that floor_x and floor_y are always < grid_size-1
-    float grid_x = std::max(0.001F, std::min(this->current_grid_x_size - 1.001F, (x_target - this->x_start) / (this->x_size / (this->current_grid_x_size - 1))));
-    float grid_y = std::max(0.001F, std::min(this->current_grid_y_size - 1.001F, (y_target - this->y_start) / (this->y_size / (this->current_grid_y_size - 1))));
+    float grid_x = std::max(0.001f, std::min(current_grid_x_size - 1.001f,
+        (x_target - x_start) / (x_size / (current_grid_x_size - 1))));
+    float grid_y = std::max(0.001f, std::min(current_grid_y_size - 1.001f,
+        (y_target - y_start) / (y_size / (current_grid_y_size - 1))));
     int floor_x = floorf(grid_x);
     int floor_y = floorf(grid_y);
     float ratio_x = grid_x - floor_x;
     float ratio_y = grid_y - floor_y;
-    float z1 = grid[(floor_x) + ((floor_y) * this->current_grid_x_size)];
-    float z2 = grid[(floor_x) + ((floor_y + 1) * this->current_grid_x_size)];
-    float z3 = grid[(floor_x + 1) + ((floor_y) * this->current_grid_x_size)];
-    float z4 = grid[(floor_x + 1) + ((floor_y + 1) * this->current_grid_x_size)];
-    float left = (1 - ratio_y) * z1 + ratio_y * z2;
-    float right = (1 - ratio_y) * z3 + ratio_y * z4;
-    float offset = (1 - ratio_x) * left + ratio_x * right;
+    float z1 = grid[floor_x + floor_y * current_grid_x_size];
+    float z2 = grid[floor_x + (floor_y + 1) * current_grid_x_size];
+    float z3 = grid[(floor_x + 1) + floor_y * current_grid_x_size];
+    float z4 = grid[(floor_x + 1) + (floor_y + 1) * current_grid_x_size];
+    float left = (1.0f - ratio_y) * z1 + ratio_y * z2;
+    float right = (1.0f - ratio_y) * z3 + ratio_y * z4;
+    float offset = (1.0f - ratio_x) * left + ratio_x * right;
 
-    // handle case where the grid was incomplete (should never happen)
     if(std::isnan(offset)) return;
 
     if (inverse) {
@@ -668,80 +397,23 @@ void CartGridStrategy::doCompensation(float *target, bool inverse, bool debug)
         target[Z_AXIS] += offset * scale;
     }
 
-//#if 0
-    if (debug) {
-    	printk("//DEBUG: x_size: %f, y_size:%f\n", this->x_size, this->y_size);
-    	printk("//DEBUG: x_start: %f, y_start:%f\n", this->x_start, this->y_start);
-        printk("//DEBUG: TARGET: %f, %f, %f\n", target[0], target[1], target[2]);
-        printk("//DEBUG: grid_x= %f\n", grid_x);
-        printk("//DEBUG: grid_y= %f\n", grid_y);
-        printk("//DEBUG: floor_x= %d\n", floor_x);
-        printk("//DEBUG: floor_y= %d\n", floor_y);
-        printk("//DEBUG: ratio_x= %f\n", ratio_x);
-        printk("//DEBUG: ratio_y= %f\n", ratio_y);
-        printk("//DEBUG: z1= %f\n", z1);
-        printk("//DEBUG: z2= %f\n", z2);
-        printk("//DEBUG: z3= %f\n", z3);
-        printk("//DEBUG: z4= %f\n", z4);
-        printk("//DEBUG: left= %f\n", left);
-        printk("//DEBUG: right= %f\n", right);
-        printk("//DEBUG: offset= %f\n", offset);
-        printk("//DEBUG: scale= %f\n", scale);
-        printk("//DEBUG: adjustment= %f\n", offset*scale);
+    if(debug) {
+        printk("//DEBUG: grid_x=%f grid_y=%f offset=%f scale=%f\n", grid_x, grid_y, offset, scale);
     }
-//#endif
 }
 
-
-// Print calibration results for plotting or manual frame adjustment.
 void CartGridStrategy::print_bed_level()
-{
-    if(!human_readable){
-        for (int y = 0; y < current_grid_y_size; y++) {
-            for (int x = 0; x < current_grid_x_size; x++) {
-                printk("%1.4f ", grid[x + (current_grid_x_size * y)]);
-            }
-            printk("\n");
-        }
-    } else {
-
-        int xStart = (x_size>0) ? 0 : (current_grid_x_size - 1);
-        int xStop = (x_size>0) ? current_grid_x_size : -1;
-        int xInc = (x_size>0) ? 1: -1;
-
-        int yStart = (y_size<0) ? 0 : (current_grid_y_size - 1);
-        int yStop = (y_size<0) ? current_grid_y_size : -1;
-        int yInc = (y_size<0) ? 1: -1;
-
-        for (int y = yStart; y != yStop; y += yInc) {
-            printk("%10.4f|", y * (y_size / (current_grid_y_size - 1)));
-            for (int x = xStart; x != xStop; x += xInc) {
-                printk("%10.4f ",  grid[x + (current_grid_x_size * y)]);
-            }
-            printk("\n");
-        }
-        printk("           ");
-        for (int x = xStart; x != xStop; x += xInc) {
-            printk("-----+-----");
-        }
-        printk("\n");
-        printk("           ");
-        for (int x = xStart; x != xStop; x += xInc) {
-            printk("%1.4f ",  x * (x_size / (current_grid_x_size - 1)));
-        }
-            printk("\n");
-
-    }
-
-}
-
-// Reset calibration results to zero.
-void CartGridStrategy::reset_bed_level()
 {
     for (int y = 0; y < current_grid_y_size; y++) {
         for (int x = 0; x < current_grid_x_size; x++) {
-            grid[x + (current_grid_x_size * y)] = NAN;
+            printk("%1.4f ", grid[x + (current_grid_x_size * y)]);
         }
+        printk("\n");
     }
-    THEROBOT.set_max_delta(0.0);
+}
+
+void CartGridStrategy::reset_bed_level()
+{
+    for (uint16_t i = 0; i < MAX_CELLS; i++) grid[i] = NAN;
+    THEROBOT.set_max_delta(0.0f);
 }

@@ -31,25 +31,10 @@ inline ThreePointConfigT threepoint_cfg()
     return ConfigTable::config<ThreePointConfigT>(three_point_strategy_config_groups);
 }
 
-// A grid_x_size or grid_y_size of -1 falls back to size.
 #define CART_GRID_CONFIG(X) \
     X(bool, enable,               "enable",               true) \
-    X(int,  grid_size,            "size",                 15) \
-    X(int,  grid_x_size,          "grid_x_size",          -1) \
-    X(int,  grid_y_size,          "grid_y_size",          -1) \
-    X(float, tolerance,           "tolerance",            0.03f) \
-    X(bool, save,                 "save",                 false) \
-    X(bool, do_home,              "do_home",              true) \
-    X(bool, only_by_two_corners,  "only_by_two_corners",  true) \
-    X(bool, human_readable,       "human_readable",       true) \
-    X(bool, do_manual_attach,     "m_attach",             false) \
     X(float, height_limit,        "height_limit",         NAN) \
-    X(float, dampening_start,     "dampening_start",      NAN) \
-    X(float, x_size,              "x_size",               50.0f) \
-    X(float, y_size,              "y_size",               50.0f) \
-    X(float, initial_height,      "initial_height",       NAN) \
-    X(floats, probe_offsets,      "probe_offsets",        "0,0,0", 3) \
-    X(floats, mount_position,     "mount_position",       "0,0,50", 3)
+    X(float, dampening_start,     "dampening_start",      NAN)
 CONFIG_STRUCT(CartGridConfigT, CART_GRID_CONFIG);
 extern const ConfigTable::Group cart_grid_strategy_config_groups[];
 inline CartGridConfigT cartgrid_cfg()
