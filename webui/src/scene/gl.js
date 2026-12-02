@@ -150,7 +150,10 @@ export function renderer(canvas) {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     for (const d of draws) {
-      if (!d.b.count) continue;
+      const first = d.first || 0;
+      if (!d.b.count || first < 0 || first >= d.b.count) continue;
+      const count = d.count != null ? Math.min(d.count, d.b.count - first) : d.b.count - first;
+      if (count <= 0) continue;
       const p = d.b.mesh ? mesh : lines;
       gl.useProgram(p);
       gl.uniformMatrix4fv(gl.getUniformLocation(p, 'mvp'), false, mvp);
@@ -166,7 +169,7 @@ export function renderer(canvas) {
       if (d.depth === false) gl.disable(gl.DEPTH_TEST);
       const noMask = !d.b.mesh || d.depthWrite === false;
       if (noMask) gl.depthMask(false);
-      gl.drawArrays(d.b.mesh ? gl.TRIANGLES : gl.LINES, 0, d.b.count);
+      gl.drawArrays(d.b.mesh ? gl.TRIANGLES : gl.LINES, first, count);
       if (noMask) gl.depthMask(true);
       gl.enable(gl.DEPTH_TEST);
     }

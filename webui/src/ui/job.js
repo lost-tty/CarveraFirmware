@@ -113,7 +113,7 @@ function Program({ path, name, macro, args, line, read, choosable, caller, r, bp
   const rows = [];
   for (let i = first; i < last; i++) {
     const n = i + 1;
-    rows.push(h(Row, { n, text: lines[i], here: n === line, caller, top: i * ROW, r,
+    rows.push(h(Row, { key: n, n, text: lines[i], here: n === line, caller, top: i * ROW, r,
                        ahead: active(r) && n > line && n <= read,
                        bp: choosable && bpSet.has(n), sel: choosable && selLine === n,
                        onSel, onBp }));

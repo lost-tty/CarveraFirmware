@@ -106,23 +106,63 @@ function pick(r, parts) {
   return best < Infinity ? r.origin.map((o, k) => o + r.dir[k] * best) : null;
 }
 
-// Toolpath split into Z-ordered layers: rapids < cuts < done < selected < active.
-function pathLines(tp, now, doneLine, selLine) {
-  const rapids = [], cuts = [], done = [], sel = [], here = [];
-  const p = tp.points;
-  const push = (dst, k, c) =>
-    dst.push(p[k], p[k + 1], p[k + 2], c[0], c[1], c[2], c[3],
-             p[k + 3], p[k + 4], p[k + 5], c[0], c[1], c[2], c[3]);
-  for (let i = 0; i < tp.cuts.length; i++) {
-    const k = i * 6, ln = tp.lines[i];
-    if (!tp.cuts[i]) push(rapids, k, RAPID);
-    else if (ln < doneLine) push(done, k, DONE);
-    else push(cuts, k, CUT);
-    if (selLine && ln === selLine) push(sel, k, SEL);
-    if (ln === now) push(here, k, LINE_NOW);
+// Pre-build static WebGL buffers once per toolpath; done/cuts split and sel/here use O(log N) search.
+function lowerBound(arr, target) {
+  let lo = 0, hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (arr[mid] < target) lo = mid + 1;
+    else hi = mid;
   }
-  return [new Float32Array(rapids), new Float32Array(cuts), new Float32Array(done),
-          new Float32Array(sel), new Float32Array(here)];
+  return lo;
+}
+
+function buildPath(tp) {
+  const n = tp.cuts.length, p = tp.points;
+  let nCut = 0;
+  for (let i = 0; i < n; i++) if (tp.cuts[i]) nCut++;
+  const rapids = new Float32Array((n - nCut) * 14);
+  const cuts = new Float32Array(nCut * 14);
+  const done = new Float32Array(nCut * 14);
+  const cutLines = new Uint32Array(nCut);
+  let ri = 0, ci = 0, li = 0;
+  const write = (dst, o, k, c) => {
+    dst[o] = p[k]; dst[o + 1] = p[k + 1]; dst[o + 2] = p[k + 2];
+    dst[o + 3] = c[0]; dst[o + 4] = c[1]; dst[o + 5] = c[2]; dst[o + 6] = c[3];
+    dst[o + 7] = p[k + 3]; dst[o + 8] = p[k + 4]; dst[o + 9] = p[k + 5];
+    dst[o + 10] = c[0]; dst[o + 11] = c[1]; dst[o + 12] = c[2]; dst[o + 13] = c[3];
+  };
+  for (let i = 0; i < n; i++) {
+    const k = i * 6;
+    if (!tp.cuts[i]) {
+      write(rapids, ri, k, RAPID);
+      ri += 14;
+    } else {
+      write(cuts, ci, k, CUT);
+      write(done, ci, k, DONE);
+      cutLines[li++] = tp.lines[i];
+      ci += 14;
+    }
+  }
+  return { rapids, cuts, done, cutLines };
+}
+
+function lineSegs(tp, line, c) {
+  if (!tp || !line) return EMPTY;
+  const lines = tp.lines, p = tp.points;
+  const start = lowerBound(lines, line);
+  let end = start;
+  while (end < lines.length && lines[end] === line) end++;
+  if (end === start) return EMPTY;
+  const out = new Float32Array((end - start) * 14);
+  for (let i = start, o = 0; i < end; i++, o += 14) {
+    const k = i * 6;
+    out[o] = p[k]; out[o + 1] = p[k + 1]; out[o + 2] = p[k + 2];
+    out[o + 3] = c[0]; out[o + 4] = c[1]; out[o + 5] = c[2]; out[o + 6] = c[3];
+    out[o + 7] = p[k + 3]; out[o + 8] = p[k + 4]; out[o + 9] = p[k + 5];
+    out[o + 10] = c[0]; out[o + 11] = c[1]; out[o + 12] = c[2]; out[o + 13] = c[3];
+  }
+  return out;
 }
 
 export function View3d() {
@@ -223,22 +263,32 @@ export function View3d() {
   const doneLine = s.job.known && s.done && s.done.key === `${s.job.path} ${s.job.size}`
     ? s.done.line : 0;
   const pathKey = useRef(null);
-  if (r && (pathKey.current !== tp || b.line !== s.job.line || b.doneLine !== doneLine ||
-            b.selLine !== s.selLine)) {
-    const empty = new Float32Array(0);
-    const [rapids, cuts, done, sel, here] = tp
-      ? pathLines(tp, s.job.line, doneLine, s.selLine)
-      : [empty, empty, empty, empty, empty];
-    if (pathKey.current !== tp) r.set(b.rapids, rapids);
-    r.set(b.cuts, cuts);
-    r.set(b.done, done);
-    r.set(b.sel, sel);
-    r.set(b.here, here);
+  if (r && pathKey.current !== tp) {
+    if (tp) {
+      const built = buildPath(tp);
+      r.set(b.rapids, built.rapids);
+      r.set(b.cuts, built.cuts);
+      r.set(b.done, built.done);
+      b.cutLines = built.cutLines;
+    } else {
+      r.set(b.rapids, EMPTY);
+      r.set(b.cuts, EMPTY);
+      r.set(b.done, EMPTY);
+      b.cutLines = null;
+    }
     pathKey.current = tp;
-    b.line = s.job.line;
-    b.doneLine = doneLine;
+    b.line = -1;
+    b.selLine = -1;
+  }
+  if (r && b.selLine !== s.selLine) {
+    r.set(b.sel, lineSegs(tp, s.selLine, SEL));
     b.selLine = s.selLine;
   }
+  if (r && b.line !== s.job.line) {
+    r.set(b.here, lineSegs(tp, s.job.line, LINE_NOW));
+    b.line = s.job.line;
+  }
+  const doneVerts = b.cutLines && doneLine > 0 ? lowerBound(b.cutLines, doneLine) * 2 : 0;
 
   const stockTopZ = hold.mount !== 'rotary' && hold.blockOn ? BED_Z + block.z + block.h : null;
   const lvlZ = (stockTopZ != null ? stockTopZ : BED_Z) + 0.15;
@@ -306,8 +356,8 @@ export function View3d() {
       { b: b.lvlMesh, depth: pathDepth },
       { b: b.lvlLine, depth: pathDepth },
       { b: b.rapids, off: offset, depth: pathDepth },
-      { b: b.cuts, off: offset, depth: pathDepth },
-      { b: b.done, off: offset, depth: pathDepth },
+      { b: b.done, off: offset, depth: pathDepth, first: 0, count: doneVerts },
+      { b: b.cuts, off: offset, depth: pathDepth, first: doneVerts },
       { b: b.sel, off: offset, depth: false },
       { b: b.here, off: offset, depth: false },
     ];
