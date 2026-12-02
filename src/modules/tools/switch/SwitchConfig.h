@@ -20,6 +20,7 @@ enum : uint8_t { SW_IN_MOMENTARY, SW_IN_TOGGLE };
     X(enum, output_type,          "output_type",          "digital", switch_output_types) \
     X(int,  failsafe_set_to,      "failsafe_set_to",      0) \
     X(bool, ignore_on_halt,       "ignore_on_halt",        false) \
+    X(bool, mid_job,              "mid_job",              false) \
     X(pin,  output_pin,           "output_pin",           "nc") \
     X(pin,  pwm_pin,              "pwm_pin",              "nc") \
     /* NAN: the output type's own default applies (Switch::on_config_reload) */ \

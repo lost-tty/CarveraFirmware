@@ -33,7 +33,7 @@ class SwitchPool{
 
     private:
         void run_switch_gcode(Gcode *gcode);
-        void claim(uint16_t code, uint8_t subcode);
+        void claim(uint16_t code, uint8_t subcode, uint8_t when);
 
         // one slot per code spelling a switch answers to, on and off counted apart
         McodeRegistry::Mcode codes[2 * MAX_SWITCHES];

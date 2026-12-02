@@ -48,6 +48,7 @@ class Switch : public Module, public Killable {
         uint8_t get_subcode() const { return subcode; }
         uint16_t get_on_mcode() const { return mcode_of(on_command); }
         uint16_t get_off_mcode() const { return mcode_of(off_command); }
+        bool is_mid_job() const { return mid_job; }
         void get_state(struct pad_switch *pad) const;
         void set_state(bool on);
         void set_state(bool on, float value);
@@ -97,6 +98,7 @@ class Switch : public Module, public Killable {
             uint16_t  name_checksum:16;
             bool      switch_state:1;
             bool      ignore_on_halt:1;
+            bool      mid_job:1;
             bool      failsafe:1;
         };
 };

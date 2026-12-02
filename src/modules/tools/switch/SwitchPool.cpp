@@ -33,12 +33,17 @@ static const ConfigTable::Override vacuum_ov[] = {
     CFG_SET(SwitchConfigT, output_type, "digitalpwm"),
     CFG_SET(SwitchConfigT, pwm_pin, "2.3"),
     CFG_SET(SwitchConfigT, default_on_value, 80.0f),
+    CFG_SET(SwitchConfigT, mid_job, true),
 };
-static const ConfigTable::Override air_ov[] = { CMDS("M7", "M9", "0.11") };
+static const ConfigTable::Override air_ov[] = {
+    CMDS("M7", "M9", "0.11"),
+    CFG_SET(SwitchConfigT, mid_job, true),
+};
 static const ConfigTable::Override light_ov[] = {
     CMDS("M821", "M822", "2.0"),
     CFG_SET(SwitchConfigT, startup_state, true),
     CFG_SET(SwitchConfigT, ignore_on_halt, true),
+    CFG_SET(SwitchConfigT, mid_job, true),
 };
 static const ConfigTable::Override spindlefan_ov[] = {
     CMDS("M811", "M812", "2.1"),
@@ -48,6 +53,7 @@ static const ConfigTable::Override spindlefan_ov[] = {
 static const ConfigTable::Override extend_ov[] = {
     CMDS("M851", "M852", "2.2"),
     CFG_SET(SwitchConfigT, output_type, "hwpwm"),
+    CFG_SET(SwitchConfigT, mid_job, true),
 };
 static const ConfigTable::Override toolsensor_ov[] = { CMDS("M831", "M832", "1.22") };
 static const ConfigTable::Override probecharger_ov[] = {
@@ -133,14 +139,17 @@ void SwitchPool::run_switch_gcode(Gcode *gcode)
     }
 }
 
-void SwitchPool::claim(uint16_t code, uint8_t subcode)
+void SwitchPool::claim(uint16_t code, uint8_t subcode, uint8_t when)
 {
     if(code == 0) return;
     for(size_t i = 0; i < used; i++) {
-        if(codes[i].number == code && codes[i].subcode == subcode) return;
+        if(codes[i].number == code && codes[i].subcode == subcode) {
+            if(when == McodeRegistry::ACTION) codes[i].when = McodeRegistry::ACTION;
+            return;
+        }
     }
     // a refused slot was never written, so it must not count against the budget
-    if(ADD_SUBCODE(codes[used], code, subcode, ACTION, SwitchPool::run_switch_gcode)) used++;
+    if(McodeRegistry::add<SwitchPool, &SwitchPool::run_switch_gcode>(codes[used], code, subcode, when, this)) used++;
 }
 
 void SwitchPool::load_tools()
@@ -158,8 +167,9 @@ void SwitchPool::load_tools()
     if(used != 0)
         return;
     for (uint8_t i = 0; i < n_switches; i++) {
-        claim(switches[i].get_on_mcode(), switches[i].get_subcode());
-        claim(switches[i].get_off_mcode(), switches[i].get_subcode());
+        uint8_t when = switches[i].is_mid_job() ? McodeRegistry::BESIDE_JOB : McodeRegistry::ACTION;
+        claim(switches[i].get_on_mcode(), switches[i].get_subcode(), when);
+        claim(switches[i].get_off_mcode(), switches[i].get_subcode(), when);
     }
 }
 

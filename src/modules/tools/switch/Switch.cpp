@@ -61,6 +61,7 @@ void Switch::load_config(const SwitchConfigT &cfg)
         uint8_t type = cfg.output_type;
         this->failsafe= cfg.failsafe_set_to;
         this->ignore_on_halt= cfg.ignore_on_halt;
+        this->mid_job= cfg.mid_job;
 
         if(type == SW_OUT_PWM){
             this->output_type= SIGMADELTA;
@@ -250,6 +251,7 @@ bool Switch::match_input_off_gcode(const Gcode *gcode) const
 
 void Switch::turn_on_switch(float value)
 {
+    taskENTER_CRITICAL();
     if (this->output_type == SIGMADELTA) {
         // SIGMADELTA output pin turn on (or off if S0)
         if (value >= 0) {
@@ -311,10 +313,12 @@ void Switch::turn_on_switch(float value)
         }
         this->pwm_pin->write(confine(this->switch_value, this->min_pwm, this->max_pwm) / 100.0F);
     }
+    taskEXIT_CRITICAL();
 }
 
 void Switch::turn_off_switch()
 {
+    taskENTER_CRITICAL();
     // drain queue
     this->switch_value = 0;
     this->switch_state = false;
@@ -334,7 +338,7 @@ void Switch::turn_off_switch()
     	this->digital_pin->set(false);
     	this->pwm_pin->write(confine(this->switch_value, this->min_pwm, this->max_pwm) / 100.0F);
     }
-
+    taskEXIT_CRITICAL();
 }
 
 // only the G code form comes through here; the M code form is registered
@@ -362,6 +366,7 @@ void Switch::kill()
 {
     if(this->ignore_on_halt) return;
 
+    taskENTER_CRITICAL();
     const float pwm = this->failsafe ? 1.0F : 0.0F;
     switch(this->output_type) {
         case DIGITAL: this->digital_pin->set(this->failsafe); break;
@@ -371,6 +376,7 @@ void Switch::kill()
         case DIGITALPWM: this->digital_pin->set(this->failsafe); this->pwm_pin->write(pwm); break;
         case NONE: break;
     }
+    taskEXIT_CRITICAL();
 }
 
 void Switch::get_state(struct pad_switch *pad) const
