@@ -72,14 +72,15 @@ void MainButton::configure()
 void MainButton::on_module_loaded()
 {
     this->using_12v = false;
+    this->light_auto_off = false;
     this->led_update_timer = 0;
     this->second_counter = 0;
     this->hold_toggle = 0;
     this->button_state = NONE;
     this->button_pressed = false;
-    this->sleep_countdown_us = us_ticker_read();
-    this->light_countdown_us = us_ticker_read();
-    this->power_fan_countdown_us = us_ticker_read();
+    this->sleep_idle_s = 0;
+    this->light_idle_s = 0;
+    this->power_fan_idle_s = 0;
 
     const MainButtonConfig &main_button_config =
         ConfigTable::config<MainButtonConfig>(main_button_config_groups);
@@ -140,32 +141,65 @@ void MainButton::e_stop_irq() {
     if(this->e_stop.get()) machine_task.halt(E_STOP, "e-stop");
 }
 
+static bool is_active(uint8_t state)
+{
+    return state != IDLE && state != SLEEP && state != ALARM;
+}
+
 // the power fan runs while anything draws current, and for a while after
-void MainButton::update_power(uint8_t state)
+void MainButton::update_power(uint8_t state, bool tick_1s)
 {
     if((state == IDLE || state == SLEEP) && !using_12v) {
-        if(us_ticker_read() - power_fan_countdown_us > (uint32_t)cfg.power_fan_delay_s * 1000000) switch_power_12(0);
+        if(tick_1s && power_fan_idle_s <= (uint32_t)cfg.power_fan_delay_s) {
+            if(++power_fan_idle_s > (uint32_t)cfg.power_fan_delay_s) switch_power_12(0);
+        }
     } else if(state != ALARM) {
         switch_power_12(1);
-        power_fan_countdown_us = us_ticker_read();
+        power_fan_idle_s = 0;
     }
 }
 
 // idle for long enough and the machine puts itself to sleep, or at least turns the light off
-void MainButton::update_timeouts(uint8_t state)
+void MainButton::update_timeouts(uint8_t state, bool tick_1s)
 {
-    if(cfg.auto_sleep && cfg.auto_sleep_min > 0) {
-        if(state != IDLE) sleep_countdown_us = us_ticker_read();
-        else if(us_ticker_read() - sleep_countdown_us > (uint32_t)cfg.auto_sleep_min * 60 * 1000000) go_to_sleep();
+    if(is_active(state) && light_auto_off) {
+        light_auto_off = false;
+        if(cfg.light_startup) SwitchPool::set_state(light_checksum, true);
     }
 
-    if(cfg.light_startup && cfg.turn_off_min > 0) {
-        if(state != IDLE) {
-            light_countdown_us = us_ticker_read();
-            SwitchPool::set_state(light_checksum, true);
-        } else if(us_ticker_read() - light_countdown_us > (uint32_t)cfg.turn_off_min * 60 * 1000000) {
-            SwitchPool::set_state(light_checksum, false);
+    if(state != IDLE) {
+        sleep_idle_s = 0;
+        light_idle_s = 0;
+        return;
+    }
+    if(!tick_1s) return;
+
+    if(cfg.auto_sleep && cfg.auto_sleep_min > 0) {
+        if(++sleep_idle_s >= (uint32_t)cfg.auto_sleep_min * 60) {
+            sleep_idle_s = 0;
+            go_to_sleep();
+            return;
         }
+    } else {
+        sleep_idle_s = 0;
+    }
+
+    if(cfg.turn_off_min > 0) {
+        struct pad_switch pad;
+        bool light_on = SwitchPool::get_state(light_checksum, &pad) && pad.state;
+        if(!light_on) {
+            light_idle_s = 0;
+        } else {
+            light_auto_off = false;
+            if(++light_idle_s >= (uint32_t)cfg.turn_off_min * 60) {
+                light_idle_s = 0;
+                light_auto_off = true;
+                SwitchPool::set_state(light_checksum, false);
+            }
+        }
+    } else {
+        light_idle_s = 0;
+        light_auto_off = false;
     }
 }
 
@@ -244,8 +278,8 @@ void MainButton::handle_button()
     if(cfg.stop_on_cover_open && !machine_task.is_halted() && program.playing() && !endstops.cover_closed())
         machine_task.halt(COVER_OPEN, "cover open");
 
-    update_power(state);
-    update_timeouts(state);
+    update_power(state, false);
+    update_timeouts(state, false);
 
     if(button_state == BUTTON_SHORT_PRESSED) short_press(state);
     else if(button_state == BUTTON_LONG_PRESSED) long_press(state);
@@ -261,6 +295,9 @@ void MainButton::button_tick()
     if(++second_counter >= (uint32_t)cfg.poll_frequency) {
         second_counter = 0;
         check_12v();
+        uint8_t state = THEKERNEL->get_state();
+        update_power(state, true);
+        update_timeouts(state, true);
     }
 
     handle_button();

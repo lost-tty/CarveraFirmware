@@ -46,8 +46,8 @@ class MainButton : public Module, public Killable {
         void button_tick();     // the polling timer, everything below runs from it
         void check_12v();
         void handle_button();
-        void update_power(uint8_t state);
-        void update_timeouts(uint8_t state);
+        void update_power(uint8_t state, bool tick_1s);
+        void update_timeouts(uint8_t state, bool tick_1s);
         void go_to_sleep();
         void short_press(uint8_t state);
         void long_press(uint8_t state);
@@ -73,21 +73,21 @@ class MainButton : public Module, public Killable {
         Pin PS12;
         Pin PS24;
 
-        uint32_t power_fan_countdown_us;
+        uint32_t power_fan_idle_s;
 
         uint8_t hold_toggle;
         uint8_t led_update_timer;
         uint32_t second_counter;
         uint32_t button_press_time;
 
-        uint32_t sleep_countdown_us;
-
-        uint32_t light_countdown_us;
+        uint32_t sleep_idle_s;
+        uint32_t light_idle_s;
 
         bool button_pressed;
         volatile BUTTON_STATE button_state;
 
         bool using_12v;
+        bool light_auto_off;
 };
 
 extern MainButton mainbutton;

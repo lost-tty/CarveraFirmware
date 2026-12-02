@@ -390,53 +390,12 @@ void Switch::set_state(bool on)
 {
     if(on) turn_on_switch(-1);
     else turn_off_switch();
-
-    drive_output();
 }
 
 void Switch::set_state(bool on, float value)
 {
     if(on) turn_on_switch(value);
     else turn_off_switch();
-}
-
-// pins only; the switch's g code is dispatched from the main loop
-void Switch::drive_output()
-{
-    if(this->switch_state) {
-            if(this->output_type == SIGMADELTA) {
-                this->sigmadelta_pin->pwm(this->switch_value); // this requires the value has been set otherwise it switches on to whatever it last was
-
-            } else if (this->output_type == HWPWM) {
-                this->pwm_pin->write(this->default_on_value/100.0F);
-
-            } else if (this->output_type == SWPWM) {
-                this->swpwm_pin->write(this->default_on_value/100.0F);
-
-            } else if (this->output_type == DIGITAL) {
-                this->digital_pin->set(true);
-            } else if (this->output_type == DIGITALPWM) {
-            	this->digital_pin->set(true);
-            	this->switch_value = this->default_on_value;
-                this->pwm_pin->write(confine(this->switch_value, this->min_pwm, this->max_pwm) / 100.0F);
-            }
-
-    } else {
-            if(this->output_type == SIGMADELTA) {
-                this->sigmadelta_pin->set(false);
-
-            } else if (this->output_type == HWPWM) {
-                this->pwm_pin->write(this->switch_value/100.0F);
-
-            } else if (this->output_type == SWPWM) {
-                this->swpwm_pin->write(this->switch_value/100.0F);
-
-            } else if (this->output_type == DIGITAL) {
-                this->digital_pin->set(false);
-            } else if (this->output_type == DIGITALPWM) {
-            	this->digital_pin->set(false);
-            }
-    }
 }
 
 

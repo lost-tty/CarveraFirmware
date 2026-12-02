@@ -54,7 +54,6 @@ class Switch : public Module, public Killable {
         void set_state(bool on, float value);
 
         void on_module_loaded();
-        void drive_output();
         void load_config(const SwitchConfigT &cfg);
         // Codes and pins are claimed at boot; changing them requires a restart.
         void configure(const SwitchConfigT &cfg);
