@@ -43,6 +43,7 @@ class StreamOutput {
 
         virtual int printf(const char *format, ...) __attribute__ ((format(printf, 2, 3)));
         virtual int vprintf(const char*, va_list);
+        int errorf(const char *format, ...) __attribute__ ((format(printf, 2, 3)));
         virtual void send(uint8_t type, const void *payload, size_t len);
         virtual int puts(const char* buf, int size = 0) = 0;
 

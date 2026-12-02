@@ -129,7 +129,7 @@ const Player::Cmd Player::COMMANDS[] = {
 void Player::shell(void *self, const char *name, std::string args, StreamOutput *stream)
 {
     if(machine_task.is_halted() && strcmp(name, "job") != 0) {
-        stream->printf("error:Alarm lock\n");
+        stream->errorf("Alarm lock");
         return;
     }
 
@@ -143,7 +143,7 @@ void Player::buffer_command( string parameters, StreamOutput *stream )
 {
     string err;
     if (!gcode_dispatch.buffer(parameters, stream, err)) {
-        stream->printf("error:%s\r\n", err.c_str());
+        stream->errorf("%s", err.c_str());
         return;
     }
     stream->printf("Command buffered: %s\r\n", parameters.c_str());
@@ -152,18 +152,18 @@ void Player::buffer_command( string parameters, StreamOutput *stream )
 bool Player::open_job(const string &path, StreamOutput *stream)
 {
     if (program.busy() || program.suspended()) {
-        stream->printf("Currently printing, abort print first\r\n");
+        stream->errorf("Currently printing, abort print first");
         return false;
     }
 
     if (machine_task.is_jogging()) {
-        stream->printf("error:busy, jogging\r\n");
+        stream->errorf("busy, jogging");
         return false;
     }
 
     string err;
     if (!program.load_job(path, err)) {
-        stream->printf("%s\r\n", err.c_str());
+        stream->errorf("%s", err.c_str());
         return false;
     }
 
@@ -178,7 +178,7 @@ static bool homed(StreamOutput *stream)
     if (machine_task.homed())
         return true;
 
-    stream->printf("error:Machine has not been homed, home first\r\n");
+    stream->errorf("Machine has not been homed, home first");
     return false;
 }
 
@@ -192,7 +192,7 @@ void Player::play_command( string parameters, StreamOutput *stream )
 
     string path = name.empty() ? last.path : absolute_from_relative(name, stream);
     if (path.empty()) {
-        stream->printf("error:no job to play\r\n");
+        stream->errorf("no job to play");
         return;
     }
 
@@ -227,7 +227,8 @@ void Player::job_unload( string, StreamOutput *stream )
             m1_stops = false;
         }
     }
-    stream->printf(ok ? "Unloaded\r\n" : "error:busy, abort first\r\n");
+    if (ok) stream->printf("Unloaded\r\n");
+    else stream->errorf("busy, abort first");
 }
 
 void Player::break_command( string parameters, StreamOutput *stream )
@@ -242,14 +243,14 @@ void Player::break_command( string parameters, StreamOutput *stream )
         char *ptr = nullptr;
         unsigned long line = strtoul(arg.c_str(), &ptr, 10);
         if (ptr == arg.c_str() || line == 0) {
-            stream->printf("error:bad line number\r\n");
+            stream->errorf("bad line number");
             return;
         }
         unsigned bp_line = (unsigned)line;
         bool added = false;
         const char *err = nullptr;
         if (!program.toggle_breakpoint(bp_line, added, &err)) {
-            stream->printf("error:%s\r\n", err ? err : "cannot set breakpoint");
+            stream->errorf("%s", err ? err : "cannot set breakpoint");
             return;
         }
         stream->printf("Breakpoint %s at line %u\r\n", added ? "set" : "removed", bp_line);
@@ -270,13 +271,13 @@ void Player::break_command( string parameters, StreamOutput *stream )
 void Player::goto_command( string parameters, StreamOutput *stream )
 {
     if (!program.suspended()) {
-        stream->printf("Can only jump when pausing!\r\n");
+        stream->errorf("Can only jump when pausing!");
         return;
     }
 
     if (!program.playing()) {
-    	stream->printf("Missing file handle!\r\n");
-    	return;
+        stream->errorf("Missing file handle!");
+        return;
     }
 
     string line_str = shift_parameter(parameters);
@@ -286,7 +287,7 @@ void Player::goto_command( string parameters, StreamOutput *stream )
         if(line < 1) line = 1;
         string err;
         if (!program.jump(line, err)) {
-            stream->printf("error:%s\r\n", err.c_str());
+            stream->errorf("%s", err.c_str());
             return;
         }
         stream->printf("Goto line %lu...\r\n", line);
@@ -495,12 +496,12 @@ void Player::suspend_command(string parameters, StreamOutput *stream )
 void Player::suspend(StreamOutput *stream)
 {
     if (program.suspended()) {
-        stream->printf("Already suspended!\n");
+        stream->errorf("Already suspended!");
         return;
     }
 
     if(!program.busy()) {
-        stream->printf("Can not suspend when not playing file!\n");
+        stream->errorf("Can not suspend when not playing file!");
         return;
     }
 
@@ -531,7 +532,7 @@ void Player::resume(StreamOutput *stream)
         return;
     }
     if(!program.suspended()) {
-        stream->printf("Not suspended\n");
+        stream->errorf("Not suspended");
         return;
     }
 
@@ -546,13 +547,13 @@ void Player::step_command(string parameters, StreamOutput *stream)
 {
     string how = shift_parameter(parameters);
     if (how != "" && how != "over" && how != "out") {
-        stream->printf("error:step [over|out]\r\n");
+        stream->errorf("step [over|out]");
         return;
     }
 
     // a feed hold on a job or a script counts as suspended
     if (!program.suspended() && !(program.busy() && THEKERNEL->get_feed_hold())) {
-        stream->printf("Not suspended\n");
+        stream->errorf("Not suspended");
         return;
     }
 
@@ -561,5 +562,5 @@ void Player::step_command(string parameters, StreamOutput *stream)
 
     Program::Step step = how == "over" ? Program::OVER : how == "out" ? Program::OUT : Program::INTO;
     if (!program.step(step))
-        stream->printf("error:the last step still runs\r\n");
+        stream->errorf("the last step still runs");
 }

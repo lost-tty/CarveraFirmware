@@ -117,6 +117,47 @@ void StreamOutput::send(uint8_t type, const void *payload, size_t len)
     unlock_output();
 }
 
+// A message that fits a frame costs no heap: one static buffer, held under the output lock
+// through send(). A longer one takes a heap buffer, truncated only when there is none.
+static int format_and_send(StreamOutput *self, const char *prefix, const char *suffix,
+                           const char *format, va_list args)
+{
+    static char text[MAX_FRAME_PAYLOAD + 1];
+    size_t plen = prefix ? strlen(prefix) : 0;
+    size_t slen = suffix ? strlen(suffix) : 0;
+    va_list again;
+    va_copy(again, args);
+    lock_output();
+    if (plen) memcpy(text, prefix, plen);
+    size_t room = sizeof(text) > plen + slen ? sizeof(text) - plen - slen : 1;
+    int body = vsnprintf(text + plen, room, format, args);
+    if (body < 0) body = 0;
+    size_t total = plen + (size_t)body + slen;
+    char *buffer = text;
+    if (total >= sizeof(text)) {
+        buffer = new (std::nothrow) char[total + 1];
+        if (buffer == nullptr) {
+            buffer = text;
+            size_t cap = sizeof(text) - 1 - slen;
+            if (slen) memcpy(buffer + cap, suffix, slen);
+            total = sizeof(text) - 1;
+        } else {
+            if (plen) memcpy(buffer, prefix, plen);
+            vsnprintf(buffer + plen, (size_t)body + 1, format, again);
+            if (slen) memcpy(buffer + plen + body, suffix, slen);
+        }
+    } else if (slen) {
+        memcpy(text + plen + body, suffix, slen);
+    }
+    self->send(Frame::INFO, buffer, total);
+    unlock_output();
+    va_end(again);
+    if (buffer != text)
+        delete[] buffer;
+
+    return (int)total;
+}
+
 int StreamOutput::printf(const char *format, ...)
 {
     va_list args;
@@ -126,30 +167,16 @@ int StreamOutput::printf(const char *format, ...)
     return result;
 }
 
-// A message that fits a frame costs no heap: one static buffer, held under the output lock
-// through send(). A longer one takes a heap buffer, truncated only when there is none.
 int StreamOutput::vprintf(const char *format, va_list args)
 {
-    static char text[MAX_FRAME_PAYLOAD + 1];
-    va_list again;
-    va_copy(again, args);
-    lock_output();
-    int size = vsnprintf(text, sizeof(text), format, args);
-    char *buffer = text;
-    if (size >= (int)sizeof(text)) {
-        buffer = new (std::nothrow) char[size + 1];
-        if (buffer == nullptr) {
-            buffer = text;
-            size = sizeof(text) - 1;
-        } else {
-            vsnprintf(buffer, size + 1, format, again);
-        }
-    }
-    send(Frame::INFO, buffer, size);
-    unlock_output();
-    va_end(again);
-    if (buffer != text)
-        delete[] buffer;
+    return format_and_send(this, nullptr, nullptr, format, args);
+}
 
-    return size;
+int StreamOutput::errorf(const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    int result = format_and_send(this, "error:", "\r\n", format, args);
+    va_end(args);
+    return result;
 }
