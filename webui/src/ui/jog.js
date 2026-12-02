@@ -21,7 +21,7 @@ function Key({ label, axis, dir, cls, disabled }) {
     if (!timer.current) return;
     clearInterval(timer.current);
     timer.current = 0;
-    send('$J -s');
+    send('$J -s', true);
   };
   useEffect(() => {
     addEventListener('blur', stop);

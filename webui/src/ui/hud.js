@@ -195,6 +195,11 @@ export function Hud() {
       info.action === 'unlock' && h('button', { disabled: offline, onClick: () => send('$X') }, 'Unlock'),
       info.action === 'home' && h('button', { disabled: offline, onClick: () => send('$H') }, 'Home')),
 
+    !info && s.err && h('div', { class: 'halt warn' },
+      h('span', null, s.err),
+      h('button', { class: 'pill-x', title: 'Dismiss',
+                    onClick: () => update(st => { st.err = ''; }) }, '×')),
+
     (wcs || inch || tParts[0] || wp || al || held) && h('div', { class: 'hud-chips' },
       wcs && h('span', { class: 'tag g' }, wcs),
       inch && h('span', { class: 'tag g', title: 'Inch mode (G20)' }, 'G20'),

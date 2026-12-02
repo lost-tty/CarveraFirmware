@@ -48,6 +48,7 @@ export const S = {
   modal: load('modal', ''),           // "[G0 G54 ...]"
   clamp: '',                          // "clamped" | "loosed" | "unhomed" (pushed by ConsoleWatch)
   diag: '',                           // "{S:...|V:...|G:...}"
+  err: '',                            // latest firmware error: refusal (cleared on dismiss or next command)
   job: load('job', { known: false }),
   done: load('done', { key: '', line: 0 }),
   selLine: 0,

@@ -15,7 +15,7 @@ export const whenUp = fn => ups.push(fn);
 
 function up() {
   if (S.link === 'up') return;
-  update(s => { s.link = 'up'; });
+  update(s => { s.link = 'up'; s.err = ''; });
   ups.forEach(fn => fn());
 }
 
@@ -42,11 +42,15 @@ function dispatchEvent(type, d) {
   heard = Date.now();
   up();
   if (type === 'status') {
-    const p = parseStatus(d).fields.P;
+    const parsed = parseStatus(d);
+    const p = parsed.fields.P;
     const pct = p ? +p.split(',')[1] : null;
+    const wasAlarm = /^Alarm/.test(parseStatus(S.status || '').state);
+    const isAlarm = /^Alarm/.test(parsed.state);
     update(s => {
       s.status = d;
       if (pct != null && !isNaN(pct)) s.percent = pct;
+      if (wasAlarm !== isAlarm) s.err = '';
     }, 'status');
   } else if (type === 'modal') {
     update(s => { s.modal = d; }, 'modal');
@@ -58,7 +62,9 @@ function dispatchEvent(type, d) {
   } else if (type === 'info') {
     for (const l of d.split('\n')) {
       const line = l.replace(/\r$/, '');
-      if (line) log(line);
+      if (!line) continue;
+      log(line);
+      if (/^error:/i.test(line)) update(s => { s.err = line.replace(/^error:\s*/i, ''); });
     }
   } else if (type === 'diag') {
     update(s => { s.diag = d; });
@@ -83,7 +89,7 @@ export function connect() {
     };
     sock.onclose = () => {
       if (ws === sock) ws = null;
-      update(s => { s.link = 'down'; });
+      update(s => { s.link = 'down'; s.err = ''; });
       if (!retry) retry = setTimeout(() => { retry = 0; open(); }, 1000);
     };
     sock.onerror = () => sock.close();
@@ -92,7 +98,7 @@ export function connect() {
   // the machine pushes at least once a second while watched
   setInterval(() => {
     if (S.link === 'up' && Date.now() - heard > STALE_MS) {
-      update(s => { s.link = 'down'; });
+      update(s => { s.link = 'down'; s.err = ''; });
       if (ws && ws.readyState === WebSocket.OPEN) ws.close();
     }
   }, 1000);
@@ -105,7 +111,10 @@ function post(path, body) {
 // A console line, as typed: its output comes back on the stream. `shown` is what the log
 // says of it, when the line itself carries the shell's stand-ins.
 export function send(line, quiet, shown = line) {
-  if (!quiet) log('> ' + shown);
+  if (!quiet) {
+    if (S.err) update(s => { s.err = ''; });
+    log('> ' + shown);
+  }
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(line);
     return Promise.resolve();

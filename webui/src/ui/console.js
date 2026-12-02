@@ -134,7 +134,7 @@ export function Console() {
       h('button', { class: 'mdi-send', onClick: submit, disabled: !text.trim() }, 'Send'),
       h('button', { class: 'mdi-logbtn' + (open ? ' on' : ''), onClick: () => setOpen(o => !o),
                     title: last || 'Toggle console log' },
-        last && !open && h('span', { class: 'mdi-last' }, last),
+        last && !open && h('span', { class: 'mdi-last' + (/^error:/i.test(last) ? ' red' : '') }, last),
         h('span', null, open ? 'Log ▼' : 'Log ▲')),
       h('button', { class: 'mdi-iobtn' + (io ? ' on' : ''), onClick: () => setIo(v => !v),
                     title: 'Live input & output monitor (5 Hz diagnose)' }, 'I/O')));

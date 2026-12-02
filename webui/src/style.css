@@ -55,7 +55,9 @@ input[type=radio], input[type=range] { accent-color: var(--orange); }
 .halt { display: flex; align-items: center; justify-content: space-between; gap: 8px;
   color: var(--red); background: rgba(230, 110, 92, .14); padding: 4px 8px; border-radius: 4px;
   margin-top: 6px; font-size: var(--fs-sm); }
+.halt.warn { color: var(--orange); background: rgba(242, 189, 77, .14); }
 .halt button { font-size: var(--fs-sm); background: rgba(230, 110, 92, .35); }
+.halt .pill-x { background: none; color: inherit; }
 .hud-grid { margin-top: 8px; display: grid; grid-template-columns: auto 1fr; gap: 10px;
   align-items: center; }
 .dro { display: flex; flex-direction: column; gap: 3px; font-family: var(--mono); }
