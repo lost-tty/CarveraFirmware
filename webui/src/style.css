@@ -241,9 +241,10 @@ button:disabled { opacity: .4; cursor: default; }
 .pv-body .lines { padding: 4px 0 4px 8px; }
 .pv-foot { display: flex; align-items: center; gap: 6px; padding: 8px 12px;
   background: #1d1f24; border-top: 1px solid var(--grid); }
-.pv-foot .op-start, .dt-row .op-start { background: rgba(92, 209, 138, .22); color: var(--green);
-  font-weight: 600; }
-.pv-foot .op-start:hover:not(:disabled), .dt-row .op-start:hover:not(:disabled) {
+.pv-foot .op-start, .dbtns .op-start, .dt-row .op-start { background: rgba(92, 209, 138, .22);
+  color: var(--green); font-weight: 600; }
+.pv-foot .op-start:hover:not(:disabled), .dbtns .op-start:hover:not(:disabled),
+.dt-row .op-start:hover:not(:disabled) {
   background: rgba(92, 209, 138, .32); }
 .pv-close { margin-left: auto; }
 .drop-veil { position: fixed; inset: 0; z-index: 12; pointer-events: none;
@@ -357,7 +358,8 @@ button:disabled { opacity: .4; cursor: default; }
   flex-direction: column; gap: 5px; }
 .dline { display: flex; gap: 10px; align-items: baseline; white-space: nowrap; overflow: hidden; }
 .dname { overflow: hidden; text-overflow: ellipsis; }
-.dbtns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.dbtns { display: flex; flex-wrap: wrap; gap: 4px; }
+.dbtns button { flex: 1 0 auto; }
 
 .fcols .col { background: none; padding: 0; text-align: left; font-size: var(--fs-sm);
   color: var(--dim); }

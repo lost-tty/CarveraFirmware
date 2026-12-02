@@ -192,8 +192,9 @@ export function Hud() {
 
     info && h('div', { class: 'halt' },
       h('span', null, info.text),
-      info.action === 'unlock' && h('button', { disabled: offline, onClick: () => send('$X') }, 'Unlock'),
-      info.action === 'home' && h('button', { disabled: offline, onClick: () => send('$H') }, 'Home')),
+      h('div', { class: 'row' },
+        info.action === 'home' && h('button', { disabled: offline, onClick: () => send('$H') }, 'Home'),
+        h('button', { disabled: offline, title: 'Unlock alarm ($X)', onClick: () => send('$X') }, 'Unlock'))),
 
     !info && s.err && h('div', { class: 'halt warn' },
       h('span', null, s.err),

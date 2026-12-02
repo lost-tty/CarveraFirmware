@@ -76,11 +76,26 @@ function NameInput({ editing, setEditing, commit }) {
                       } });
 }
 
+// Shared action buttons for the file list footer and the preview modal
+function FileActions({ f, offline, busy, loaded, dirShown, onPreview, onJob, onDownload, onRename, onRemove, onClose }) {
+  const file = f && !f.dir;
+  const isCode = !!(file && PROGRAM.test(f.name));
+  const b = (label, on, fn, cls) =>
+    h('button', { class: cls, disabled: !on, onClick: fn }, label);
+  const act = fn => () => { if (onClose) onClose(); if (fn) fn(); };
+  return [
+    b('Set as job', isCode && !busy, act(onJob), 'op-start'),
+    onPreview && b('Preview', file && !offline, onPreview),
+    b('Download', file && !offline, onDownload),
+    b('Rename', f && !loaded && !offline && dirShown !== '/', act(onRename)),
+    b('Delete', file && !loaded && !offline, act(onRemove)),
+    onClose && b('Close', true, onClose, 'pv-close'),
+  ];
+}
+
 // the list's foot: the selection and what it is on one line, what can be done with it on
 // the next; without one, the folder in sum
-function Details({ f, busy, loaded, dirShown, all, act = {} }) {
-  const b = (label, on, fn) => h('button', { disabled: !on, onClick: fn }, label);
-  const file = f && !f.dir;
+function Details({ f, offline, busy, loaded, dirShown, all, act = {} }) {
   const total = all.reduce((n, e) => n + e.size, 0);
   return h('div', { class: 'details' },
     f ? h('div', { class: 'dline' }, h('span', { class: 'dname' }, f.name),
@@ -89,17 +104,16 @@ function Details({ f, busy, loaded, dirShown, all, act = {} }) {
       : h('div', { class: 'dline dim' },
           `${all.length} ${all.length === 1 ? 'entry' : 'entries'}, ${size(total)}`),
     h('div', { class: 'dbtns' },
-      b('Set as job', file && !busy, act.job),
-      b('Download', file, act.download),
-      b('Rename', f && !loaded && dirShown !== '/', act.rename),
-      b('Delete', file && !loaded, act.remove)));
+      h(FileActions, { f, offline, busy, loaded, dirShown,
+                       onPreview: act.preview, onJob: act.job, onDownload: act.download,
+                       onRename: act.rename, onRemove: act.remove })));
 }
 
 const ROW = 18;
 const BINARY = /\.(bin|img|zip|gz|png|jpe?g|gif|pdf|ico|woff2?)$/i;
 const MAX_PREVIEW = 2 * 1024 * 1024;
 
-function Preview({ f, path, offline, busy, loaded, onClose, onJob, onDownload, onRemove }) {
+function Preview({ f, path, dirShown, offline, busy, loaded, onClose, onJob, onDownload, onRename, onRemove }) {
   const [state, setState] = useState({ loading: true, lines: null, error: '' });
   const [view, setView] = useState({ top: 0, h: 420 });
   const box = useRef(null), closeRef = useRef(onClose);
@@ -173,11 +187,7 @@ function Preview({ f, path, offline, busy, loaded, onClose, onJob, onDownload, o
           onScroll: e => setView({ top: e.currentTarget.scrollTop, h: e.currentTarget.clientHeight }),
         }, h('div', { style: `height:${lines.length * ROW}px;position:relative` }, rows))),
       h('div', { class: 'pv-foot' },
-        isCode && h('button', { class: 'op-start', disabled: busy,
-                                onClick: () => { onClose(); onJob(); } }, 'Set as job'),
-        h('button', { disabled: offline, onClick: onDownload }, 'Download'),
-        h('button', { disabled: offline || loaded, onClick: () => { onClose(); onRemove(); } }, 'Delete'),
-        h('button', { class: 'pv-close', onClick: onClose }, 'Close'))));
+        h(FileActions, { f, offline, busy, loaded, dirShown, onJob, onDownload, onRename, onRemove, onClose }))));
 }
 
 function Uploads({ uploads, dismiss }) {
@@ -359,6 +369,7 @@ export function Files() {
   else body = shown.map(entry);
 
   const act = !chosen ? {} : {
+    preview: () => setPreview(chosen),
     job: () => setJob(pathOf(chosen)),
     download: () => location.assign(fileUrl(pathOf(chosen))),
     rename: () => rename(chosen),
@@ -392,13 +403,14 @@ export function Files() {
         body,
         over && h('div', { class: 'dropnote' }, `drop to upload into ${dir}`)),
       uploads.length > 0 && h(Uploads, { uploads, dismiss }),
-      h(Details, { f: chosen, busy, dirShown: dir, all: shown,
+      h(Details, { f: chosen, offline, busy, dirShown: dir, all: shown,
                    loaded: chosen && loaded(chosen), act })),
     preview && h(Preview, {
-      f: preview, path: pathOf(preview), offline, busy, loaded: loaded(preview),
+      f: preview, path: pathOf(preview), dirShown: dir, offline, busy, loaded: loaded(preview),
       onClose: () => setPreview(null),
       onJob: () => setJob(pathOf(preview)),
       onDownload: () => location.assign(fileUrl(pathOf(preview))),
+      onRename: () => { setSel(preview.name); rename(preview); },
       onRemove: () => remove(preview),
     }));
 }
