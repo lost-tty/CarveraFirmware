@@ -65,6 +65,8 @@ function Dro({ st, locked, rotary, wcs, unit }) {
   };
 
   return h('div', { class: 'dro' },
+    h('div', { class: 'dro-row dro-hdr' },
+      h('span'), h('span', null, wcs || 'WCS'), h('span', null, 'MCS'), h('span')),
     axes.map((a, i) => {
       const editing = edit && edit.axis === a;
       const tip = a === 'A'
@@ -150,13 +152,9 @@ export function Hud() {
   const al = st.fields.O;
 
   const jPct = active(jr) ? (s.percent || 0) : jr === RUN.FINISHED ? 100 : 0;
-  const jWord = jr === RUN.RUNNING ? ['Running', 'green']
-              : jr === RUN.HELD ? ['Held', 'orange']
-              : jr === RUN.SUSPENDED ? ['Suspended', 'orange']
-              : jr === RUN.FINISHED ? ['Finished', 'green']
+  const jWord = jr === RUN.FINISHED ? ['Finished', 'green']
               : jr === RUN.STOPPED ? ['Stopped', 'orange']
-              : jr === RUN.HALTED ? ['Alarm', 'red']
-              : jr === RUN.READY ? ['Ready', ''] : ['No job', 'dim'];
+              : !j.known ? ['No job', 'dim'] : null;
   const jName = j.known ? (j.path || '').split('/').pop() : '';
   const canUnload = [RUN.READY, RUN.FINISHED, RUN.STOPPED, RUN.HALTED].includes(jr);
   const startOn = !offline && !alarm && ((canUnload && !moving) || feedHeld || suspended);
@@ -179,7 +177,7 @@ export function Hud() {
           class: 'hud-jfill' + (jr === RUN.HELD || jr === RUN.SUSPENDED ? ' held' : ''),
           style: `width:${jPct}%`,
         }),
-        h('span', { class: 'hud-jstate ' + jWord[1] }, jWord[0]),
+        jWord && h('span', { class: 'hud-jstate ' + jWord[1] }, jWord[0]),
         jName && h('span', { class: 'hud-jname' }, jName),
         active(jr) && h('span', { class: 'hud-jpct' }, `${jPct.toFixed(0)}%`),
         canUnload && h('button', {
@@ -203,7 +201,10 @@ export function Hud() {
       tParts[0] && h('span', { class: 'tag t' },
         `T${tParts[0]}` + (tParts[1] ? ` TLO ${(+tParts[1]).toFixed(2)}` : '')),
       wp && h('span', { class: 'tag', title: 'Wireless probe battery' }, `Probe ${wp}V`),
-      al && h('span', { class: 'tag g', title: 'Auto-leveling active' }, `AL ${al}`),
+      al && h('span', {
+        class: 'tag g', style: 'cursor:pointer', title: 'Auto-leveling active — open Setup',
+        onClick: () => update(st => { st.ui.tab = 'setup'; }, 'ui'),
+      }, `AL ${al}`),
       held && h('span', { class: 'tag m' }, 'Held')),
 
     h('div', { class: 'hud-grid' },

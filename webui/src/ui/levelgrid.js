@@ -1,5 +1,24 @@
 // Bed-leveling grid parser, WebGL 3D/2D overlay buffers, and numeric matrix view.
 import { h } from 'preact';
+import { S, update } from '../store.js';
+
+let levelSeq = 0;
+export function refreshLevel() {
+  if (S.link !== 'up') return Promise.resolve(null);
+  const seq = ++levelSeq;
+  return fetch('/cmd/level')
+    .then(r => (r.ok ? r.text() : ''))
+    .then(t => {
+      if (seq !== levelSeq) return null;
+      const grid = parseLevel(t);
+      update(st => {
+        st.level = grid;
+        if (grid && grid.active) st.alPreview = false;
+      }, 'level');
+      return grid;
+    })
+    .catch(() => null);
+}
 
 export function parseLevel(text) {
   const lines = (text || '').trim().split(/\r?\n/).filter(Boolean);

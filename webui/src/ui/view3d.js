@@ -15,7 +15,7 @@ import { renderer, solids, wireframe } from '../scene/gl.js';
 import { matrices, ray, screen } from '../scene/math.js';
 import { openMenu } from './menu.js';
 import { ask } from './dialog.js';
-import { levelBuffers, parseLevel, previewGrid } from './levelgrid.js';
+import { levelBuffers, previewGrid, refreshLevel } from './levelgrid.js';
 
 const ISO = { yaw: -35, pitch: 35 };
 const CUT = [0.25, 0.72, 1.0, 1.0], RAPID = [0.75, 0.78, 0.85, 0.30];
@@ -146,16 +146,8 @@ export function View3d() {
   const st = parseStatus(s.status || '');
   const alVal = st.fields.O || '';
   useEffect(() => {
-    if (s.link !== 'up') return;
-    let dead = false;
-    fetch('/cmd/level').then(res => (res.ok ? res.text() : ''))
-      .then(t => { if (!dead) update(st => {
-        st.level = parseLevel(t);
-        if (alVal) st.alPreview = false;
-      }, 'level'); })
-      .catch(() => {});
-    return () => { dead = true; };
-  }, [alVal, s.link, s.levelTick]);
+    if (s.link === 'up') refreshLevel();
+  }, [alVal, s.link]);
   const inch = /\bG20\b/.test(s.modal || '');
   const uScale = inch ? 25.4 : 1;
   const fmtU = mm => (mm / uScale).toFixed(inch ? 4 : 3);
