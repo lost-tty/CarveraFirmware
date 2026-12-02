@@ -3,16 +3,57 @@
 import { h } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { S, update, useStore } from '../store.js';
-import { promptWords } from '../parse.js';
+import { promptWords, parseDiag, nums } from '../parse.js';
 import { send } from '../api.js';
 
 const HISTORY_KEEP = 200;
+
+function IoPane({ diag, link }) {
+  useEffect(() => {
+    if (link !== 'up') return;
+    send('diagnose', true);
+    const id = setInterval(() => send('diagnose', true), 200);
+    return () => clearInterval(id);
+  }, [link]);
+
+  const d = parseDiag(diag);
+  const e = nums(d.E), p = nums(d.P), a = nums(d.A), estop = nums(d.I);
+  const v = nums(d.V), f = nums(d.F), g = nums(d.G), r = nums(d.R), c = nums(d.C), t = nums(d.T);
+  const sp = nums(d.S);
+
+  const led = (label, on, warn) => h('span', { class: 'io-led' + (on ? (warn ? ' warn' : ' on') : '') },
+    h('i'), label);
+
+  return h('div', { class: 'io-pane' },
+    h('div', { class: 'io-row' },
+      h('span', { class: 'io-lbl' }, 'Inputs'),
+      led('Probe', !!p[0]),
+      led('TLS', !!p[1]),
+      led('X Lim', !!e[0], true),
+      led('Y Lim', !!e[1], true),
+      led('Z Lim', !!e[2], true),
+      led('A Lim', !!e[3], true),
+      led('Cover', !!e[5], true),
+      led('ATC Home', !!a[0]),
+      led('ATC Tool', !!a[1]),
+      led('E-Stop', !!estop[0], true)),
+    h('div', { class: 'io-row' },
+      h('span', { class: 'io-lbl' }, 'Outputs'),
+      led(sp[0] ? `Spindle ${sp[1] || 0}` : 'Spindle', !!sp[0]),
+      led(v[0] ? `Vacuum ${v[1] || 0}%` : 'Vacuum', !!v[0]),
+      led('Air', !!r[0]),
+      led('Light', !!g[0]),
+      led(f[0] ? `Fan ${f[1] || 0}%` : 'Fan', !!f[0]),
+      led('Charger', !!c[0]),
+      led('TLS Pwr', !!t[0])));
+}
 
 export function Console() {
   const s = useStore();
   const [text, setText] = useState('');
   const [pos, setPos] = useState(-1);
   const [open, setOpen] = useState(false);
+  const [io, setIo] = useState(false);
   const logRef = useRef(null), inRef = useRef(null), atEnd = useRef(true);
 
   useEffect(() => {
@@ -75,7 +116,8 @@ export function Console() {
   const prompt = promptWords(s.modal || '');
   const last = s.log.length ? s.log[s.log.length - 1] : '';
 
-  return h('div', { class: 'mdi' + (open ? ' open' : '') },
+  return h('div', { class: 'mdi' },
+    io && h(IoPane, { diag: s.diag, link: s.link }),
     open && h('div', { class: 'mdi-drawer' },
       h('div', { class: 'mdi-dhead' },
         h('span', null, 'Log'),
@@ -93,5 +135,7 @@ export function Console() {
       h('button', { class: 'mdi-logbtn' + (open ? ' on' : ''), onClick: () => setOpen(o => !o),
                     title: last || 'Toggle console log' },
         last && !open && h('span', { class: 'mdi-last' }, last),
-        h('span', null, open ? 'Log ▼' : 'Log ▲'))));
+        h('span', null, open ? 'Log ▼' : 'Log ▲')),
+      h('button', { class: 'mdi-iobtn' + (io ? ' on' : ''), onClick: () => setIo(v => !v),
+                    title: 'Live input & output monitor (5 Hz diagnose)' }, 'I/O')));
 }
