@@ -229,6 +229,35 @@ button:disabled { opacity: .4; cursor: default; }
   padding: 14px 18px; max-width: 460px; }
 .dialog p { margin: 0 0 8px; }
 .dialog .row button { width: 90px; }
+.dialog.preview { width: min(760px, 92vw); max-width: none; height: min(560px, 82vh);
+  padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pv-hdr { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  background: #1d1f24; border-bottom: 1px solid var(--grid); }
+.pv-hdr .pname { min-width: 0; }
+.pv-meta { font: var(--fs-xs) var(--mono); white-space: nowrap; margin-left: auto; }
+.pv-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #15161a; }
+.pv-body .lines { padding: 4px 0 4px 8px; }
+.pv-foot { display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+  background: #1d1f24; border-top: 1px solid var(--grid); }
+.pv-foot .op-start, .dt-row .op-start { background: rgba(92, 209, 138, .22); color: var(--green);
+  font-weight: 600; }
+.pv-foot .op-start:hover:not(:disabled), .dt-row .op-start:hover:not(:disabled) {
+  background: rgba(92, 209, 138, .32); }
+.pv-close { margin-left: auto; }
+.drop-veil { position: fixed; inset: 0; z-index: 12; pointer-events: none;
+  background: rgba(15, 17, 22, .65); display: flex; align-items: center; justify-content: center; }
+.drop-box { display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 24px 32px; border: 2px dashed var(--orange); border-radius: 8px;
+  background: rgba(26, 28, 33, .92); font-size: var(--fs-md); }
+.drop-toasts { position: fixed; left: 12px; bottom: 46px; z-index: 9; display: flex;
+  flex-direction: column; gap: 6px; width: min(340px, calc(100vw - 24px)); }
+.drop-toast { background: #23262c; border: 1px solid var(--grid); border-radius: 6px;
+  padding: 8px 10px; display: flex; flex-direction: column; gap: 5px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .5); }
+.dt-row { display: flex; align-items: center; gap: 6px; }
+.dt-row .pname { flex: 1; min-width: 0; font-size: var(--fs-xs); }
+.dt-row .op-start { flex: none; padding: 1px 7px; font-size: var(--fs-xs); }
+.dt-sub { font-size: var(--fs-xs); }
 .menu { position: absolute; background: #23262c; border: 1px solid var(--grid);
   border-radius: 4px; padding: 4px; display: flex; flex-direction: column; min-width: 170px; }
 .menu-hdr { font: var(--fs-xs) var(--mono); color: var(--dim); padding: 4px 8px 6px;

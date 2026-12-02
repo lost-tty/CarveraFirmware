@@ -7,17 +7,19 @@
 // move, Enter opens a folder, Backspace goes up, Delete deletes, F2 renames. No new job while
 // one runs.
 import { h } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { update, useStore, log } from '../store.js';
-import { send, listDir, putFile, deleteFile, makeDir, moveFile, fileUrl, shellArg } from '../api.js';
+import { send, listDir, fetchFile, putFile, deleteFile, makeDir, moveFile, fileUrl, shellArg } from '../api.js';
 import { parseListing } from '../parse.js';
 import { runOf, active } from '../run.js';
+import { pieces } from '../gcode.js';
+import { toolpath } from '../toolpath.js';
 import { ask } from './dialog.js';
 import { openMenu } from './menu.js';
 
 const join = (dir, name) => (dir === '/' ? '' : dir) + '/' + name;
 const parent = dir => dir.slice(0, dir.lastIndexOf('/')) || '/';
-const PROGRAM = /\.(nc|ngc|gcode|gc|tap|cnc)$/i;
+export const PROGRAM = /\.(nc|ngc|gcode|gc|tap|cnc)$/i;
 
 function size(n) {
   if (n < 1000) return `${n} B`;
@@ -44,7 +46,7 @@ const ICON = {
 const icon = kind => h('svg', { class: 'ficon ' + kind, viewBox: '0 0 24 24' },
                        h('path', { d: ICON[kind] }));
 
-function setJob(path) {
+export function setJob(path) {
   send('job load ' + shellArg(path), false, 'job load ' + path);
   update(s => { s.ui.tab = 'job'; }, 'ui');
 }
@@ -93,6 +95,91 @@ function Details({ f, busy, loaded, dirShown, all, act = {} }) {
       b('Delete', file && !loaded, act.remove)));
 }
 
+const ROW = 18;
+const BINARY = /\.(bin|img|zip|gz|png|jpe?g|gif|pdf|ico|woff2?)$/i;
+const MAX_PREVIEW = 2 * 1024 * 1024;
+
+function Preview({ f, path, offline, busy, loaded, onClose, onJob, onDownload, onRemove }) {
+  const [state, setState] = useState({ loading: true, lines: null, error: '' });
+  const [view, setView] = useState({ top: 0, h: 420 });
+  const box = useRef(null), closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const isCode = PROGRAM.test(f.name);
+  const blocked = offline ? 'Machine offline'
+                : BINARY.test(f.name) ? 'Binary file (use Download to inspect)'
+                : f.size > MAX_PREVIEW ? `File too large to preview (${size(f.size)})` : '';
+
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); closeRef.current(); } };
+    addEventListener('keydown', onKey, true);
+    if (blocked) {
+      setState({ loading: false, lines: null, error: blocked });
+      return () => removeEventListener('keydown', onKey, true);
+    }
+    const ac = new AbortController();
+    setState({ loading: true, lines: null, error: '' });
+    fetchFile(path, ac.signal).then(
+      text => {
+        if (ac.signal.aborted) return;
+        if (text.includes('\0')) setState({ loading: false, lines: null, error: 'Binary file' });
+        else setState({ loading: false, lines: text.split(/\r?\n/), error: '' });
+      },
+      err => { if (!ac.signal.aborted) setState({ loading: false, lines: null, error: err.message }); },
+    );
+    return () => { ac.abort(); removeEventListener('keydown', onKey, true); };
+  }, [path, blocked]);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setView({ top: el.scrollTop, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [!!state.lines]);
+
+  const lines = state.lines;
+  const tp = useMemo(() => (isCode && lines ? toolpath(lines) : null), [isCode, lines]);
+  const dims = tp && isFinite(tp.lo[0])
+    ? `${(tp.hi[0] - tp.lo[0]).toFixed(1)}×${(tp.hi[1] - tp.lo[1]).toFixed(1)}×${(tp.hi[2] - tp.lo[2]).toFixed(1)} mm`
+    : '';
+  const rows = [];
+  if (lines) {
+    const first = Math.max(0, Math.floor(view.top / ROW) - 5);
+    const last = Math.min(lines.length, Math.ceil((view.top + view.h) / ROW) + 5);
+    for (let i = first; i < last; i++) {
+      const text = lines[i];
+      rows.push(h('div', { key: i, class: 'line', style: `top:${i * ROW}px` },
+        h('span', { class: 'no' }, i + 1),
+        h('span', { class: 'code' }, isCode
+          ? pieces(text).map(([t, k]) => h('span', { class: 'k-' + k }, t))
+          : text)));
+    }
+  }
+
+  return h('div', { class: 'veil', onPointerDown: onClose },
+    h('div', { class: 'dialog preview', onPointerDown: e => e.stopPropagation() },
+      h('div', { class: 'pv-hdr' },
+        h('span', { class: 'pname', title: path }, f.name),
+        h('span', { class: 'dim pv-meta' },
+          [size(f.size), lines && `${lines.length} lines`, dims].filter(Boolean).join(', ')),
+        h('button', { class: 'pill-x', title: 'Close (Esc)', onClick: onClose }, '×')),
+      h('div', { class: 'pv-body' },
+        state.loading && h('p', { class: 'dim empty-prog' }, 'Loading…'),
+        state.error && h('p', { class: (blocked ? 'dim' : 'red') + ' empty-prog' },
+          blocked ? state.error : `Failed to load: ${state.error}`),
+        lines && h('div', {
+          class: 'lines', ref: box,
+          style: `--nw:${Math.max(2, String(lines.length).length)}ch`,
+          onScroll: e => setView({ top: e.currentTarget.scrollTop, h: e.currentTarget.clientHeight }),
+        }, h('div', { style: `height:${lines.length * ROW}px;position:relative` }, rows))),
+      h('div', { class: 'pv-foot' },
+        isCode && h('button', { class: 'op-start', disabled: busy,
+                                onClick: () => { onClose(); onJob(); } }, 'Set as job'),
+        h('button', { disabled: offline, onClick: onDownload }, 'Download'),
+        h('button', { disabled: offline || loaded, onClick: () => { onClose(); onRemove(); } }, 'Delete'),
+        h('button', { class: 'pv-close', onClick: onClose }, 'Close'))));
+}
+
 function Uploads({ uploads, dismiss }) {
   return h('div', { class: 'uploads' }, uploads.map(u => h('div', { class: 'upload' },
     h('span', null, u.name),
@@ -110,8 +197,11 @@ export function Files() {
   const [editing, setEditing] = useState(null);     // {name, value}; name '' for a new folder
   const [uploads, setUploads] = useState([]);       // {name, part, error}
   const [over, setOver] = useState(false);
+  const [preview, setPreview] = useState(null);     // file entry being previewed
   const picker = useRef(null), list = useRef(null);
-  const busy = s.link !== 'up' || active(runOf(s.job));
+  const offline = s.link !== 'up';
+  const busy = offline || active(runOf(s.job));
+  const writable = dir.startsWith('/sd');
 
   const go = d => {
     update(st => { st.ui.dir = d; }, 'ui');
@@ -125,6 +215,11 @@ export function Files() {
     setFiles(null);
     refresh();
   }, [dir, s.link === 'up']);
+  useEffect(() => {
+    const onChanged = e => { if (!e.detail || e.detail === dir) refresh(); };
+    addEventListener('carvera-files-changed', onChanged);
+    return () => removeEventListener('carvera-files-changed', onChanged);
+  }, [dir]);
 
   const shown = files && !files.error
     ? sorted(files, sort).filter(f => f.name.toLowerCase().includes(filter.toLowerCase())) : [];
@@ -181,14 +276,15 @@ export function Files() {
   };
 
   const key = e => {
-    if (editing) return;
+    if (editing || preview) return;
     const i = shown.indexOf(chosen);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const to = Math.max(0, Math.min(shown.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
       if (shown[to]) setSel(shown[to].name);
-    } else if (e.key === 'Enter' && chosen && chosen.dir) {
-      open(chosen);
+    } else if (e.key === 'Enter' && chosen) {
+      if (chosen.dir) open(chosen);
+      else setPreview(chosen);
     } else if (e.key === 'Backspace' && dir !== '/') {
       e.preventDefault();
       go(parent(dir));
@@ -208,7 +304,8 @@ export function Files() {
     setSel(f.name);
     openMenu(e, f.dir
       ? [['open', true, () => open(f)], ['rename…', dir !== '/', () => rename(f)]]
-      : [['set as job', !busy, () => setJob(pathOf(f))],
+      : [['preview', true, () => setPreview(f)],
+         ['set as job', !busy, () => setJob(pathOf(f))],
          ['download', true, () => location.assign(fileUrl(pathOf(f)))],
          ['rename…', !loaded(f), () => rename(f)],
          ['delete…', !loaded(f), () => remove(f)]]);
@@ -238,7 +335,7 @@ export function Files() {
       : h('span', { class: 'fname' }, f.name, loaded(f) && h('span', { class: 'jobmark' }, 'job'));
     const cls = 'entry' + (f.name === sel ? ' sel' : '') + (loaded(f) ? ' loaded' : '');
     return h('div', { class: cls, onClick: () => (f.dir ? open(f) : setSel(f.name)),
-                      onDblClick: () => (!f.dir && !busy && !editing && setJob(pathOf(f))),
+                      onDblClick: () => (!f.dir && !editing && setPreview(f)),
                       onContextMenu: e => menu(e, f) },
       icon(kind), name,
       h('span', { class: 'fsize' }, f.dir ? '' : size(f.size)),
@@ -248,11 +345,11 @@ export function Files() {
   const drop = e => {
     e.preventDefault();
     setOver(false);
-    if (dir !== '/' && e.dataTransfer.files.length) upload(e.dataTransfer.files);
+    if (!offline && writable && e.dataTransfer.files.length) upload(e.dataTransfer.files);
   };
   const dragOver = e => {
     e.preventDefault();
-    setOver(dir !== '/');
+    setOver(!offline && writable);
   };
 
   let body;
@@ -296,5 +393,12 @@ export function Files() {
         over && h('div', { class: 'dropnote' }, `drop to upload into ${dir}`)),
       uploads.length > 0 && h(Uploads, { uploads, dismiss }),
       h(Details, { f: chosen, busy, dirShown: dir, all: shown,
-                   loaded: chosen && loaded(chosen), act })));
+                   loaded: chosen && loaded(chosen), act })),
+    preview && h(Preview, {
+      f: preview, path: pathOf(preview), offline, busy, loaded: loaded(preview),
+      onClose: () => setPreview(null),
+      onJob: () => setJob(pathOf(preview)),
+      onDownload: () => location.assign(fileUrl(pathOf(preview))),
+      onRemove: () => remove(preview),
+    }));
 }

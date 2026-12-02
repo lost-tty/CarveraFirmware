@@ -132,8 +132,8 @@ async function asked(r, want) {
   throw new Error(r.status === 409 ? 'In use' : `${r.status}`);
 }
 
-export async function fetchFile(path) {
-  return (await asked(await fetch(fs(path)), 200)).text();
+export async function fetchFile(path, signal) {
+  return (await asked(await fetch(fs(path), signal ? { signal } : undefined), 200)).text();
 }
 
 export async function listDir(dir) {

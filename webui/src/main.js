@@ -14,6 +14,7 @@ import { Console } from './ui/console.js';
 import { View3d } from './ui/view3d.js';
 import { Dialog } from './ui/dialog.js';
 import { Menu } from './ui/menu.js';
+import { DropUpload } from './ui/drop.js';
 
 const icon = d => h('svg', { viewBox: '0 0 24 24' }, h('path', { d }));
 
@@ -50,7 +51,8 @@ function App() {
       h(TabBar, { tab: tab.name }),
       h('div', { class: 'tab' }, h(tab.draw))),
     h(Dialog),
-    h(Menu));
+    h(Menu),
+    h(DropUpload));
 }
 
 const root = document.createElement('div');
