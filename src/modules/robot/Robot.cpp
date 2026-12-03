@@ -11,6 +11,8 @@
 #include "Persist.h"
 #include "SwitchPool.h"
 #include "libs/Kernel.h"
+#include "us_ticker_api.h"
+#include "Program.h"
 #include "libs/Watchdog.h"
 
 #include "ConfigTable.h"
@@ -559,6 +561,12 @@ void Robot::put_compensation(compensation_fn fn)
     xTaskResumeAll();
 }
 
+void Robot::set_s_value(float s)
+{
+    if(s != s_value && machine_task.on_task()) flush_smoothing();
+    s_value= s;
+}
+
 bool  Robot::any_motor_moving() const
 {
     for (StepperMotor *m : actuators) if(m->is_moving()) return true;
@@ -570,11 +578,6 @@ float Robot::motor_position(uint8_t i) const      { return i < n_motors ? actuat
 int32_t Robot::motor_step(uint8_t i) const        { return i < n_motors ? actuators[i]->get_current_step() : 0; }
 float Robot::motor_steps_per_mm(uint8_t i) const  { return i < n_motors ? actuators[i]->get_steps_per_mm() : 0.0F; }
 float Robot::motor_max_rate(uint8_t i) const      { return i < n_motors ? actuators[i]->get_max_rate() : 0.0F; }
-
-uint8_t Robot::get_path_code() const
-{
-    return THEKERNEL->planner.tolerance > 0.0F ? 64 : 61;
-}
 
 void Robot::stop_motor(uint8_t i)
 {
@@ -871,6 +874,7 @@ void Robot::on_gcode_received(Gcode *argument)
                 break;
 
             case 22: { // G22 [Pn] X Y Z I J K: zone n spans the two corners, an omitted word leaves that side open
+                flush_smoothing();
                 unsigned n= gcode->has_letter('P') ? gcode->get_uint('P') : 1;
                 if(n < 1 || n > k_keepout_zones) {
                     gcode->error_text= "G22 P must be 1 to 4";
@@ -890,9 +894,9 @@ void Robot::on_gcode_received(Gcode *argument)
                 keepout_on= true;
                 break;
             }
-            case 23: keepout_on= false; break;
+            case 23: flush_smoothing(); keepout_on= false; break;
 
-            case 61: THEKERNEL->planner.tolerance = 0.0F; break;
+            case 61: flush_smoothing(); THEKERNEL->planner.tolerance = 0.0F; break;
             case 64:
                 if(gcode->has_letter('P')) {
                     THEKERNEL->planner.tolerance = to_millimeters(gcode->get_value('P'));
@@ -1341,7 +1345,9 @@ void Robot::process_move(Gcode *gcode, enum MOTION_MODE_T motion_mode)
     }
 
     if(gcode->has_letter('S')) {
-    	s_value = gcode->get_value('S');
+        float next_s = gcode->get_value('S');
+        if(next_s != s_value) flush_smoothing();
+        s_value = next_s;
     }
 
     /*
@@ -1418,6 +1424,7 @@ void Robot::process_move(Gcode *gcode, enum MOTION_MODE_T motion_mode)
         case CCW_ARC:
             // Note arcs are not currently supported by extruder based machines, as 3D slicers do not use arcs (G2/G3)
             if(gcode->has_letter('R') && !arc_radius_to_offset(gcode, target, motion_mode, offset)) {
+                flush_smoothing();
                 gcode->error_text= "arc radius too small for the endpoints";
                 return;
             }
@@ -1472,6 +1479,7 @@ bool Robot::arc_radius_to_offset(Gcode *gcode, const float target[], MOTION_MODE
 // This works for cases where the Z endstop is fixed on the Z actuator and is the same regardless of where XY are.
 void Robot::reset_axis_position(float x, float y, float z)
 {
+    drop_smoothing();
     // set both the same initially
     compensated_machine_position[X_AXIS]= machine_position[X_AXIS] = x;
     compensated_machine_position[Y_AXIS]= machine_position[Y_AXIS] = y;
@@ -1536,6 +1544,7 @@ void Robot::set_wcs_position(uint8_t axis, float to)
 
 void Robot::reset_position_from_current_actuator_position()
 {
+    drop_smoothing();
     ActuatorCoordinates actuator_pos;
     for (size_t i = X_AXIS; i < n_motors; i++) {
         // NOTE actuator::current_position is curently NOT the same as actuator::machine_position after an abrupt abort
@@ -1734,7 +1743,7 @@ float Robot::reachable(const Curve *curve, const float travel[], float distance,
 // target is in machine coordinates without the compensation transform, however we save a compensated_machine_position that includes
 // all transforms and is what we actually convert to actuator positions
 bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode, bool cutting,
-                             const Curve *curve, const ArcLimit *arc, bool mcs)
+                             const Curve *curve, const ArcLimit *arc, uint32_t mark_override, bool mcs)
 {
     PROFILE("append_milestone");
     float deltas[k_max_actuators];
@@ -1817,6 +1826,10 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
             cap = std::min(cap, this->max_speed);
         if (arc != nullptr)
             cap = std::min(cap, arc->speed);
+        else if (curve != nullptr) {
+            float bend_cap[3];
+            cap = std::min(cap, reachable(curve, travel, distance, cap, bend_cap));
+        }
     }
     rate_mm_s = std::min(feed, cap);
 
@@ -1955,7 +1968,7 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
     if(THEKERNEL->planner.append_block( actuator_pos, n_motors, feed, cap, distance,
                                         auxilliary_move ? nullptr : unit_vec, acceleration,
                                         share, bend_accel, s_value, cutting,
-                                        gcode != nullptr ? gcode->mark : 0, curve)) {
+                                        gcode != nullptr ? gcode->mark : mark_override, curve)) {
         // this is the new compensated machine position
         memcpy(this->compensated_machine_position, transformed_target, n_motors * sizeof(float));
         return true;
@@ -1969,6 +1982,7 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
 bool Robot::delta_move(const float *delta, float rate_mm_s, uint8_t naxis)
 {
     if(machine_task.is_halted()) return false;
+    flush_smoothing();
 
     // catch negative or zero feed rates
     if(rate_mm_s <= 0.0F) {
@@ -1986,7 +2000,7 @@ bool Robot::delta_move(const float *delta, float rate_mm_s, uint8_t naxis)
         target[i] += delta[i];
     }
 
-    if(append_milestone(target, rate_mm_s, nullptr, false, nullptr, nullptr, true)) {
+    if(append_milestone(target, rate_mm_s, nullptr, false, nullptr, nullptr, 0, true)) {
          bool xyz_moved= false;
          for (int i= 0; i < naxis; i++) {
              machine_position[i] += delta[i];
@@ -2045,33 +2059,109 @@ bool Robot::within_soft_limits(const float transformed_target[], Gcode *gcode)
     return true;
 }
 
-// the zones are for the tool tip, the lowest point of the spindle; a probe stops on contact, so it may enter
-bool Robot::clear_of_keepout(const float from[], const float to[], Gcode *gcode)
+// Returns the 0-based index of the first keepout zone hit (inflated by pad), or -1 if clear.
+int Robot::keepout_hit(const float from[], const float to[], float pad) const
 {
-    if(!keepout_on || !is_homed_all_axes() || THEKERNEL->step_ticker.watching()) return true;
+    if(!keepout_on || !is_homed_all_axes() || THEKERNEL->step_ticker.watching()) return -1;
 
     // the position is the spindle nose, so the zones shift with how far the tool reaches past it
     float tz= persist.tool_z();
     float reach= isnan(cfg.keepout_tool_z) || tz == 0 ? 0 : tz - cfg.keepout_tool_z;
     float tip_from[3]{from[X_AXIS], from[Y_AXIS], from[Z_AXIS] - reach};
     float tip_to[3]{to[X_AXIS], to[Y_AXIS], to[Z_AXIS] - reach};
-    bool not_lower= tip_to[X_AXIS] == tip_from[X_AXIS] && tip_to[Y_AXIS] == tip_from[Y_AXIS] && tip_to[Z_AXIS] >= tip_from[Z_AXIS];
+    bool not_lower= pad == 0.0F && tip_to[X_AXIS] == tip_from[X_AXIS] &&
+                    tip_to[Y_AXIS] == tip_from[Y_AXIS] && tip_to[Z_AXIS] >= tip_from[Z_AXIS];
 
     for (uint8_t n = 0; n < k_keepout_zones; n++) {
-        const KeepOut &z= keepout[n];
+        KeepOut z= keepout[n];
         if(z.unbounded()) continue;
-        if(z.contains(tip_from) ? not_lower : !z.crossed(tip_from, tip_to)) continue;
-
-        char msg[32];
-        snprintf(msg, sizeof(msg), "G22 zone %u in the way", n + 1);
-        if(gcode == nullptr) {
-            printk("error:%s\n", msg);
-        } else {
-            gcode->error_text= msg;
+        if(pad > 0.0F) {
+            for (int i = 0; i < 3; i++) {
+                if(!std::isnan(z.min[i])) z.min[i]-= pad;
+                if(!std::isnan(z.max[i])) z.max[i]+= pad;
+            }
         }
-        return false;
+        if(z.contains(tip_from) ? not_lower : !z.crossed(tip_from, tip_to)) continue;
+        return n;
     }
+    return -1;
+}
+
+// the zones are for the tool tip, the lowest point of the spindle; a probe stops on contact, so it may enter
+bool Robot::clear_of_keepout(const float from[], const float to[], Gcode *gcode)
+{
+    int hit= keepout_hit(from, to, 0.0F);
+    if(hit < 0) return true;
+
+    char msg[32];
+    snprintf(msg, sizeof(msg), "G22 zone %u in the way", (unsigned)hit + 1);
+    if(gcode == nullptr) {
+        printk("error:%s\n", msg);
+    } else {
+        gcode->error_text= msg;
+    }
+    return false;
+}
+
+bool Robot::smoothable(const float target[], bool cutting, const Gcode *gcode) const
+{
+    if(!cutting || compensationTransform != nullptr || THEKERNEL->planner.tolerance <= 0.0F)
+        return false;
+    if(gcode != nullptr && gcode->mcs)
+        return false;
+    if(program.stepping())
+        return false;
+    if(gcode != nullptr && gcode->mark != 0 && (gcode->mark >> 24) == 0 &&
+       program.has_breakpoint(gcode->mark & 0xFFFFFF))
+        return false;
+    for (uint8_t i = A_AXIS; i < n_motors; i++) {
+        if(fabsf(target[i] - machine_position[i]) >= 1e-5F)
+            return false;
+    }
+    if(keepout_hit(machine_position, target, THEKERNEL->planner.tolerance) >= 0)
+        return false;
     return true;
+}
+
+void Robot::emit_smoothed(const float to[3], const Curve *c, float rate, uint32_t mark)
+{
+    float full[k_max_actuators];
+    memcpy(full, compensated_machine_position, n_motors * sizeof(float));
+    if(c != nullptr && c->cubic()) {
+        float sb[3], sc[3], sd[3];
+        for (uint8_t i = X_AXIS; i <= Z_AXIS; i++) {
+            float spm= actuators[i]->get_steps_per_mm();
+            sb[i]= c->b[i] * spm;
+            sc[i]= c->c[i] * spm;
+            sd[i]= c->d[i] * spm;
+        }
+        uint32_t pieces= (uint32_t)(Block::peak_rate(sb, sc, sd, 3) / (Block::k_cubic_steps - 16)) + 1;
+        if(pieces > 1) {
+            float origin[3]{full[X_AXIS], full[Y_AXIS], full[Z_AXIS]};
+            for (uint32_t k = 0; k < pieces; k++) {
+                float u0= (float)k / pieces;
+                float u1= (float)(k + 1) / pieces;
+                Curve sub= c->piece(u0, u1);
+                float pt[3];
+                if(k + 1 < pieces) c->at(origin, u1, pt);
+                else { pt[0]= to[0]; pt[1]= to[1]; pt[2]= to[2]; }
+                full[X_AXIS]= pt[0]; full[Y_AXIS]= pt[1]; full[Z_AXIS]= pt[2];
+                append_milestone(full, rate, nullptr, true, &sub, nullptr, mark);
+            }
+            return;
+        }
+    }
+    full[X_AXIS]= to[0]; full[Y_AXIS]= to[1]; full[Z_AXIS]= to[2];
+    append_milestone(full, rate, nullptr, true, c, nullptr, mark);
+}
+
+void Robot::flush_smoothing()
+{
+    if(!smoother.pending())
+        return;
+
+    SmoothSink sink{this};
+    smoother.flush(sink);
 }
 
 // Append a move to the queue ( cutting it into segments if needed )
@@ -2081,11 +2171,13 @@ bool Robot::append_line(Gcode *gcode, const float target[], float rate_mm_s, boo
     float transformed_target[k_max_actuators];
     memcpy(transformed_target, target, n_motors*sizeof(float));
     if(compensationTransform) compensationTransform(transformed_target, false, false);
-    if(!within_soft_limits(transformed_target, gcode)) return false;
-    if(!clear_of_keepout(compensated_machine_position, transformed_target, gcode)) return false;
+    if(!within_soft_limits(transformed_target, gcode)) { flush_smoothing(); return false; }
+    const float *keepout_from= smoother.pending() ? machine_position : compensated_machine_position;
+    if(!clear_of_keepout(keepout_from, transformed_target, gcode)) { flush_smoothing(); return false; }
 
     // catch negative or zero feed rates and return the same error as GRBL does
     if(rate_mm_s <= 0.0F) {
+        flush_smoothing();
         gcode->error_text= (rate_mm_s == 0 ? "Undefined feed rate" : "feed rate < 0");
         return false;
     }
@@ -2097,9 +2189,19 @@ bool Robot::append_line(Gcode *gcode, const float target[], float rate_mm_s, boo
     float millimeters_of_travel = sqrtf(dx * dx + dy * dy + dz * dz);
 
     if(millimeters_of_travel < 0.00001F) {
+        flush_smoothing();
         // we have no movement in XYZ, probably E only extrude or retract
         return this->append_milestone(target, rate_mm_s, gcode, cutting);
     }
+
+    if(smoothable(target, cutting, gcode)) {
+        SmoothSink sink{this};
+        smoother.offer(machine_position, target, rate_mm_s, THEKERNEL->planner.tolerance,
+                       gcode != nullptr ? gcode->mark : 0, us_ticker_read(), sink);
+        return true;
+    }
+
+    flush_smoothing();
 
     /*
         For extruders, we need to do some extra work to limit the volumetric rate if specified...
@@ -2171,6 +2273,7 @@ bool Robot::append_line(Gcode *gcode, const float target[], float rate_mm_s, boo
 // TODO does not support any E parameters so cannot be used for 3D printing.
 bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[], float radius, bool is_clockwise, bool cutting )
 {
+    flush_smoothing();
     float rate_mm_s= this->feed_rate / 60.0F;
     // catch negative or zero feed rates and return the same error as GRBL does
     if(rate_mm_s <= 0.0F) {

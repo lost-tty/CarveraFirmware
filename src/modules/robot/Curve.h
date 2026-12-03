@@ -55,6 +55,63 @@ struct Curve {
         return s;
     }
 
+    // sub-curve of a cubic over [u0, u1]
+    Curve piece(float u0, float u1) const
+    {
+        Curve s;
+        float w= u1 - u0, w2= w * w, w3= w2 * w;
+        tangent(u0, s.b);
+        for (uint8_t i = 0; i < 3; i++) {
+            s.b[i]*= w;
+            s.c[i]= (c[i] + 3.0F * d[i] * u0) * w2;
+            s.d[i]= d[i] * w3;
+        }
+        s.measure();
+        return s;
+    }
+
+    // interior axis reversals u in (0, 1) of a cubic, sorted and deduplicated
+    uint8_t reversals(float cuts[6]) const
+    {
+        uint8_t n= 0;
+        auto add = [&](float u) {
+            if(u <= 1e-3F || u >= 1.0F - 1e-3F)
+                return;
+            uint8_t j= 0;
+            while(j < n && cuts[j] < u)
+                j++;
+            if((j > 0 && u - cuts[j - 1] <= 1e-3F) || (j < n && cuts[j] - u <= 1e-3F))
+                return;
+            for (uint8_t i = n; i > j; i--)
+                cuts[i]= cuts[i - 1];
+            cuts[j]= u;
+            n++;
+        };
+        for (uint8_t k = 0; k < 3; k++) {
+            if(fabsf(b[k]) + fabsf(c[k]) + fabsf(d[k]) < 1e-5F)
+                continue;
+            float A= 3.0F * d[k];
+            float B= 2.0F * c[k];
+            float C= b[k];
+            if(fabsf(A) <= 1e-7F) {
+                if(fabsf(B) > 1e-9F)
+                    add(-C / B);
+                continue;
+            }
+            float disc= B * B - 4.0F * A * C;
+            if(disc < 0.0F)
+                continue;
+            float r= sqrtf(disc);
+            // Citardauq form avoids catastrophic cancellation when |A| is small
+            float q= -0.5F * (B + (B >= 0.0F ? r : -r));
+            if(fabsf(q) > 1e-12F) {
+                add(q / A);
+                add(C / q);
+            }
+        }
+        return n;
+    }
+
     void curvature(float u, float k[3]) const
     {
         float t[3], r2[3];

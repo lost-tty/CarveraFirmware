@@ -24,6 +24,7 @@ using std::string;
 #include "libs/McodeRegistry.h"
 #include "nuts_bolts.h"
 #include "Curve.h"
+#include "PathSmoother.h"
 
 class Gcode;
 class Block;
@@ -68,7 +69,12 @@ class Robot : public Module {
         void saveToolOffset(const float offset[N_PRIMARY_AXIS], const float cur_tool_mz);
         float get_feed_rate(uint8_t motion_mode) const { return motion_mode == 0 ? seek_rate : feed_rate; }
         float get_s_value() const { return s_value; }
-        void set_s_value(float s) { s_value= s; }
+        void set_s_value(float s);
+        bool smoothing_pending() const { return smoother.pending(); }
+        bool smoothing_busy() const { return smoother.busy(); }
+        uint32_t smoothing_since() const { return smoother.since(); }
+        void flush_smoothing();
+        void drop_smoothing() { smoother.drop(); }
         float get_max_s_value() const { return max_s_value; }
         float get_max_delta() const { return max_delta; }
         void set_max_delta(float delta) {max_delta = delta; }
@@ -98,7 +104,6 @@ class Robot : public Module {
         uint8_t get_units_code() const { return inch_mode ? 20 : 21; }
         uint8_t get_distance_code() const { return absolute_mode ? 90 : 91; }
         uint8_t get_stroke_code() const { return keepout_on ? 22 : 23; }
-        uint8_t get_path_code() const;
         void set_keepout(bool on) { keepout_on= on; }
         wcs_t get_wcs_offset(uint8_t wcs) const { return wcs_offsets[wcs < MAX_WCS ? wcs : 0]; }
         wcs_t get_g92_offset() const { return g92_offset; }
@@ -204,7 +209,17 @@ class Robot : public Module {
         };
         bool append_milestone(const float target[], float rate_mm_s, Gcode *gcode, bool cutting,
                               const Curve *curve= nullptr, const ArcLimit *arc= nullptr,
-                              bool mcs= false);
+                              uint32_t mark_override= 0, bool mcs= false);
+        bool smoothable(const float target[], bool cutting, const Gcode *gcode) const;
+        int keepout_hit(const float from[], const float to[], float pad= 0.0F) const;
+        void emit_smoothed(const float to[3], const Curve *c, float rate, uint32_t mark);
+        struct SmoothSink {
+            Robot *r;
+            void operator()(const float to[3], const Curve *c, float rate, uint32_t mark) const
+            {
+                r->emit_smoothed(to, c, rate, mark);
+            }
+        };
         void curve_travel(const Curve &c, float travel[]) const;
         float axis_cap(const float travel[], float distance) const;
         float reachable(const Curve *curve, const float travel[], float distance, float speed,
@@ -291,6 +306,7 @@ class Robot : public Module {
         } cfg;
 
         uint8_t n_motors;                                    //count of the motors/axis registered
+        PathSmoother smoother;
 
         // Used by Planner
         friend class Planner;

@@ -173,6 +173,7 @@ void GcodeDispatch::broadcast(Gcode &gcode, OnMachine)
 
     // the posting line has already returned, so the error is reported from here
     if(gcode.error_text.empty()) return;
+    THEROBOT.flush_smoothing();
     printk("error:%s\n", gcode.error_text.c_str());
     if(!program.stop_after_queued(gcode.mark))
         program.stop();

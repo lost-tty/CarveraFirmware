@@ -293,7 +293,7 @@ void MachineTask::serve_tickets()
             ticket_from= THECONVEYOR.queue_mark();
             ticketing= t.gcode.mark;
             t.job(t.gcode, OnMachine{});
-            if(ticketing != 0) {
+            if(ticketing != 0 && !THEROBOT.smoothing_pending()) {
                 THECONVEYOR.executed_unless_overtaken(THECONVEYOR.queue_mark(), ticketing);
             }
             ticketing= 0;

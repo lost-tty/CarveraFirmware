@@ -32,7 +32,7 @@ using namespace std;
     X(float, z_junction_deviation, "z_junction_deviation", NAN) \
     X(float, minimum_planner_speed,"minimum_planner_speed",0.0f) \
     X(float, minimum_cruise_ratio, "minimum_cruise_ratio", 0.5f) \
-    X(float, path_tolerance,       "path_tolerance",       0.0f)
+    X(float, path_tolerance,       "path_tolerance",       0.02f)
 CONFIG_STRUCT(PlannerConfig, PLANNER_CONFIG);
 CONFIG_KEYS(planner_config_keys, PlannerConfig, PLANNER_CONFIG);
 static void planner_config_changed(const ConfigTable::Group *, const void *c)

@@ -17,6 +17,8 @@
 #include "mri.h"
 #include "checksumm.h"
 #include "Logging.h"
+#include "us_ticker_api.h"
+#include "Program.h"
 #include "Robot.h"
 #include "MachineTask.h"
 #include "StepperMotor.h"
@@ -474,11 +476,7 @@ void Conveyor::feed_stream()
         // enough queued to brake from the block's speed with margin: a late machine task then
         // costs a controlled stop at worst, never a stand at speed
         float hz= ticker.rate();
-        float ahead= k_feed_ahead_ms / 1000.0F;
-        if(s.accel > 0.0F) {
-            ahead+= 1.5F * s.v_flat / (s.accel * StepCompress::k_peak_over_mean);
-        }
-        uint32_t margin= (uint32_t)(hz * ahead);
+        uint32_t margin= (uint32_t)(hz * feed_ahead(s));
         if(!fed_started && ticker.steps().ticks_queued() >= margin) {
             break;
         }
@@ -565,9 +563,50 @@ void Conveyor::feed_stream()
     }
 }
 
+float Conveyor::feed_ahead(const StepCompress::Span &s)
+{
+    float ahead= k_feed_ahead_ms / 1000.0F;
+    if(s.accel > 0.0F)
+        ahead+= 1.5F * s.v_flat / (s.accel * StepCompress::k_peak_over_mean);
+    return ahead;
+}
+
+void Conveyor::flush_smoothing()
+{
+    if(flush || !THEROBOT.smoothing_pending() || THEROBOT.smoothing_busy() ||
+       queue.is_full() || THEKERNEL->get_feed_hold() || machine_task.interrupted())
+        return;
+
+    StepTicker &ticker= THEKERNEL->step_ticker;
+    bool now= false;
+    if(queue.is_empty()) {
+        if(!machine_task.work_pending() && !program.playing()) {
+            now= true;
+        } else {
+            now= ticker.motion() == StepTicker::IDLE && ticker.steps().ticks_queued() == 0
+                 && us_ticker_read() - THEROBOT.smoothing_since() > k_pending_ms * 1000U;
+        }
+    } else if(fed_i == queue.head_i) {
+        now= true;
+    } else if(queue.next(fed_i) == queue.head_i) {
+        if(!fed_started) {
+            uint32_t margin= (uint32_t)(ticker.rate() * (k_feed_ahead_ms / 1000.0F));
+            now= ticker.steps().ticks_queued() < margin;
+        } else if(fed_steps >= fed.up + fed.flat) {
+            now= true;
+        } else {
+            float left= (float)(fed.up + fed.flat - fed_steps) * fed.step(fed_steps);
+            now= left < 2.0F * feed_ahead(fed) * fed.v_flat;
+        }
+    }
+    if(now)
+        THEROBOT.flush_smoothing();
+}
+
 void Conveyor::service()
 {
     apply_fence();
+    flush_smoothing();
     // running is false while the main task drains: then every block goes to the ticker at once
     feed_stream();
 
@@ -756,6 +795,9 @@ void Conveyor::executed_unless_overtaken(uint32_t block, uint32_t mark)
 
 bool Conveyor::is_idle() const
 {
+    if(THEROBOT.smoothing_pending() || THEROBOT.smoothing_busy())
+        return false;
+
     if(queue.is_empty()) {
         return !THEROBOT.any_motor_moving();
     }
@@ -769,6 +811,7 @@ bool Conveyor::wait_for_idle(bool wait_for_motors)
     // draining from inside an action would undo its place in the path
     if(in_actions == xTaskGetCurrentTaskHandle()) return !machine_task.is_halted();
 
+    THEROBOT.flush_smoothing();
     bool halted= false;
 
     // wait for the job queue to empty, this means cycling everything on the block queue into the job queue
@@ -876,6 +919,7 @@ void Conveyor::force_queue()
 
 bool Conveyor::hold_action(const McodeRegistry::Mcode *code, const Gcode &gcode)
 {
+    THEROBOT.flush_smoothing();
     if(queued == finished && pending_actions.empty()) return false;
     if(pending_actions.hold(code, gcode, queued)) return true;
     // action queue full or too many words: drain in order so this never overtakes earlier ones
@@ -886,6 +930,7 @@ bool Conveyor::hold_action(const McodeRegistry::Mcode *code, const Gcode &gcode)
 // the blocks are dropped, not run, so there is nothing to wait for
 void Conveyor::flush_queue()
 {
+    THEROBOT.drop_smoothing();
     flush= true;
 }
 
