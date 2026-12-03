@@ -152,7 +152,7 @@ void Player::buffer_command( string parameters, StreamOutput *stream )
 bool Player::open_job(const string &path, StreamOutput *stream)
 {
     if (program.busy() || program.suspended()) {
-        stream->errorf("Currently printing, abort print first");
+        stream->errorf("Job active, stop or unload first");
         return false;
     }
 
