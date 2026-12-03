@@ -1734,7 +1734,7 @@ float Robot::reachable(const Curve *curve, const float travel[], float distance,
 // target is in machine coordinates without the compensation transform, however we save a compensated_machine_position that includes
 // all transforms and is what we actually convert to actuator positions
 bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode, bool cutting,
-                             const Curve *curve, const ArcLimit *arc)
+                             const Curve *curve, const ArcLimit *arc, bool mcs)
 {
     PROFILE("append_milestone");
     float deltas[k_max_actuators];
@@ -1745,8 +1745,8 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
     memcpy(transformed_target, target, n_motors*sizeof(float));
 
     // check function pointer and call if set to transform the target to compensate for bed
-    // G53 machine-coordinate moves (ATC, clearance, parking) bypass workpiece compensation
-    if(compensationTransform && (gcode == nullptr || !gcode->mcs)) {
+    // G53 machine-coordinate moves (ATC, clearance, parking) and delta_move bypass workpiece compensation
+    if(compensationTransform && !mcs && (gcode == nullptr || !gcode->mcs)) {
         // some compensation strategies can transform XYZ, some just change Z
         compensationTransform(transformed_target, false, false);
     }
@@ -1975,18 +1975,31 @@ bool Robot::delta_move(const float *delta, float rate_mm_s, uint8_t naxis)
         return false;
     }
 
-    // get the absolute target position, default is current machine_position
+    // get the absolute target position in actuator/compensated space so a residual
+    // compensation offset on XYZ never turns a pure auxiliary move (e.g. ATC clamp)
+    // into a sub-micron primary move
     float target[k_max_actuators];
-    memcpy(target, machine_position, n_motors*sizeof(float));
+    memcpy(target, compensated_machine_position, n_motors*sizeof(float));
 
     // add in the deltas to get new target
     for (int i= 0; i < naxis; i++) {
         target[i] += delta[i];
     }
 
-    if(append_milestone(target, rate_mm_s, nullptr, false)) {
-         memcpy(machine_position, target, n_motors*sizeof(float));
-         memcpy(arc_milestone, target, sizeof(arc_milestone));
+    if(append_milestone(target, rate_mm_s, nullptr, false, nullptr, nullptr, true)) {
+         bool xyz_moved= false;
+         for (int i= 0; i < naxis; i++) {
+             machine_position[i] += delta[i];
+             if(i < 3) {
+                 arc_milestone[i] += delta[i];
+                 if(delta[i] != 0.0F) xyz_moved= true;
+             }
+         }
+         if(xyz_moved && compensationTransform) {
+             memcpy(machine_position, compensated_machine_position, 3 * sizeof(float));
+             compensationTransform(machine_position, true, false);
+             memcpy(arc_milestone, machine_position, 3 * sizeof(float));
+         }
          return true;
     }
 

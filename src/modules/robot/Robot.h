@@ -203,7 +203,8 @@ class Robot : public Module {
             float share[3];
         };
         bool append_milestone(const float target[], float rate_mm_s, Gcode *gcode, bool cutting,
-                              const Curve *curve= nullptr, const ArcLimit *arc= nullptr);
+                              const Curve *curve= nullptr, const ArcLimit *arc= nullptr,
+                              bool mcs= false);
         void curve_travel(const Curve &c, float travel[]) const;
         float axis_cap(const float travel[], float distance) const;
         float reachable(const Curve *curve, const float travel[], float distance, float speed,
