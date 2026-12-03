@@ -2249,21 +2249,24 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
         Curve span;
         ArcCut cut;
         float reach= rate_mm_s;
+        float eps= fminf(0.01F, fmaxf(2e-6F, error / (radius * phi)));
         memcpy(from, machine_position, sizeof(from));
-        cut.start(theta0, angular_travel, phi);
+        cut.start(theta0, angular_travel, phi, eps);
         while(cut.next(a, b, axis, final)) {
             span_of(a, b, axis, final, from, to, end, span);
             float travel[3], accel[3];
             curve_travel(span, travel);
             float hi= std::min(reach, axis_cap(travel, span.length));
             limit.speed= std::min(limit.speed, reachable(&span, travel, span.length, hi, accel));
-            for (size_t i = X_AXIS; i <= Z_AXIS; i++)
-                limit.share[i]= std::max(limit.share[i], travel[i] / span.length);
+            if(span.length > 0.0F) {
+                for (size_t i = X_AXIS; i <= Z_AXIS; i++)
+                    limit.share[i]= std::max(limit.share[i], travel[i] / span.length);
+            }
             memcpy(from, to, sizeof(from));
         }
 
         memcpy(from, machine_position, sizeof(from));
-        cut.start(theta0, angular_travel, phi);
+        cut.start(theta0, angular_travel, phi, eps);
         while(cut.next(a, b, axis, final)) {
             if(machine_task.is_halted())
                 return false;

@@ -153,34 +153,40 @@ struct Curve {
     static Curve arc_span(const float start[3], const float end[3], const float centre[2],
                           float a, float bb, uint8_t p0, uint8_t p1, uint8_t p2)
     {
-        float inv= 1.0F / (1.0F + cosf(bb - a));
-        float x[3];
-        x[p0]= centre[0] + (start[p0] + end[p0] - 2.0F * centre[0]) * inv;
-        x[p1]= centre[1] + (start[p1] + end[p1] - 2.0F * centre[1]) * inv;
-        x[p2]= 0.5F * (start[p2] + end[p2]);
-        return through(start, x, end);
+        float s= sinf(0.5F * (bb - a));
+        float k= -(s * s) / (1.0F - s * s);
+        Curve q{};
+        q.c[p0]= k * ((start[p0] - centre[0]) + (end[p0] - centre[0]));
+        q.c[p1]= k * ((start[p1] - centre[1]) + (end[p1] - centre[1]));
+        q.b[p0]= (end[p0] - start[p0]) - q.c[p0];
+        q.b[p1]= (end[p1] - start[p1]) - q.c[p1];
+        q.b[p2]= end[p2] - start[p2];
+        q.measure();
+        return q;
     }
 };
 
 struct ArcCut {
-    static constexpr float quarter= 1.5707963F;
-    float theta1, phi, cross, begin, per;
+    static constexpr float quarter= 1.57079632679F;
+    float theta1, phi, margin, cross, begin, per;
     int q;
     bool ccw;
     uint32_t spans, i;
 
-    void start(float theta0, float travel, float most)
+    void start(float theta0, float travel, float most, float eps= 1e-4F)
     {
         theta1= theta0 + travel;
         phi= most;
+        margin= eps;
         ccw= travel > 0.0F;
-        q= ccw ? (int)floorf(theta0 / quarter) + 1 : (int)ceilf(theta0 / quarter) - 1;
+        q= ccw ? (int)floorf((theta0 + margin) / quarter) + 1
+               : (int)ceilf((theta0 - margin) / quarter) - 1;
         cross= (float)q * quarter;
         begin= theta0;
         piece();
     }
 
-    bool last_piece() const { return ccw ? cross >= theta1 - 1e-5F : cross <= theta1 + 1e-5F; }
+    bool last_piece() const { return ccw ? cross >= theta1 - margin : cross <= theta1 + margin; }
     float finish() const { return last_piece() ? theta1 : cross; }
 
     void piece()
