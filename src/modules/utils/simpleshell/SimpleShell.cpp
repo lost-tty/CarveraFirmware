@@ -654,9 +654,7 @@ const char* getTaskStateString(eTaskState state)
 
 void SimpleShell::task_command(string parameters, StreamOutput *stream)
 {
-    // Get the number of tasks
     UBaseType_t taskCount = uxTaskGetNumberOfTasks();
-    stream->printf("Total number of tasks: %lu\r\n", (unsigned long)taskCount);
 
     // Allocate memory for task status information
     TaskStatus_t *taskStatusArray = (TaskStatus_t *)pvPortMalloc(taskCount * sizeof(TaskStatus_t));
@@ -678,36 +676,36 @@ void SimpleShell::task_command(string parameters, StreamOutput *stream)
     uint32_t span= total - last_total;
     last_total= total;
 
-    // Iterate through each task and print task information with indentation
+    stream->printf("Tasks (%lu):\r\n", (unsigned long)tasksFetched);
     for (UBaseType_t i = 0; i < tasksFetched; i++)
     {
-        TaskStatus_t *taskStatus = &taskStatusArray[i];
-
-        stream->printf("Task %lu: %s\r\n", (unsigned long)taskStatus->xTaskNumber, taskStatus->pcTaskName);
-        stream->printf("    State: %s\r\n", getTaskStateString(taskStatus->eCurrentState));  // Use the function to display the task state
-        stream->printf("    Base Priority: %lu\r\n", (unsigned long)taskStatus->uxBasePriority);
-        stream->printf("    Current Priority: %lu\r\n", (unsigned long)taskStatus->uxCurrentPriority);
-        stream->printf("    Handle: %p\r\n", taskStatus->xHandle);
-        stream->printf("    Stack: %p\r\n", taskStatus->pxStackBase);
-        stream->printf("    Stack High Water Mark (Unused): %lu bytes\r\n", (unsigned long)taskStatus->usStackHighWaterMark * sizeof(StackType_t));
-        if(taskStatus->eCurrentState != eRunning) {
-            const uint32_t *top= *(const uint32_t * const *)taskStatus->xHandle;
-            unsigned long pc= configSAVED_PC(top), lr= configSAVED_LR(top);
-            if(pc != 0) stream->printf("    Blocked at pc 0x%08lx lr 0x%08lx\r\n", pc, lr);
-        }
-        uint32_t n= taskStatus->xTaskNumber;
-        uint32_t ran= taskStatus->ulRunTimeCounter;
-        if(n < 8) {
-            uint32_t delta= ran - last_run[n];
-            last_run[n]= ran;
-            if(span > 0) {
-                uint32_t tenths= (uint32_t)(((uint64_t)delta * 1000) / span);
-                stream->printf("    CPU since last task: %lu.%lu%%\r\n", (unsigned long)(tenths / 10), (unsigned long)(tenths % 10));
+        TaskStatus_t *t = &taskStatusArray[i];
+        uint32_t n = t->xTaskNumber;
+        uint32_t tenths = 0;
+        bool has_cpu = false;
+        if (n < 8) {
+            uint32_t delta = t->ulRunTimeCounter - last_run[n];
+            last_run[n] = t->ulRunTimeCounter;
+            if (span > 0) {
+                tenths = (uint32_t)(((uint64_t)delta * 1000) / span);
+                has_cpu = true;
             }
         }
-
-        // Add additional indentation for better structure
-        stream->printf("\r\n");  // Separate each task block
+        char line[96];
+        int len = snprintf(line, sizeof(line), "%lu %-8s %-9s p%lu stk=%4luB",
+                           (unsigned long)n, t->pcTaskName, getTaskStateString(t->eCurrentState),
+                           (unsigned long)t->uxCurrentPriority,
+                           (unsigned long)t->usStackHighWaterMark * sizeof(StackType_t));
+        if (has_cpu && len > 0 && (size_t)len < sizeof(line))
+            len += snprintf(line + len, sizeof(line) - len, " %2lu.%lu%%",
+                            (unsigned long)(tenths / 10), (unsigned long)(tenths % 10));
+        if (t->eCurrentState != eRunning && len > 0 && (size_t)len < sizeof(line)) {
+            const uint32_t *top = *(const uint32_t * const *)t->xHandle;
+            unsigned long pc = configSAVED_PC(top), lr = configSAVED_LR(top);
+            if (pc != 0)
+                snprintf(line + len, sizeof(line) - len, " pc=%08lx lr=%08lx", pc, lr);
+        }
+        stream->printf("%s\r\n", line);
     }
 
     // Free allocated memory
