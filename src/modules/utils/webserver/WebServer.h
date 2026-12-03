@@ -73,11 +73,13 @@ public:
 class WebConsole : public FrameStream {
 public:
     void attach(WebServer* owner);
-    void send(uint8_t type, const void* payload, size_t len) override;
+    void send(uint8_t type, const void* payload, size_t len) override { write(type, payload, len, false); }
+    void send_wait(uint8_t type, const void* payload, size_t len) { write(type, payload, len, true); }
     void acquire() { xSemaphoreTake(lock, portMAX_DELAY); }
     void release_lock() { xSemaphoreGive(lock); }
 
 private:
+    void write(uint8_t type, const void* payload, size_t len, bool wait);
     WebServer* owner = nullptr;
     StaticSemaphore_t lock_store;
     SemaphoreHandle_t lock = nullptr;    // held while a record's pieces go out
@@ -143,11 +145,22 @@ private:
     void done(WebPeer* p);
     SharedBuffer& shared();
 
+    // Blocking-on-room stream for POST /cmd replies (runs on Main/Player, never broadcasts)
+    struct CmdConsole : FrameStream {
+        WebConsole* dst;
+        explicit CmdConsole(WebConsole* d) : dst(d) {}
+        void send(uint8_t type, const void* payload, size_t len) override
+        {
+            dst->send_wait(type, payload, len);
+        }
+    };
+
     WifiProvider* wifi;
     WifiLink* link = nullptr;
     uint8_t link_no = 0;
     WebPeer peers[WEB_PEERS];
     WebConsole console;
+    CmdConsole cmd_console{&console};
 };
 
 #endif

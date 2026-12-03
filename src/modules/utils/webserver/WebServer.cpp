@@ -6,6 +6,7 @@
 #include "libs/Frame.h"
 #include "libs/SharedBuffer.h"
 #include "libs/StreamOutput.h"
+#include "libs/Watchdog.h"
 #include "modules/communication/ConsoleWatch.h"
 #include "utils.h"
 #include "Program.h"
@@ -403,9 +404,9 @@ int FrameStream::puts(const char* s, int size)
 // room for it, so the main loop never waits on the listener and a status update is lost
 // rather than torn; skipped info records are counted and told as "event: lost". The pieces
 // are several writes, so a record from another task while one is under way is skipped too.
-void WebConsole::send(uint8_t type, const void* payload, size_t len)
+void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
 {
-    if (xSemaphoreTake(lock, 0) != pdTRUE) {
+    if (xSemaphoreTake(lock, wait ? pdMS_TO_TICKS(50) : 0) != pdTRUE) {
         if (type == Frame::INFO) {
             taskENTER_CRITICAL();
             lost = lost + 1;
@@ -426,6 +427,17 @@ void WebConsole::send(uint8_t type, const void* payload, size_t len)
         return;
     }
     WifiLink* link = owner->wifi_link();
+    TickType_t deadline = wait ? xTaskGetTickCount() + pdMS_TO_TICKS(50) : 0;
+    auto wait_room = [&](WebPeer* p, WebPeer::State want, size_t need) -> bool {
+        if (need <= link->room()) return true;
+        if (!wait) return false;
+        while (p->state == want && link->room() < need) {
+            if ((int32_t)(xTaskGetTickCount() - deadline) >= 0) return false;
+            vTaskDelay(1);
+            watchdog.alive();
+        }
+        return p->state == want && link->room() >= need;
+    };
     char tmp[9];
     const char* name = event_name(type, tmp);
     const uint8_t* b = (const uint8_t*)payload;
@@ -461,9 +473,9 @@ void WebConsole::send(uint8_t type, const void* payload, size_t len)
                 memcpy(record + h + nlen + 1, b, len);
             for (int i = 0; i < n_ws; i++) {
                 WebPeer* p = ws_peers[i];
-                if (lfn != 0 && lfn <= link->room() && link->write(p, lf, lfn) > 0)
+                if (lfn != 0 && wait_room(p, WebPeer::WS, lfn) && link->write(p, lf, lfn) > 0)
                     sent_lost = true;
-                if (need <= link->room() && link->write(p, record, h + plen) > 0)
+                if (wait_room(p, WebPeer::WS, need) && link->write(p, record, h + plen) > 0)
                     continue;
                 missed = true;
             }
@@ -499,7 +511,8 @@ void WebConsole::send(uint8_t type, const void* payload, size_t len)
             *w++ = '\n';
             size_t total = w - record;
             for (int i = 0; i < n_sse; i++) {
-                if (total <= link->room() && link->write(sse_peers[i], record, total) > 0) {
+                if (wait_room(sse_peers[i], WebPeer::STREAM, total) &&
+                    link->write(sse_peers[i], record, total) > 0) {
                     if (lost_len != 0) sent_lost = true;
                 } else {
                     missed = true;
@@ -1062,7 +1075,7 @@ void WebServer::on_body(WebPeer* p)
         // the output, now or later, goes to the event stream
         head(p, 202, "text/plain", 0, nullptr);
         done(p);
-        SimpleShell::run(std::string(p->line, p->line_len), &console);
+        SimpleShell::run(std::string(p->line, p->line_len), &cmd_console);
         return;
     }
     if (strncmp(p->path, "/fs/", 4) == 0) {
