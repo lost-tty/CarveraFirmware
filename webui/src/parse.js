@@ -148,3 +148,10 @@ export function evalDro(text, base) {
   }
   return NaN;
 }
+
+export function fmtTime(secs) {
+  const n = Math.max(0, Math.floor(secs || 0));
+  const hh = Math.floor(n / 3600), mm = Math.floor((n % 3600) / 60), ss = n % 60;
+  const pad = v => String(v).padStart(2, '0');
+  return hh > 0 ? `${hh}:${pad(mm)}:${pad(ss)}` : `${mm}:${pad(ss)}`;
+}

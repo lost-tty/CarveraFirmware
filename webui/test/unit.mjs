@@ -6,7 +6,7 @@ import { gunzipSync } from 'zlib';
 import { tmpdir } from 'os';
 import { encode, Unframer, T } from '../tools/frame.mjs';
 import { parseStatus, parseJob, promptWords, parseListing,
-         haltInfo, activeWcs, parseDiag, evalDro } from '../src/parse.js';
+         haltInfo, activeWcs, parseDiag, evalDro, fmtTime } from '../src/parse.js';
 import { pieces } from '../src/gcode.js';
 import { toolpath } from '../src/toolpath.js';
 import { matrices, ray, screen } from '../src/scene/math.js';
@@ -138,6 +138,9 @@ const axis = chuck(RACK);
 check(!parts.some(p => p.kind === 'box' && p.colour === 'stock') && round && round.r === 12 &&
       near(round.at[0], axis.x) && near(round.at[1], axis.y) && near(round.at[2], axis.z),
       'the round stock in the chuck, no block');
+
+check(fmtTime(0) === '0:00' && fmtTime(-5) === '0:00' && fmtTime(65.9) === '1:05' &&
+      fmtTime(3661) === '1:01:01', 'fmtTime');
 
 // the archive: each entry gunzips to the built file
 const cpio = readFileSync('dist/web.cpio');

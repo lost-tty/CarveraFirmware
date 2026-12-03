@@ -97,11 +97,12 @@ input[type=radio], input[type=range] { accent-color: var(--orange); }
 .hud-jfill { position: absolute; inset: 0 auto 0 0; background: rgba(92, 148, 230, .25);
   pointer-events: none; }
 .hud-jfill.held { background: rgba(242, 189, 77, .25); }
-.hud-jstate, .hud-jname, .hud-jpct, .pill-x { position: relative; z-index: 1; }
+.hud-jstate, .hud-jname, .hud-jtime, .hud-jpct, .pill-x { position: relative; z-index: 1; }
 .hud-jstate { flex: none; font-weight: 500; }
 .hud-jname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; font-family: var(--mono); }
-.hud-jpct { flex: none; color: var(--dim); font-family: var(--mono); }
+.hud-jtime, .hud-jpct { flex: none; color: var(--dim); font-family: var(--mono);
+  font-variant-numeric: tabular-nums; }
 .pill-x { flex: none; background: none; color: var(--dim); padding: 0 4px; font-size: 14px;
   line-height: 18px; }
 .pill-x:hover:not(:disabled) { background: rgba(255, 255, 255, .1); color: var(--text); }

@@ -4,7 +4,7 @@
 import { h } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
-import { parseStatus, nums, haltInfo, activeWcs, evalDro } from '../parse.js';
+import { parseStatus, nums, haltInfo, activeWcs, evalDro, fmtTime } from '../parse.js';
 import { send, realtime } from '../api.js';
 import { RUN, runOf, active } from '../run.js';
 
@@ -156,6 +156,7 @@ export function Hud() {
               : jr === RUN.STOPPED ? ['Stopped', 'orange']
               : !j.known ? ['No job', 'dim'] : null;
   const jName = j.known ? (j.path || '').split('/').pop() : '';
+  const jTime = j.known && (active(jr) || j.secs > 0) ? fmtTime(j.secs) : '';
   const canUnload = [RUN.READY, RUN.FINISHED, RUN.STOPPED, RUN.HALTED].includes(jr);
   const startOn = !offline && !alarm && ((canUnload && !moving) || feedHeld || suspended);
   const holdOn = !offline && !alarm && !feedHeld && !suspended && (jr === RUN.RUNNING || running);
@@ -179,6 +180,7 @@ export function Hud() {
         }),
         jWord && h('span', { class: 'hud-jstate ' + jWord[1] }, jWord[0]),
         jName && h('span', { class: 'hud-jname' }, jName),
+        jTime && h('span', { class: 'hud-jtime', title: 'Elapsed job time' }, jTime),
         active(jr) && h('span', { class: 'hud-jpct' }, `${jPct.toFixed(0)}%`),
         canUnload && h('button', {
           class: 'pill-x', disabled: offline, title: 'Unload job (job unload)',
