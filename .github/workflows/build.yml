@@ -2,7 +2,12 @@ name: Build firmware
 
 on:
   push:
+  pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' }}
 
 env:
   GCC: 15.2.rel1
@@ -13,9 +18,29 @@ jobs:
     permissions:
       contents: write
     steps:
+      # .gitmodules references mri via SSH (git@github.com:lost-tty/mri.git);
+      # rewrite to HTTPS so unauthenticated/token checkout succeeds on runners.
+      - name: Rewrite GitHub SSH URLs to HTTPS for submodules
+        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
       - uses: actions/checkout@v4
         with:
           submodules: true
+
+      - name: Ensure cpio
+        run: command -v cpio >/dev/null || (sudo apt-get update && sudo apt-get install -y cpio)
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build & test WebUI
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          npm --prefix webui install --no-audit --no-fund
+          npm --prefix webui run build
+          npm --prefix webui test
 
       - name: Cache toolchain
         id: tc
@@ -28,27 +53,32 @@ jobs:
         if: steps.tc.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/gcc
-          curl -fsSL "https://developer.arm.com/-/media/Files/downloads/gnu/$GCC/binrel/arm-gnu-toolchain-$GCC-x86_64-arm-none-eabi.tar.xz" \
+          curl -fsSL --retry 3 --retry-delay 5 \
+            "https://developer.arm.com/-/media/Files/downloads/gnu/$GCC/binrel/arm-gnu-toolchain-$GCC-x86_64-arm-none-eabi.tar.xz" \
             | tar xJ -C ~/gcc --strip-components=1
 
-      - name: Build
+      - name: Build firmware
+        id: build
         run: |
-          export PATH=~/gcc/bin:$PATH
+          export PATH="$HOME/gcc/bin:$PATH"
           make all AXIS=5 PAXIS=3 CNC=1 -j$(nproc)
           sha=$(git rev-parse --short=7 HEAD)
-          cp LPC1768/main.bin firmware-${GITHUB_REF_NAME}-$sha.bin
-          tar czf symbols-${GITHUB_REF_NAME}-$sha.tar.gz LPC1768/main.elf
+          safe_ref=$(printf '%s' "$GITHUB_REF_NAME" | tr '/:*?"<>|\\' '-')
+          echo "safe_ref=$safe_ref" >> "$GITHUB_OUTPUT"
+          cp LPC1768/main.bin "firmware-${safe_ref}-${sha}.bin"
+          tar czf "symbols-${safe_ref}-${sha}.tar.gz" LPC1768/main.elf
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
         with:
-          name: firmware-${{ github.ref_name }}-${{ github.sha }}
+          name: firmware-${{ steps.build.outputs.safe_ref }}-${{ github.sha }}
           path: |
             firmware-*.bin
             symbols-*.tar.gz
 
       # Rolling pre-release: a stable link for testers without a GitHub login
       - name: Publish dev pre-release
-        if: github.ref == 'refs/heads/dev'
+        if: github.ref == 'refs/heads/dev' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -56,4 +86,4 @@ jobs:
           gh release create dev-latest firmware-*.bin symbols-*.tar.gz \
             --prerelease --target "$GITHUB_SHA" \
             --title "dev $(git rev-parse --short=7 HEAD)" \
-            --notes "$(git log -1 --format=%s)"
+            --notes="$(git log -1 --format=%s)"

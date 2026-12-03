@@ -1,7 +1,7 @@
 // What can be checked without a browser: the frames against the simulator's codec, the
 // parsers against the machine's texts, and the archive the build packs.
 import { execFileSync } from 'child_process';
-import { readFileSync, writeFileSync, mkdtempSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync, mkdtempSync } from 'fs';
 import { gunzipSync } from 'zlib';
 import { tmpdir } from 'os';
 import { encode, Unframer, T } from '../tools/frame.mjs';
@@ -20,17 +20,19 @@ const check = (ok, what) => {
   }
 };
 
-// a frame as the simulator's C++ encodes it, byte for byte
-const dir = mkdtempSync(tmpdir() + '/frame');
-writeFileSync(`${dir}/f.cpp`, `#include "FrameCodec.h"
+// a frame as the simulator's C++ encodes it, byte for byte (skipped when sim/ is absent)
+if (existsSync('../sim/main/FrameCodec.h')) {
+  const dir = mkdtempSync(tmpdir() + '/frame');
+  writeFileSync(`${dir}/f.cpp`, `#include "FrameCodec.h"
 int main()
 {
     std::string f = frame::encode(0xA2, "watch on");
     fwrite(f.data(), 1, f.size(), stdout);
 }`);
-execFileSync('c++', ['-std=c++17', '-I../sim/main', `${dir}/f.cpp`, '-o', `${dir}/f`]);
-const cpp = execFileSync(`${dir}/f`);
-check(Buffer.compare(cpp, encode(T.CTRL_MULTI, 'watch on')) === 0, 'encode matches C++');
+  execFileSync('c++', ['-std=c++17', '-I../sim/main', `${dir}/f.cpp`, '-o', `${dir}/f`]);
+  const cpp = execFileSync(`${dir}/f`);
+  check(Buffer.compare(cpp, encode(T.CTRL_MULTI, 'watch on')) === 0, 'encode matches C++');
+}
 
 // frames split anywhere and with noise between them come out whole
 const got = [];
