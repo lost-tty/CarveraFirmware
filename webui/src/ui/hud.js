@@ -15,8 +15,8 @@ export function stateClass(state) {
   return '';
 }
 
-function clampPct(p, min = 10) {
-  return Math.max(min, Math.min(200, Math.round(p / 10) * 10));
+function clampPct(p, min = 10, max = 200) {
+  return Math.max(min, Math.min(max, Math.round(p / 10) * 10));
 }
 
 function setAxisCmd(a, v) {
@@ -103,9 +103,9 @@ function Dro({ st, locked, rotary, wcs, unit }) {
     }));
 }
 
-function OverrideRow({ label, val, unit, mcode, min = 10, disabled, lamp }) {
+function OverrideRow({ label, val, unit, mcode, min = 10, max = 200, disabled, lamp }) {
   const cur = val[0] || 0, target = val[1] || 0, pct = val.length > 2 ? Math.round(val[2]) : 100;
-  const set = p => send(`${mcode} S${clampPct(p, min)}`);
+  const set = p => send(`${mcode} S${clampPct(p, min, max)}`);
   return h('div', { class: 'ov-card' },
     h('div', { class: 'ov-top' },
       h('span', { class: 'ov-lab' }, lamp, label),
@@ -148,6 +148,7 @@ export function Hud() {
 
   const tParts = (st.fields.T || '').split(',');
   const wcs = activeWcs(s.modal);
+  const pathMode = (/\b(G64(?:\s+P[0-9.]+(?:e[+-]?[0-9]+)?)?|G61)\b/i.exec(s.modal || '') || [])[1] || '';
   const wp = st.fields.W;
   const al = st.fields.O;
 
@@ -203,8 +204,12 @@ export function Hud() {
       h('button', { class: 'pill-x', title: 'Dismiss',
                     onClick: () => update(st => { st.err = ''; }) }, '×')),
 
-    (wcs || inch || tParts[0] || wp || al || held) && h('div', { class: 'hud-chips' },
+    (wcs || pathMode || inch || tParts[0] || wp || al || held) && h('div', { class: 'hud-chips' },
       wcs && h('span', { class: 'tag g' }, wcs),
+      pathMode && h('span', {
+        class: pathMode.startsWith('G64') ? 'tag g' : 'tag',
+        title: pathMode.startsWith('G64') ? 'Path blending (G64)' : 'Exact path (G61)',
+      }, pathMode),
       inch && h('span', { class: 'tag g', title: 'Inch mode (G20)' }, 'G20'),
       tParts[0] && h('span', { class: 'tag t' },
         `T${tParts[0]}` + (tParts[1] ? ` TLO ${(+tParts[1]).toFixed(2)}` : '')),
@@ -219,7 +224,7 @@ export function Hud() {
       h(Dro, { st, locked: droLocked, rotary, wcs, unit: inch ? 'in' : 'mm' }),
       h('div', { class: 'ov-box' },
         st.fields.F && h(OverrideRow, { label: 'Feed', val: fv, unit: feedUnit, mcode: 'M220',
-                                        min: 10, disabled: offline }),
+                                        min: 10, max: 500, disabled: offline }),
         st.fields.S && h(OverrideRow, { label: 'Spindle', val: sv, unit: 'rpm', mcode: 'M223',
                                         min: 50, disabled: offline, lamp: spindleLamp }))),
 
