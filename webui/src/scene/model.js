@@ -37,10 +37,14 @@ const CHUCK_AXIS = [37.53, 51.82], CHUCK_SEAT = 27, CHUCK_R = 38, CHUCK_LEN = 42
 
 export const bedZ = hold => (hold && Number.isFinite(hold.bedZ) ? hold.bedZ : BED_TOP);
 
-// The rotary module's axis and its stock's start, in machine coordinates.
+// The rotary module's axis, fixed chuck face, and stock seat X in machine coordinates.
+// jawMode: 0 = normal, 1..3 = reversed jaw clamped on step 1 (deepest) .. step 3 (outer).
 export function chuck(rack, hold) {
-  return { x: rack.anchor1_x + CHUCK_SEAT, y: rack.anchor1_y + CHUCK_AXIS[0],
-           z: bedZ(hold) + ABOVE_BED + CHUCK_AXIS[1] };
+  const jawMode = (hold && hold.round && hold.round.jawMode) || 0;
+  const faceX = rack.anchor1_x + CHUCK_SEAT;
+  const stepX = jawMode >= 2 ? (jawMode - 1) * 5 : 0;
+  return { x: faceX + stepX, faceX, y: rack.anchor1_y + CHUCK_AXIS[0],
+           z: bedZ(hold) + ABOVE_BED + CHUCK_AXIS[1], jawMode };
 }
 
 // The parts: boxes {kind, min, max, colour}, cylinders standing up {kind: 'cyl', at (bottom
@@ -80,12 +84,12 @@ export function machineModel(rack = RACK, hold = { mount: 'none' }) {
   if (hold.mount === 'rotary') {
     const c = chuck(rack, hold), len = hold.round ? hold.round.len : 90;
     const end = c.x + len;
-    // the base plate along the axis, the chuck's body behind its face, the tailstock past
+    // the base plate along the axis, the chuck's body behind its fixed face, the tailstock past
     // the stock's end, its centre on the axis
-    box(c.x - CHUCK_LEN - 20, c.y - 45, bz, end + 60, c.y + 45, bz + 12, 'frame');
-    parts.push({ kind: 'xcyl', at: [c.x - CHUCK_LEN, c.y, c.z], r: CHUCK_R, h: CHUCK_LEN,
+    box(c.faceX - CHUCK_LEN - 20, c.y - 45, bz, end + 60, c.y + 45, bz + 12, 'frame');
+    parts.push({ kind: 'xcyl', at: [c.faceX - CHUCK_LEN, c.y, c.z], r: CHUCK_R, h: CHUCK_LEN,
                  colour: 'metal' });
-    box(c.x - CHUCK_LEN - 20, c.y - 30, bz + 12, c.x - CHUCK_LEN, c.y + 30,
+    box(c.faceX - CHUCK_LEN - 20, c.y - 30, bz + 12, c.faceX - CHUCK_LEN, c.y + 30,
         c.z + CHUCK_R * 0.6, 'frame');
     box(end + 15, c.y - 22, bz + 12, end + 55, c.y + 22, c.z + 18, 'frame');
     parts.push({ kind: 'xcyl', at: [end + 5, c.y, c.z], r: 6, h: 10, colour: 'metal' });

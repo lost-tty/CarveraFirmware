@@ -47,11 +47,18 @@ function Block({ hold }) {
       h('button', { onClick: () => set({ z: 0 }) }, 'Flush'), h('span')));
 }
 
+const JAW_MODES = ['Normal', 'Rev 1', 'Rev 2', 'Rev 3'];
+
 function Round({ hold }) {
   const r = hold.round;
+  const jawMode = r.jawMode || 0;
   const set = patch => setSetup({ round: { ...r, ...patch } });
   return h('section', null,
     h('h4', null, 'Rotary stock'),
+    h('div', { class: 'row' },
+      JAW_MODES.map((lab, m) => h('label', { key: m },
+        h('input', { type: 'radio', checked: jawMode === m,
+                     onChange: () => set({ jawMode: m }) }), lab))),
     h('div', { class: 'grid' },
       h('span', null, 'Dia, length'),
       h(Num, { value: r.dia, onChange: dia => set({ dia: Math.max(1, dia) }) }),

@@ -59,6 +59,18 @@ export function apply(m, p, w = 1) {
   return o;
 }
 
+export function rotAroundX(mvp, ay, az, deg) {
+  if (!deg) return mvp;
+  const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+  const m = new Float32Array([
+    1, 0, 0, 0,
+    0, c, s, 0,
+    0, -s, c, 0,
+    0, ay - ay * c + az * s, az - ay * s - az * c, 1,
+  ]);
+  return multiply(mvp, m);
+}
+
 const DEPTH = 4000;           // mm from the near plane to the far one
 
 // The camera's matrices for a w by h pixel view: the view (world to eye) and the projection.

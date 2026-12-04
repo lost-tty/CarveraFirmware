@@ -9,7 +9,7 @@ export function toolpath(lines) {
   if (!lines) return null;
   const hit = cache.get(lines);
   if (hit) return hit;
-  const pts = [], cuts = [], from = [], segTools = [];
+  const pts = [], cuts = [], from = [], segTools = [], segA = [];
   const lineTime = new Float32Array(lines.length + 1);
   const at = [0, 0, 0];
   let atA = 0;
@@ -23,11 +23,12 @@ export function toolpath(lines) {
   let cycle = 0, retractR = false, cycleInit = 0, cycleZ = null, cycleR = null;
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
 
-  const piece = (to, cut, n) => {
+  const piece = (to, cut, n, a0 = atA, a1 = atA) => {
     pts.push(at[0], at[1], at[2], to[0], to[1], to[2]);
     cuts.push(cut ? 1 : 0);
     from.push(n);
     segTools.push(curTool);
+    segA.push(a0, a1);
     if (cut) {
       if (curTool >= 0) seenTools.add(curTool);
       for (let k = 0; k < 3; k++) {
@@ -166,14 +167,16 @@ export function toolpath(lines) {
     let dist = 0;
     if (motion < 2) {
       dist = Math.hypot(to[0] - at[0], to[1] - at[1], to[2] - at[2], da * 0.35);
-      if ('X' in words || 'Y' in words || 'Z' in words) piece(to, motion === 1, i + 1);
+      if ('X' in words || 'Y' in words || 'Z' in words || 'A' in words) piece(to, motion === 1, i + 1, atA, toA);
     } else {
       const segs = arc(at, to, words, scale, motion === 2, plane, absIjk);
       let px = at[0], py = at[1], pz = at[2];
-      for (const p of segs) {
+      const nSeg = segs.length;
+      for (let s = 0; s < nSeg; s++) {
+        const p = segs[s];
         dist += Math.hypot(p[0] - px, p[1] - py, p[2] - pz);
         px = p[0]; py = p[1]; pz = p[2];
-        piece(p, true, i + 1);
+        piece(p, true, i + 1, atA + da * s / nSeg, atA + da * (s + 1) / nSeg);
       }
       if (da) dist = Math.hypot(dist, da * 0.35);
     }
@@ -205,6 +208,7 @@ export function toolpath(lines) {
   };
   const res = { points: new Float32Array(pts), cuts: new Uint8Array(cuts),
                 lines: new Uint32Array(from), tools: new Int8Array(segTools),
+                aVals: hasA ? new Float32Array(segA) : null,
                 toolList, lineTime: timed && totalS > 0.5 ? lineTime : null,
                 info, lo, hi };
   cache.set(lines, res);

@@ -156,7 +156,7 @@ export function renderer(canvas) {
       if (count <= 0) continue;
       const p = d.b.mesh ? mesh : lines;
       gl.useProgram(p);
-      gl.uniformMatrix4fv(gl.getUniformLocation(p, 'mvp'), false, mvp);
+      gl.uniformMatrix4fv(gl.getUniformLocation(p, 'mvp'), false, d.mvp || mvp);
       gl.uniform3fv(gl.getUniformLocation(p, 'off'), d.off || [0, 0, 0]);
       gl.bindBuffer(gl.ARRAY_BUFFER, d.b.buf);
       attrib(p, 'p', 3, d.b.mesh ? 10 : 7, 0);

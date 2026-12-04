@@ -12,7 +12,7 @@ import { programLines } from '../programs.js';
 import { machineModel, chuck, bedZ, PLATE } from '../scene/model.js';
 import { setup, setSetup, rack, blockPlaced, heldTool, angleA } from '../setup.js';
 import { renderer, solids, wireframe } from '../scene/gl.js';
-import { matrices, ray, screen } from '../scene/math.js';
+import { matrices, ray, screen, rotAroundX } from '../scene/math.js';
 import { openMenu } from './menu.js';
 import { ask } from './dialog.js';
 import { levelBuffers, previewGrid, refreshLevel } from './levelgrid.js';
@@ -118,65 +118,83 @@ function lowerBound(arr, target) {
   return lo;
 }
 
-function buildPath(tp, hidden, activeTool, follow, multiTool) {
-  const n = tp.cuts.length, p = tp.points, tools = tp.tools;
+function eachSeg(tp, i, wrapA, emit) {
+  const p = tp.points, k = i * 6;
+  const x0 = p[k], y0 = p[k + 1], z0 = p[k + 2];
+  const x1 = p[k + 3], y1 = p[k + 4], z1 = p[k + 5];
+  if (!wrapA || !tp.aVals) { emit(x0, y0, z0, x1, y1, z1); return; }
+  const a0 = tp.aVals[i * 2], a1 = tp.aVals[i * 2 + 1];
+  const ns = Math.max(1, Math.min(72, Math.ceil(Math.abs(a1 - a0) / 5)));
+  const rot = (y, z, deg) => {
+    const r = -deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+    return [y * c - z * s, y * s + z * c];
+  };
+  let px = x0, [py, pz] = rot(y0, z0, a0);
+  for (let s = 1; s <= ns; s++) {
+    const f = s / ns, cx = x0 + (x1 - x0) * f;
+    const [cy, cz] = rot(y0 + (y1 - y0) * f, z0 + (z1 - z0) * f, a0 + (a1 - a0) * f);
+    emit(px, py, pz, cx, cy, cz);
+    px = cx; py = cy; pz = cz;
+  }
+}
+
+function buildPath(tp, hidden, activeTool, follow, multiTool, wrapA) {
+  const n = tp.cuts.length, tools = tp.tools, aVals = wrapA ? tp.aVals : null;
   const filterFollow = follow && activeTool >= 0 && tp.toolList.includes(activeTool);
   const dimOthers = !filterFollow && multiTool && activeTool >= 0 && tp.toolList.includes(activeTool);
   const visible = i => {
     const t = tools ? tools[i] : -1;
-    if (filterFollow) return t === activeTool;
-    return !(t >= 0 && hidden[t]);
+    return filterFollow ? t === activeTool : !(t >= 0 && hidden[t]);
   };
   let nCut = 0, nRap = 0;
   for (let i = 0; i < n; i++) {
     if (!visible(i)) continue;
-    if (tp.cuts[i]) nCut++;
-    else nRap++;
+    const ns = aVals ? Math.max(1, Math.min(72, Math.ceil(Math.abs(aVals[i * 2 + 1] - aVals[i * 2]) / 5))) : 1;
+    if (tp.cuts[i]) nCut += ns;
+    else nRap += ns;
   }
   const rapids = new Float32Array(nRap * 14);
   const cuts = new Float32Array(nCut * 14);
   const done = new Float32Array(nCut * 14);
   const cutLines = new Uint32Array(nCut);
   let ri = 0, ci = 0, li = 0;
-  const write = (dst, o, k, c) => {
-    dst[o] = p[k]; dst[o + 1] = p[k + 1]; dst[o + 2] = p[k + 2];
+  const put = (dst, o, ax, ay, az, bx, by, bz, c) => {
+    dst[o] = ax; dst[o + 1] = ay; dst[o + 2] = az;
     dst[o + 3] = c[0]; dst[o + 4] = c[1]; dst[o + 5] = c[2]; dst[o + 6] = c[3];
-    dst[o + 7] = p[k + 3]; dst[o + 8] = p[k + 4]; dst[o + 9] = p[k + 5];
+    dst[o + 7] = bx; dst[o + 8] = by; dst[o + 9] = bz;
     dst[o + 10] = c[0]; dst[o + 11] = c[1]; dst[o + 12] = c[2]; dst[o + 13] = c[3];
   };
   for (let i = 0; i < n; i++) {
     if (!visible(i)) continue;
-    const k = i * 6;
-    if (!tp.cuts[i]) {
-      write(rapids, ri, k, RAPID);
-      ri += 14;
-    } else {
-      const c = dimOthers && tools && tools[i] !== activeTool ? CUT_DIM : CUT;
-      write(cuts, ci, k, c);
-      write(done, ci, k, DONE);
-      cutLines[li++] = tp.lines[i];
-      ci += 14;
-    }
+    const isCut = !!tp.cuts[i];
+    const c = isCut && dimOthers && tools && tools[i] !== activeTool ? CUT_DIM : CUT;
+    eachSeg(tp, i, wrapA, (ax, ay, az, bx, by, bz) => {
+      if (!isCut) {
+        put(rapids, ri, ax, ay, az, bx, by, bz, RAPID);
+        ri += 14;
+      } else {
+        put(cuts, ci, ax, ay, az, bx, by, bz, c);
+        put(done, ci, ax, ay, az, bx, by, bz, DONE);
+        cutLines[li++] = tp.lines[i];
+        ci += 14;
+      }
+    });
   }
   return { rapids, cuts, done, cutLines };
 }
 
-function lineSegs(tp, line, c) {
+function lineSegs(tp, line, c, wrapA) {
   if (!tp || !line) return EMPTY;
-  const lines = tp.lines, p = tp.points;
-  const start = lowerBound(lines, line);
+  const lines = tp.lines, start = lowerBound(lines, line);
   let end = start;
   while (end < lines.length && lines[end] === line) end++;
   if (end === start) return EMPTY;
-  const out = new Float32Array((end - start) * 14);
-  for (let i = start, o = 0; i < end; i++, o += 14) {
-    const k = i * 6;
-    out[o] = p[k]; out[o + 1] = p[k + 1]; out[o + 2] = p[k + 2];
-    out[o + 3] = c[0]; out[o + 4] = c[1]; out[o + 5] = c[2]; out[o + 6] = c[3];
-    out[o + 7] = p[k + 3]; out[o + 8] = p[k + 4]; out[o + 9] = p[k + 5];
-    out[o + 10] = c[0]; out[o + 11] = c[1]; out[o + 12] = c[2]; out[o + 13] = c[3];
+  const out = [];
+  for (let i = start; i < end; i++) {
+    eachSeg(tp, i, wrapA, (ax, ay, az, bx, by, bz) =>
+      out.push(ax, ay, az, c[0], c[1], c[2], c[3], bx, by, bz, c[0], c[1], c[2], c[3]));
   }
-  return out;
+  return new Float32Array(out);
 }
 
 export function View3d() {
@@ -280,11 +298,20 @@ export function View3d() {
     const jaws = [], mark = [];
     if (hold.mount === 'rotary') {
       const c = chuck(at, hold), sr = hold.round.dia / 2;
+      // 3-step jaws in front of the fixed chuck face (x >= c.faceX):
+      // Normal (0): tall nose inside [18, 12, 6]; Reversed (1..3): flipped [6, 12, 18]
+      // shifted radially so selected step clamps stock at radius sr.
+      const rev = c.jawMode > 0;
+      const hs = rev ? [6, 12, 18] : [18, 12, 6];
+      const baseR = Math.max(3, sr - (c.jawMode >= 2 ? (c.jawMode - 1) * 5 : 0));
       for (let k = 0; k < 3; k++) {
         const ang = (90 + a + k * 120) * Math.PI / 180;
-        jaws.push({ kind: 'xcyl', at: [c.x - 4, c.y + (sr + 5) * Math.cos(ang),
-                                       c.z + (sr + 5) * Math.sin(ang)], r: 5, h: 14,
-                    colour: 'anchor' });
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        for (let s = 0; s < 3; s++) {
+          const rr = baseR + 3 + s * 5;
+          jaws.push({ kind: 'xcyl', at: [c.faceX, c.y + rr * ca, c.z + rr * sa],
+                      r: 3, h: hs[s], colour: 'anchor' });
+        }
       }
       const ang = (90 + a) * Math.PI / 180;
       const y = c.y + sr * 1.01 * Math.cos(ang), z = c.z + sr * 1.01 * Math.sin(ang);
@@ -296,15 +323,16 @@ export function View3d() {
   }
   const doneLine = s.job.known && s.done && s.done.key === `${s.job.path} ${s.job.size}`
     ? s.done.line : 0;
+  const wrapA = hold.mount === 'rotary' && !!(tp && tp.aVals);
   const toolList = tp && tp.toolList ? tp.toolList : [];
   const multiTool = toolList.length > 1;
-  const toolVisKey = multiTool
+  const toolVisKey = `${wrapA ? 1 : 0} ` + (multiTool
     ? `${followTool ? 1 : 0} ${tool.n} ${toolList.map(t => (hiddenTools[t] ? 0 : 1)).join('')}`
-    : '';
+    : '');
   const pathKey = useRef(null), visKeyRef = useRef('');
   if (r && (pathKey.current !== tp || visKeyRef.current !== toolVisKey)) {
     if (tp) {
-      const built = buildPath(tp, hiddenTools, tool.n, followTool, multiTool);
+      const built = buildPath(tp, hiddenTools, tool.n, followTool, multiTool, wrapA);
       r.set(b.rapids, built.rapids);
       r.set(b.cuts, built.cuts);
       r.set(b.done, built.done);
@@ -321,11 +349,11 @@ export function View3d() {
     b.selLine = -1;
   }
   if (r && b.selLine !== s.selLine) {
-    r.set(b.sel, lineSegs(tp, s.selLine, SEL));
+    r.set(b.sel, lineSegs(tp, s.selLine, SEL, wrapA));
     b.selLine = s.selLine;
   }
   if (r && b.line !== s.job.line) {
-    r.set(b.here, lineSegs(tp, s.job.line, LINE_NOW));
+    r.set(b.here, lineSegs(tp, s.job.line, LINE_NOW, wrapA));
     b.line = s.job.line;
   }
   const doneVerts = b.cutLines && doneLine > 0 ? lowerBound(b.cutLines, doneLine) * 2 : 0;
@@ -390,16 +418,17 @@ export function View3d() {
       cv.height = ph;
     }
     const pathDepth = mode === '3d';
+    const pathMvp = wrapA ? rotAroundX(mx.mvp, offset[1], offset[2], a) : mx.mvp;
     const draws = [
       ...(mode === '3d' ? [{ b: b.scene }, { b: b.turning }, { b: b.mark }]
                         : [{ b: b.wire, depth: false }]),
       { b: b.lvlMesh, depth: pathDepth },
       { b: b.lvlLine, depth: pathDepth },
-      { b: b.rapids, off: offset, depth: pathDepth },
-      { b: b.done, off: offset, depth: pathDepth, first: 0, count: doneVerts },
-      { b: b.cuts, off: offset, depth: pathDepth, first: doneVerts },
-      { b: b.sel, off: offset, depth: false },
-      { b: b.here, off: offset, depth: false },
+      { b: b.rapids, off: offset, depth: pathDepth, mvp: pathMvp },
+      { b: b.done, off: offset, depth: pathDepth, first: 0, count: doneVerts, mvp: pathMvp },
+      { b: b.cuts, off: offset, depth: pathDepth, first: doneVerts, mvp: pathMvp },
+      { b: b.sel, off: offset, depth: false, mvp: pathMvp },
+      { b: b.here, off: offset, depth: false, mvp: pathMvp },
     ];
     if (showBounds && hasBounds) {
       if (mode === '3d') draws.push({ b: b.bndMesh, off: offset, depth: true, depthWrite: false });

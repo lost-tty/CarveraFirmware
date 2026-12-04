@@ -13,7 +13,7 @@ export const MOUNTS = ['none', 'anchor1', 'anchor2', 'rotary'];
 const DEFAULTS = {
   mount: 'none', tall: [false, false], blockOn: true,
   block: { x: -250, y: -140, w: 100, d: 80, h: 30, z: 0 },
-  round: { dia: 24, len: 90 },
+  round: { dia: 24, len: 90, jawMode: 0 },
 };
 
 export function setup() {

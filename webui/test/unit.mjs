@@ -9,7 +9,7 @@ import { parseStatus, parseJob, promptWords, parseListing,
          haltInfo, activeWcs, parseDiag, evalDro, fmtTime, fmtDur } from '../src/parse.js';
 import { pieces } from '../src/gcode.js';
 import { toolpath } from '../src/toolpath.js';
-import { matrices, ray, screen } from '../src/scene/math.js';
+import { matrices, ray, screen, rotAroundX, apply } from '../src/scene/math.js';
 import { machineModel, chuck, bedZ, RACK } from '../src/scene/model.js';
 
 let failed = 0;
@@ -147,6 +147,9 @@ check(Math.hypot(...back.map((v, k) => v - r.dir[k] * along)) < 1e-2, 'ray throu
 const side = screen(mx, [cam.target[0] + 50 * mx.right[0], cam.target[1] + 50 * mx.right[1],
                          cam.target[2]], 800, 600);
 check(near(side[0], 500) && near(side[1], 300), 'scale: 50 mm right is 100 px right');
+const id4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+const rot90 = apply(rotAroundX(id4, 10, 20, 90), [5, 10, 30]);
+check(near(rot90[0], 5) && near(rot90[1], 0) && near(rot90[2], 20), 'rotAroundX 90 deg around (10,20)');
 
 // the model: the block at anchor2's corner, a tall anchor, the round stock in the chuck
 const block = { x: RACK.anchor1_x + 90, y: RACK.anchor1_y + 45, w: 100, d: 80, h: 30, z: 0 };
@@ -170,6 +173,10 @@ check(fmtDur(45) === '45s' && fmtDur(80) === '1m 20s' && fmtDur(3600) === '1h 00
       fmtDur(4080) === '1h 08m', 'fmtDur');
 check(near(bedZ({}), -160.6) && near(bedZ({ bedZ: -158.2 }), -158.2) &&
       near(chuck(RACK, { bedZ: -158.2 }).z, -158.2 + 3.18 + 51.82), 'bedZ override');
+check(chuck(RACK, { round: { jawMode: 1 } }).jawMode === 1 &&
+      near(chuck(RACK, { round: { jawMode: 1 } }).faceX, chuck(RACK, {}).faceX) &&
+      near(chuck(RACK, { round: { jawMode: 3 } }).x, chuck(RACK, {}).faceX + 10),
+      'reversed chuck jaw steps 1..3 keep chuck face fixed');
 
 // the archive: each entry gunzips to the built file
 const cpio = readFileSync('dist/web.cpio');
