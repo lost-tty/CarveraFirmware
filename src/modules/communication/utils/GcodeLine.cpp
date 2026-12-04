@@ -30,19 +30,48 @@ static bool starts_value(char c)
     return is_digit(c) || c == '.' || c == '#' || c == '[' || c == '-' || c == '+';
 }
 
+static bool parse_uint(const char *&p, unsigned max, unsigned &out)
+{
+    if (!is_digit(*p)) return false;
+    unsigned n = 0;
+    while (is_digit(*p)) {
+        n = n * 10U + (unsigned)(*p++ - '0');
+        if (n > max) return false;
+    }
+    out = n;
+    return true;
+}
+
 static bool number(const char *&p, float &out, std::string &err)
 {
     const char *s = p;
-    while (is_digit(*p)) p++;
-    if (*p == '.') {
-        p++;
-        while (is_digit(*p)) p++;
+    uint32_t mant = 0;
+    unsigned sig = 0, frac = 0;
+    bool dot = false;
+    for (; is_digit(*p) || (*p == '.' && !dot); p++) {
+        if (*p == '.') { dot = true; continue; }
+        uint8_t d = (uint8_t)(*p - '0');
+        if (mant != 0 || d != 0) {
+            if (++sig <= 9) {
+                mant = mant * 10U + d;
+                if (dot) frac++;
+            }
+        } else if (dot) {
+            frac++;
+        }
     }
-    size_t n = p - s;
+    size_t n = (size_t)(p - s);
     bool exponent = *p == 'E' || *p == 'e'; // no exponents in RS274, and X1E5 is not an E word either
     if (n == 0 || (n == 1 && *s == '.') || n > 31 || exponent) {
         err = "bad number";
         return false;
+    }
+    if (sig <= 9 && frac <= 9) {
+        static const float k_inv10[10] = {
+            1.0F, 1e-1F, 1e-2F, 1e-3F, 1e-4F, 1e-5F, 1e-6F, 1e-7F, 1e-8F, 1e-9F
+        };
+        out = (float)mant * k_inv10[frac];
+        return true;
     }
     char buf[32];
     memcpy(buf, s, n);
@@ -340,29 +369,20 @@ bool assign(const char *p, ParamStore &store, std::string &err)
 static bool code(const char *&p, Word &w, std::string &err)
 {
     skip_space(p);
-    if (!is_digit(*p)) {
+    unsigned n = 0;
+    if (!parse_uint(p, 9999U, n)) {
         err = "bad code";
         return false;
     }
-    long n = strtol(p, const_cast<char **>(&p), 10);
-    if (n > 9999) {
-        err = "bad code";
-        return false;
-    }
-    w.value = n;
+    w.value = (float)n;
     w.has_value = true;
     if (*p != '.') return true;
     p++;
-    if (!is_digit(*p)) {
+    if (!parse_uint(p, 99U, n)) {
         err = "bad subcode";
         return false;
     }
-    n = strtol(p, const_cast<char **>(&p), 10);
-    if (n > 99) {
-        err = "bad subcode";
-        return false;
-    }
-    w.subcode = n;
+    w.subcode = (uint8_t)n;
     return true;
 }
 
@@ -375,9 +395,12 @@ bool Line::parse(const char *p, const ParamStore *params)
         char c = *p;
         if (c == 0 || c == ';' || c == '\r' || c == '\n') return true;
         if (c == '(') {
-            while (*p && *p != ')') p++;
-            if (*p == 0) return true; // unterminated comment runs to end of line like Grbl
-            p++;
+            int depth = 1;
+            for (p++; *p && depth > 0; p++) {
+                if (*p == '(') depth++;
+                else if (*p == ')') depth--;
+            }
+            if (depth > 0) return true; // unterminated comment runs to end of line like Grbl
             continue;
         }
         if (c == '%') {
