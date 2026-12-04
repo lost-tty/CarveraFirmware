@@ -63,12 +63,6 @@ void Planner::config_load(const void *cfg)
     this->tolerance = this->default_tolerance;
 }
 
-static float aux_slope(const Block &b, size_t i, float spm)
-{
-    float s = (b.direction_bits & (1U << i)) ? -(float)b.steps[i] : (float)b.steps[i];
-    return s / (spm * b.millimeters);
-}
-
 // Append a block to the queue, compute it's speed factors
 // 2024
 bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors, float feed,
@@ -165,7 +159,7 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
     // use default JD
     float junction_deviation = this->junction_deviation;
 
-    // Tracks whether millimeters/speeds are in primary (mm) or auxiliary (deg) units
+    // Tracks whether millimeters/speeds are in the unified metric (X,Y,Z,A) or auxiliary-only (B+) units
     block->primary_axis = (unit_vec != nullptr);
     if (block->steps[ALPHA_STEPPER] == 0 && block->steps[BETA_STEPPER] == 0 &&
         block->steps[GAMMA_STEPPER] != 0) {
@@ -204,7 +198,7 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
             vmax_junction = 0.0F; // never blend mm/s and deg/s blocks
         } else if (!block->primary_axis) {
             uint32_t p_mask = 0, c_mask = 0;
-            for (size_t i = N_PRIMARY_AXIS; i < n_motors; ++i) {
+            for (size_t i = k_metric_axes; i < n_motors; ++i) {
                 if (prev_block->steps[i] != 0) p_mask |= 1U << i;
                 if (block->steps[i] != 0)      c_mask |= 1U << i;
             }
@@ -218,14 +212,10 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
         } else if (junction_deviation > 0.0F && prev_block->nominal_speed > 0.0F) {
             // Compute cosine of angle between previous and current path. (prev_unit_vec is negative)
             // NOTE: Max junction velocity is computed without sin() or acos() by trig half angle identity.
-            float cos_theta = - this->previous_unit_vec[X_AXIS] * unit_vec[X_AXIS]
-                              - this->previous_unit_vec[Y_AXIS] * unit_vec[Y_AXIS]
-                              - this->previous_unit_vec[Z_AXIS] * unit_vec[Z_AXIS];
-            #if N_PRIMARY_AXIS > 3
-                for (int i = 3; i < N_PRIMARY_AXIS; ++i) {
-                    cos_theta -= this->previous_unit_vec[i] * unit_vec[i];
-                }
-            #endif
+            float cos_theta = 0.0F;
+            for (size_t i = 0; i < k_metric_axes; ++i) {
+                cos_theta -= this->previous_unit_vec[i] * unit_vec[i];
+            }
 
             // Only the turn's angle limits the junction here. The conveyor's reverse pass adds
             // both blocks' top speeds, which change with the feed override.
@@ -240,24 +230,12 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
                 vmax_junction = sqrtf(a * junction_deviation * sin_theta_d2
                                       / (1.0F - sin_theta_d2));
             }
-            // Bound auxiliary-axis velocity jumps (and stop on reversal)
-            for (size_t i = N_PRIMARY_AXIS; i < n_motors; ++i) {
-                if (prev_block->steps[i] == 0 && block->steps[i] == 0)
-                    continue;
+            // Stop if any non-metric auxiliary axis (e.g. B) reverses across a collinear junction
+            for (size_t i = k_metric_axes; i < n_motors; ++i) {
                 if (prev_block->steps[i] != 0 && block->steps[i] != 0 &&
                     ((prev_block->direction_bits ^ block->direction_bits) & (1U << i)) != 0) {
                     vmax_junction = std::min(vmax_junction, minimum_planner_speed);
                     break;
-                }
-                float spm = THEROBOT.actuators[i]->get_steps_per_mm();
-                if (spm <= 0.0F || prev_block->millimeters <= 0.0F || block->millimeters <= 0.0F)
-                    continue;
-                float dr = fabsf(aux_slope(*block, i, spm) - aux_slope(*prev_block, i, spm));
-                if (dr > 1e-6F) {
-                    float ma = THEROBOT.actuators[i]->get_acceleration();
-                    float a_i = (isnan(ma) ? THEROBOT.get_default_acceleration() : ma) / StepCompress::k_peak_over_mean;
-                    float dv_max = sqrtf(2.0F * a_i * junction_deviation);
-                    vmax_junction = std::min(vmax_junction, dv_max / dr);
                 }
             }
 
