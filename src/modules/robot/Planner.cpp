@@ -63,6 +63,12 @@ void Planner::config_load(const void *cfg)
     this->tolerance = this->default_tolerance;
 }
 
+static float aux_slope(const Block &b, size_t i, float spm)
+{
+    float s = (b.direction_bits & (1U << i)) ? -(float)b.steps[i] : (float)b.steps[i];
+    return s / (spm * b.millimeters);
+}
+
 // Append a block to the queue, compute it's speed factors
 // 2024
 bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors, float feed,
@@ -90,9 +96,9 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
     block->direction_bits = 0;
     for (size_t i = 0; i < n_motors; i++) {
         int32_t steps = THEROBOT.actuators[i]->steps_to_target(actuator_pos[i]);
-        // Update current position
-        if(steps != 0) {
-            THEROBOT.actuators[i]->update_last_milestones(actuator_pos[i], steps);
+        // Keep last_milestone_mm synced even on sub-step moves
+        THEROBOT.actuators[i]->update_last_milestones(actuator_pos[i], steps);
+        if (steps != 0) {
             has_steps = true;
         }
 
@@ -159,26 +165,11 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
     // use default JD
     float junction_deviation = this->junction_deviation;
 
-    // use either regular junction deviation or z specific and see if a primary axis move
-    block->primary_axis = true;
-    if(block->steps[ALPHA_STEPPER] == 0 && block->steps[BETA_STEPPER] == 0) {
-        if(block->steps[GAMMA_STEPPER] != 0) {
-            // z only move
-            if(!isnan(this->z_junction_deviation)) junction_deviation = this->z_junction_deviation;
-
-        } else {
-            // is not a primary axis move
-            block->primary_axis= false;
-            #if N_PRIMARY_AXIS > 3
-                for (int i = 3; i < N_PRIMARY_AXIS; ++i) {
-                    if(block->steps[i] != 0){
-                        block->primary_axis= true;
-                        break;
-                    }
-                }
-            #endif
-
-        }
+    // Tracks whether millimeters/speeds are in primary (mm) or auxiliary (deg) units
+    block->primary_axis = (unit_vec != nullptr);
+    if (block->steps[ALPHA_STEPPER] == 0 && block->steps[BETA_STEPPER] == 0 &&
+        block->steps[GAMMA_STEPPER] != 0) {
+        if (!isnan(this->z_junction_deviation)) junction_deviation = this->z_junction_deviation;
     }
 
     block->acceleration = acceleration; // save in block
@@ -207,11 +198,24 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
     // and this allows one to stop with little to no decleration in many cases. This is particualrly bad on leadscrew based systems that will skip steps.
     float vmax_junction = minimum_planner_speed; // Set default max junction speed
 
-    // if unit_vec was null then it was not a primary axis move so we skip the junction deviation stuff
-    if (unit_vec != nullptr && !THECONVEYOR.is_queue_empty()) {
+    if (!THECONVEYOR.is_queue_empty()) {
         Block *prev_block = THECONVEYOR.queue.item_ref(THECONVEYOR.queue.prev(THECONVEYOR.queue.head_i));
-        if (junction_deviation > 0.0F && prev_block->primary_axis
-            && prev_block->nominal_speed > 0.0F) {
+        if (prev_block->primary_axis != block->primary_axis) {
+            vmax_junction = 0.0F; // never blend mm/s and deg/s blocks
+        } else if (!block->primary_axis) {
+            uint32_t p_mask = 0, c_mask = 0;
+            for (size_t i = N_PRIMARY_AXIS; i < n_motors; ++i) {
+                if (prev_block->steps[i] != 0) p_mask |= 1U << i;
+                if (block->steps[i] != 0)      c_mask |= 1U << i;
+            }
+            if (p_mask != c_mask) {
+                vmax_junction = 0.0F;
+            } else if (prev_block->nominal_speed > 0.0F && p_mask != 0 &&
+                       (p_mask & (p_mask - 1)) == 0 &&
+                       ((prev_block->direction_bits ^ block->direction_bits) & p_mask) == 0) {
+                vmax_junction = INFINITY;
+            }
+        } else if (junction_deviation > 0.0F && prev_block->nominal_speed > 0.0F) {
             // Compute cosine of angle between previous and current path. (prev_unit_vec is negative)
             // NOTE: Max junction velocity is computed without sin() or acos() by trig half angle identity.
             float cos_theta = - this->previous_unit_vec[X_AXIS] * unit_vec[X_AXIS]
@@ -236,12 +240,24 @@ bool Planner::append_block( ActuatorCoordinates &actuator_pos, uint8_t n_motors,
                 vmax_junction = sqrtf(a * junction_deviation * sin_theta_d2
                                       / (1.0F - sin_theta_d2));
             }
-            // a reversing auxiliary axis on a collinear XYZ move must stop at the reversal
+            // Bound auxiliary-axis velocity jumps (and stop on reversal)
             for (size_t i = N_PRIMARY_AXIS; i < n_motors; ++i) {
+                if (prev_block->steps[i] == 0 && block->steps[i] == 0)
+                    continue;
                 if (prev_block->steps[i] != 0 && block->steps[i] != 0 &&
                     ((prev_block->direction_bits ^ block->direction_bits) & (1U << i)) != 0) {
-                    vmax_junction = minimum_planner_speed;
+                    vmax_junction = std::min(vmax_junction, minimum_planner_speed);
                     break;
+                }
+                float spm = THEROBOT.actuators[i]->get_steps_per_mm();
+                if (spm <= 0.0F || prev_block->millimeters <= 0.0F || block->millimeters <= 0.0F)
+                    continue;
+                float dr = fabsf(aux_slope(*block, i, spm) - aux_slope(*prev_block, i, spm));
+                if (dr > 1e-6F) {
+                    float ma = THEROBOT.actuators[i]->get_acceleration();
+                    float a_i = (isnan(ma) ? THEROBOT.get_default_acceleration() : ma) / StepCompress::k_peak_over_mean;
+                    float dv_max = sqrtf(2.0F * a_i * junction_deviation);
+                    vmax_junction = std::min(vmax_junction, dv_max / dr);
                 }
             }
 

@@ -939,7 +939,7 @@ void Robot::on_gcode_received(Gcode *argument)
                     		float delta[A_AXIS+1];
                     		for (size_t j = 0; j <= A_AXIS; ++j) delta[j]= 0;
                     		delta[A_AXIS]= mb - ma; // we go the max
-                    		THEROBOT.delta_move(delta, this->seek_rate / 60.0F, A_AXIS+1);
+                    		THEROBOT.delta_move(delta, actuators[A_AXIS]->get_max_rate(), A_AXIS+1);
                     		// wait for A moving
         					THECONVEYOR.wait_for_idle();
                     		// third
@@ -1846,18 +1846,37 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
     }
 
 #if MAX_ROBOT_ACTUATORS > 3
-    sos = 0;
-    // for the extruders just copy the position, and possibly scale it from mm³ to mm
     for (size_t i = A_AXIS; i < n_motors; i++) {
         actuator_pos[i]= transformed_target[i];
-        if (auxilliary_move) {
-            // for E only moves we need to use the scaled E to calculate the distance
-            float d= actuator_pos[i] - actuators[i]->get_last_milestone();
-            sos += d * d;
+    }
+    // Promote sub-step XYZ + auxiliary moves to auxiliary-only so StepCompress stays in deg/s
+    if (!auxilliary_move && curve == nullptr) {
+        bool primary_steps = false, aux_steps = false;
+        for (size_t i = 0; i < N_PRIMARY_AXIS; i++) {
+            if (actuators[i]->steps_to_target(actuator_pos[i]) != 0) { primary_steps = true; break; }
+        }
+        if (!primary_steps) {
+            for (size_t i = N_PRIMARY_AXIS; i < n_motors; i++) {
+                if (actuators[i]->steps_to_target(actuator_pos[i]) != 0) { aux_steps = true; break; }
+            }
+            if (aux_steps) {
+                auxilliary_move = true;
+                cap = INFINITY;
+                if (!cutting && gcode != nullptr && !gcode->has_letter('F') &&
+                    actuators[A_AXIS]->steps_to_target(actuator_pos[A_AXIS]) != 0) {
+                    feed = actuators[A_AXIS]->get_max_rate();
+                }
+                rate_mm_s = feed;
+            }
         }
     }
     if (auxilliary_move) {
-        distance = sqrtf(sos); // distance in mm of the e move
+        sos = 0;
+        for (size_t i = A_AXIS; i < n_motors; i++) {
+            float d= actuator_pos[i] - actuators[i]->get_last_milestone();
+            sos += d * d;
+        }
+        distance = sqrtf(sos);
         if (distance < 0.00001F) return false;
     }
 #endif
@@ -1869,12 +1888,13 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
         float ma = actuators[i]->get_acceleration();
         axis_accel[i] = isnan(ma) ? default_acceleration : ma;
     }
-    float acceleration = auxilliary_move ? default_acceleration : INFINITY;
+    float acceleration = INFINITY;
 
     float isecs = distance / rate_mm_s;
 
 	// check per-actuator speed limits
 	for (size_t actuator = 0; actuator < n_motors; actuator++) {
+		if (auxilliary_move && actuator < N_PRIMARY_AXIS) continue;
 
 		float d = fabsf(actuator_pos[actuator] - actuators[actuator]->get_last_milestone());
 		if (curve != nullptr && actuator <= Z_AXIS)
@@ -1883,49 +1903,17 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
 
 		float actuator_rate = d / isecs;
 
-		if (actuator == A_AXIS) {
-		    // printk("d: %f, rate: %f, distance: %f, aux_move: %d, acc: %f, isecs: %f, line: %d\n", d, actuator_rate, distance, auxilliary_move, acceleration, isecs, line);
-		    float a_perimeter = PI * 2 + 30;
-			// A Axis moved, calculate real A Axis speed based on Y and Z wcs
-	        wcs_t curr_mpos = wcs_t(target[X_AXIS], target[Y_AXIS], target[Z_AXIS]);
-	        wcs_t curr_wpos = this->mcs2wcs(curr_mpos);
-			float abs_y_wcs = fabsf(std::get<Y_AXIS>(curr_wpos));
-			float abs_z_wcs = fabsf(std::get<Z_AXIS>(curr_wpos));
-			float rotation_radius = (abs_y_wcs > 0.00001 || abs_z_wcs > 0.00001) ? sqrtf(abs_y_wcs * abs_y_wcs + abs_z_wcs * abs_z_wcs) : 0;
-			if (rotation_radius > 1.0) {
-				a_perimeter = PI * 2 * rotation_radius + 30;
-		    }
-			if (auxilliary_move) {
-				// A axis move only, speed up if necessary
-				if (a_perimeter < 360.0F) {
-					// speed up
-					float by = 360.0F / a_perimeter;
-					rate_mm_s *= by;
-					feed *= by;
-				}
-				cap = std::min(cap, actuators[actuator]->get_max_rate());
-				if (rate_mm_s > actuators[actuator]->get_max_rate()) {
-					rate_mm_s = actuators[actuator]->get_max_rate();
-				}
-				float ma = actuators[actuator]->get_acceleration(); // in mm / sec² or degree / sec² for A axis
-				if (!isnan(ma)) acceleration = ma;
-				// printk("only A: %1.4f, %1.4f, %1.4f, %1.4f\r\n", abs_y_wcs, abs_z_wcs, rate_mm_s, a_perimeter);
-				continue;
-			} else {
-				// A axis move along with other axis, speed down if necessary
-				float mm_per_sec = actuator_rate * a_perimeter / 360;
-				if (mm_per_sec > rate_mm_s) {
-					// speed down
-					float by = rate_mm_s / mm_per_sec;
+		if (actuator == A_AXIS && cutting) {
+			wcs_t curr_wpos = this->mcs2wcs(wcs_t(target[X_AXIS], target[Y_AXIS], target[Z_AXIS]));
+			float r = hypotf(std::get<Y_AXIS>(curr_wpos), std::get<Z_AXIS>(curr_wpos));
+			if (r > 1e-4F) {
+				float by = (360.0F / (2.0F * PI * r)) * (distance / d);
+				if (auxilliary_move || by < 1.0F) {
 					actuator_rate *= by;
 					rate_mm_s *= by;
 					feed *= by;
-					cap *= by;
-					isecs = d / rate_mm_s;
-					// printk("Speed down to : %1.4f, %1.4f, %1.4f\n", isecs, rate_mm_s, actuator_rate);
+					isecs = distance / rate_mm_s;
 				}
-				// if (rate_mm_s < 1)  rate_mm_s = 1;
-				// printk("Not only A: %1.4f, %1.4f, %1.4f, %1.4f, %1.4f\r\n", abs_y_wcs, abs_z_wcs, actuator_rate, rate_mm_s, a_perimeter);
 			}
 		}
 
@@ -1933,12 +1921,8 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
 		cap = std::min(cap, allowed);
 		if (actuator_rate > actuators[actuator]->get_max_rate()) {
 			rate_mm_s = allowed;
-			isecs =  distance / rate_mm_s;
-			if (actuator == A_AXIS && !auxilliary_move) {
-				isecs = d / rate_mm_s;
-			}
+			isecs = distance / rate_mm_s;
 			DEBUG_PRINTF("new rate: %f - %d\n", rate_mm_s, actuator);
-            // printk("Reduce actuator Speed %d, from %1.2f to %1.2f\n", actuator, actuator_rate, rate_mm_s);
 		}
 
 		DEBUG_PRINTF("act: %d, d: %f, distance: %f, actrate: %f, rate: %f, secs: %f, acc: %f\n", actuator, d, distance, actuator_rate, rate_mm_s, 1/isecs, acceleration);
@@ -2190,7 +2174,10 @@ bool Robot::append_line(Gcode *gcode, const float target[], float rate_mm_s, boo
 
     if(millimeters_of_travel < 0.00001F) {
         flush_smoothing();
-        // we have no movement in XYZ, probably E only extrude or retract
+        if(!cutting && (gcode == nullptr || !gcode->has_letter('F')) &&
+           n_motors > A_AXIS && fabsf(target[A_AXIS] - machine_position[A_AXIS]) >= 0.00001F) {
+            rate_mm_s = actuators[A_AXIS]->get_max_rate();
+        }
         return this->append_milestone(target, rate_mm_s, gcode, cutting);
     }
 
