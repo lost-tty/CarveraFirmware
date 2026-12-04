@@ -21,7 +21,7 @@ static const unsigned MAX_LABEL = 16;   // of an o-word, a sub's name
 class Source {
 public:
     static const unsigned MAX_SEGMENTS = 8;
-    static const unsigned MAX_PATH = 48;
+    static const unsigned MAX_PATH = 96;
     struct Segment {
         uint32_t base, size;
         char path[MAX_PATH];

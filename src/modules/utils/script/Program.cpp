@@ -93,6 +93,10 @@ bool Program::load_job(const std::string &path, std::string &err)
     Guard g;
     script::Source &src= source;
     library.reset();
+    if(path.size() >= script::Source::MAX_PATH) {
+        err= "Path too long: " + path;
+        return false;
+    }
     if(!src.add_job(path.c_str())) {
         err= "File not found: " + path;
         return false;
