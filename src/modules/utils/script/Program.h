@@ -61,6 +61,7 @@ public:
     bool yields() const { return !in_sub(); }
     bool takes_console() const { return !playing() || pause != NONE; }
     bool busy() const { return ending || runner->running(); }
+    bool running() const { return busy() && !frozen(); }
     bool in_sub() const { return runner->running() && !runner->at_main(); }
     bool playing() const { return source.job() >= 0; }
     const char *job_name() const;

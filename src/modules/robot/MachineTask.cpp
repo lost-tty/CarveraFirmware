@@ -167,7 +167,7 @@ bool MachineTask::post_jog(const float delta[], uint8_t naxis, float scale, bool
     if(xTaskGetCurrentTaskHandle() == handle) return false;
     if(naxis > k_max_actuators || halted) return false;
 
-    if(program.playing())
+    if(program.running())
         return false;
 
     if(held && jogging) {
