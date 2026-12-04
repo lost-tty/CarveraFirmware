@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <new>
 
 DWORD get_fattime (void) {
     // return 999;
@@ -133,7 +134,11 @@ FileHandle *FATFileSystem::open(const char* name, int flags) {
         }
     }
 
-    FATFileHandle *handle = new FATFileHandle(); // the FIL_t holds a sector buffer, too big for the stack
+    FATFileHandle *handle = new (std::nothrow) FATFileHandle(); // the FIL_t holds a sector buffer, too big for the stack
+    if(handle == nullptr) {
+        errno = ENOMEM;
+        return NULL;
+    }
     FRESULT res = f_open(&handle->file(), n, openmode);
     if(res) {
         FFSDEBUG("f_open('w') failed (%d, %s)\n", res, FR_ERRORS[res]);
@@ -180,7 +185,13 @@ DirHandle *FATFileSystem::opendir(const char *name) {
         errno = fat_errno(res);
         return NULL;
     }
-    return new FATDirHandle(dir);
+    FATDirHandle *handle = new (std::nothrow) FATDirHandle(dir);
+    if(handle == nullptr) {
+        f_closedir(&dir);
+        errno = ENOMEM;
+        return NULL;
+    }
+    return handle;
 }
 
 int FATFileSystem::mkdir(const char *name, mode_t mode) {

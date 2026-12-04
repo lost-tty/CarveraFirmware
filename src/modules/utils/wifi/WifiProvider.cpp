@@ -351,6 +351,18 @@ void WifiProvider::on_second_tick()
     if (listed)
         console.reap(clients, std::min<u8>(client_num, 15));
 
+    if (web != nullptr) {
+        u8 web_num = 0;
+        bool web_listed = false;
+        {
+            ModuleLock lock;
+            web_listed = M8266WIFI_SPI_List_Clients_On_A_TCP_Server(web_link_no, &web_num, clients,
+                                                                    &status);
+        }
+        if (web_listed)
+            web->reap(clients, std::min<u8>(web_num, 15));
+    }
+
     if (connection_status == 5) {
         // joined: the beacon goes out on the station's network too
         {

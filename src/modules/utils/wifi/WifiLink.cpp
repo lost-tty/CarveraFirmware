@@ -270,6 +270,8 @@ bool WifiLink::send_tail()
             taskENTER_CRITICAL();
             if (p->tx.gen == e.gen && p->tx.queued >= e.len)
                 p->tx.queued = p->tx.queued - e.len;
+            if (stuck)
+                p->tx.dropped = p->tx.dropped + 1;
             taskEXIT_CRITICAL();
         }
 

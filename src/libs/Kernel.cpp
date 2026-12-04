@@ -169,10 +169,10 @@ void Kernel::init()
 uint8_t Kernel::get_state()
 {
     bool homing = endstops.is_homing();
-    if (machine_task.is_halted()) {
-        return ALARM;
-    } else if (sleeping) {
+    if (sleeping && (!machine_task.is_halted() || machine_task.halt_reason() == MANUAL)) {
         return SLEEP;
+    } else if (machine_task.is_halted()) {
+        return ALARM;
     } else if (homing) {
         return HOME;
     } else if (feed_hold) {

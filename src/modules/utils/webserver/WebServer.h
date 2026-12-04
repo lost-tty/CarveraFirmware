@@ -40,6 +40,7 @@ struct WebPeer : WifiPeer {
     bool expect_continue = false;
     bool line_over = false;
     bool attached = false;               // an upload's sink is on the link
+    bool fresh = false;                  // seen since the last reap
     uint8_t line_len = 0;
     uint8_t query = 0;                   // the query's offset in path, after its NUL; 0: none
     uint8_t ws_stage = 0;                // RFC 6455 RX frame parser state
@@ -109,6 +110,7 @@ public:
     // starts, whose sink takes the rest from service()
     bool take(WifiRxBuf& b);
     void service();
+    void reap(const ClientInfo* listed, u8 count);
     void list(StreamOutput* stream);
 
     // the web console's: how many WS/SSE stream peers are connected

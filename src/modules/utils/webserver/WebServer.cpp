@@ -600,6 +600,7 @@ WebPeer* WebServer::peer_for(const uint8_t ip[4], uint16_t port)
     p.state = WebPeer::REQUEST;
     p.method = WebPeer::NONE;
     p.have_length = p.expect_continue = p.line_over = p.attached = false;
+    p.fresh = true;
     p.line_len = p.query = p.ws_stage = p.ws_opcode = 0;
     p.ws_len = p.ws_got = 0;
     p.content_length = p.seen = 0;
@@ -622,6 +623,7 @@ bool WebServer::take(WifiRxBuf& b)
         b.off = b.len;
         return true;
     }
+    p->fresh = true;
     while (b.off < b.len) {
         if (p->state == WebPeer::WS) {
             take_ws(p, b.data[b.off++]);
@@ -1468,6 +1470,25 @@ void WebServer::done(WebPeer* p)
 {
     p->state = WebPeer::DONE;
     p->since = xTaskGetTickCount();
+}
+
+void WebServer::reap(const ClientInfo* listed, u8 count)
+{
+    for (WebPeer& p : peers) {
+        if (!p.live())
+            continue;
+
+        if (p.fresh) {
+            p.fresh = false;
+            continue;
+        }
+        bool known = false;
+        for (u8 i = 0; i < count && !known; i++)
+            known = p.is(listed[i].remote_ip, listed[i].remote_port);
+
+        if (!known)
+            release(&p);
+    }
 }
 
 void WebServer::service()

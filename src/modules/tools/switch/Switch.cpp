@@ -361,12 +361,15 @@ void Switch::off_gcode(Gcode *gcode)
     this->turn_off_switch();
 }
 
-// every output goes to the configured failsafe state, not to whatever it was last set to
+// every output goes to the configured failsafe state, not to whatever it was last set to;
+// called from Killable::kill_all() which may run in ISR context (hard limit / e-stop)
 void Switch::kill()
 {
     if(this->ignore_on_halt) return;
 
-    taskENTER_CRITICAL();
+    uint32_t primask;
+    __asm volatile("mrs %0, primask" : "=r"(primask));
+    __disable_irq();
     const float pwm = this->failsafe ? 1.0F : 0.0F;
     switch(this->output_type) {
         case DIGITAL: this->digital_pin->set(this->failsafe); break;
@@ -376,7 +379,7 @@ void Switch::kill()
         case DIGITALPWM: this->digital_pin->set(this->failsafe); this->pwm_pin->write(pwm); break;
         case NONE: break;
     }
-    taskEXIT_CRITICAL();
+    __asm volatile("msr primask, %0" :: "r"(primask) : "memory");
 }
 
 void Switch::get_state(struct pad_switch *pad) const

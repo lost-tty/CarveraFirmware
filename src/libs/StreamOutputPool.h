@@ -18,6 +18,7 @@ public:
     int puts(const char* s, int size)
     {
         int r = 0;
+        StreamOutput::console_lock();
         StreamOutput::lock_broadcast();
         for(std::set<StreamOutput*>::iterator i = this->streams.begin(); i != this->streams.end(); i++)
         {
@@ -26,17 +27,20 @@ public:
                 r = k;
         }
         StreamOutput::unlock_broadcast();
+        StreamOutput::console_unlock();
         return r;
     }
 
     void send(uint8_t type, const void *payload, size_t len)
     {
+        StreamOutput::console_lock();
         StreamOutput::lock_broadcast();
         for(std::set<StreamOutput*>::iterator i = this->streams.begin(); i != this->streams.end(); i++)
         {
             (*i)->send(type, payload, len);
         }
         StreamOutput::unlock_broadcast();
+        StreamOutput::console_unlock();
     }
 
     // under the broadcast lock: a wifi client joins and leaves while other tasks broadcast

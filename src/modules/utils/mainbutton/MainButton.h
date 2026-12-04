@@ -17,10 +17,13 @@ class MainButton : public Module, public Killable {
         }
         void restore() override
         {
-            if(THEKERNEL->is_sleeping()) return;
+            sleep_idle_s = 0;
+            power_fan_idle_s = 0;
             PS24.set(1);
             PS12.set(1);
         }
+        void sleep() { go_to_sleep(); }
+        bool wake();
         void set_power_12(bool on) { switch_power_12(on); }
         void set_power_24(bool on) { switch_power_24(on); }
         MainButton()

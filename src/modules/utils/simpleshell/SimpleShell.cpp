@@ -12,6 +12,7 @@
 
 #include "rtc_time.h"
 #include "libs/Kernel.h"
+#include "libs/Watchdog.h"
 #include "libs/nuts_bolts.h"
 #include "libs/utils.h"
 #include "libs/SerialMessage.h"
@@ -109,6 +110,7 @@ const SimpleShell::ptentry_t SimpleShell::commands_table[] = {
     {"wlan",      &SimpleShell::wlan_command,      "wlan [ssid] [password] [-d] [-e] - configure WLAN"},
     {"diagnose",  &SimpleShell::diagnose_command,  "diagnose - run system diagnostics", QUERY},
     {"sleep",     &SimpleShell::sleep_command,     "sleep - enter sleep mode"},
+    {"wake",      &SimpleShell::wake_command,      "wake - exit sleep mode and restore power"},
     {"power",     &SimpleShell::power_command,     "power - manage power settings"},
     {"remount",   &SimpleShell::remount_command,   "remount - remount the filesystem"},
     {"md5sum",    &SimpleShell::md5sum_command,    "md5sum file - compute MD5 checksum", QUERY},
@@ -865,12 +867,20 @@ void SimpleShell::diagnose_command( string parameters, StreamOutput *stream)
 // sleep command
 void SimpleShell::sleep_command(string parameters, StreamOutput *stream)
 {
-	char power_off = 0;
-	// turn off 12V/24V power supply
-	mainbutton.set_power_12(false);
-	mainbutton.set_power_24(false);
-	THEKERNEL->set_sleeping(true);
-	machine_task.abort(MANUAL, "stopped");
+	mainbutton.sleep();
+}
+
+void SimpleShell::wake_command(string parameters, StreamOutput *stream)
+{
+	if (!mainbutton.wake()) {
+		stream->printf("error:cannot wake (not sleeping, e-stop active, or alarmed)\r\n");
+		return;
+	}
+	for (int i = 0; i < 200 && machine_task.is_halted(); ++i) {
+		delay_ms(5);
+		watchdog.alive();
+	}
+	stream->printf(machine_task.is_halted() ? "error:still halted\r\n" : "ok\r\n");
 }
 
 // sleep command

@@ -207,8 +207,26 @@ void MainButton::go_to_sleep()
 {
     switch_power_12(0);
     switch_power_24(0);
+    endstops.unhome_all();
     THEKERNEL->set_sleeping(true);
-    machine_task.halt(MANUAL, "stopped by button");
+    machine_task.halt(MANUAL, "sleeping");
+}
+
+bool MainButton::wake()
+{
+    if(e_stop.get()) return false;
+    if(!THEKERNEL->is_sleeping()) return false;
+    if(machine_task.is_halted() && machine_task.halt_reason() != MANUAL) return false;
+    THEKERNEL->set_sleeping(false);
+    sleep_idle_s = 0;
+    power_fan_idle_s = 0;
+    if(machine_task.is_halted()) {
+        machine_task.clear_halt();
+    } else {
+        switch_power_24(1);
+        switch_power_12(1);
+    }
+    return true;
 }
 
 void MainButton::short_press(uint8_t state)
@@ -219,7 +237,7 @@ void MainButton::short_press(uint8_t state)
         case HOME:
         case JOG:   machine_task.halt(MANUAL, "stopped by button"); break;
         case HOLD:  machine_task.hold(false); break;
-        case SLEEP: system_reset(false); break;
+        case SLEEP: wake(); break;
         case ALARM: break;   // it takes a long press to clear an alarm
     }
 }
@@ -234,14 +252,13 @@ void MainButton::long_press(uint8_t state)
         case HOME:
         case JOG:   machine_task.halt(MANUAL, "stopped by button"); break;
         case HOLD:  machine_task.hold(false); break;
-        case SLEEP: system_reset(false); break;
+        case SLEEP: wake(); break;
         case ALARM:
             // a reason above 20 is a fault the machine cannot simply be unlocked from
             if(machine_task.halt_reason() > 20) {
                 system_reset(false);
             } else {
                 machine_task.clear_halt();
-                printk("UnKill button pressed, Halt cleared\r\n");
             }
             break;
     }

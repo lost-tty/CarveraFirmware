@@ -377,7 +377,8 @@ void MachineTask::tick()
 // from interrupts too, so it only sets flags and cuts power: no queue, no waiting
 void MachineTask::halt(uint8_t why, const char *what)
 {
-    if(!halted) {
+    if(!halted || (THEKERNEL->is_sleeping() && reason == MANUAL && why != MANUAL)) {
+        if(why != MANUAL) THEKERNEL->set_sleeping(false);
         reason= why;
         strncpy(msg, what != nullptr ? what : "halted", sizeof(msg) - 1);
         msg[sizeof(msg) - 1]= '\0';
@@ -465,6 +466,7 @@ bool MachineTask::unlock(StreamOutput *stream)
 
 void MachineTask::clear_halt()
 {
+    THEKERNEL->set_sleeping(false);
     THEKERNEL->set_feed_hold(false);
     THEKERNEL->step_ticker.hold(false);   // a hold from before the halt would keep the ticker from fetching
     Killable::restore_all();
