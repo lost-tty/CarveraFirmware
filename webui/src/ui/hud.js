@@ -4,9 +4,11 @@
 import { h } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
-import { parseStatus, nums, haltInfo, activeWcs, evalDro, fmtTime } from '../parse.js';
+import { parseStatus, nums, haltInfo, activeWcs, evalDro, fmtTime, fmtDur } from '../parse.js';
 import { send, realtime } from '../api.js';
 import { RUN, runOf, active } from '../run.js';
+import { toolpath } from '../toolpath.js';
+import { programLines } from '../programs.js';
 
 export function stateClass(state) {
   if (/^(Run|Home)/.test(state)) return 'green';
@@ -136,9 +138,11 @@ export function Hud() {
   const rotary = (s.setup.mount || '') === 'rotary';
   const info = halt ? haltInfo(halt) : null;
   const inch = /\bG20\b/.test(s.modal || '');
+  const g93 = /\bG93\b/.test(s.modal || '');
   const feedUnit = inch ? 'in/m' : 'mm/m';
 
   const fv = nums(st.fields.F);
+  const fPct = (fv.length > 2 && fv[2] > 0 ? fv[2] : 100) / 100;
   const sv = nums(st.fields.S);
   const sCur = sv[0] || 0, sTarget = sv[1] || 0, sPct = sv.length > 2 ? sv[2] : 100;
   const sEff = sTarget * sPct / 100;
@@ -152,12 +156,22 @@ export function Hud() {
   const wp = st.fields.W;
   const al = st.fields.O;
 
-  const jPct = active(jr) ? (s.percent || 0) : jr === RUN.FINISHED ? 100 : 0;
+  const tp = j.known ? toolpath(programLines(j.path)) : null;
+  const est = tp && tp.lineTime && tp.info.est > 0 ? tp.info.est : 0;
+  const doneS = est ? (tp.lineTime[Math.min(j.line || 0, tp.lineTime.length - 1)] || 0) : 0;
+  const jPct = active(jr) ? (est ? Math.min(100, doneS * 100 / est) : (s.percent || 0))
+             : jr === RUN.FINISHED ? 100 : 0;
+  const jRem = est && active(jr) ? Math.max(0, Math.round((est - doneS) / Math.max(0.05, fPct))) : 0;
   const jWord = jr === RUN.FINISHED ? ['Finished', 'green']
               : jr === RUN.STOPPED ? ['Stopped', 'orange']
               : !j.known ? ['No job', 'dim'] : null;
   const jName = j.known ? (j.path || '').split('/').pop() : '';
-  const jTime = j.known && (active(jr) || j.secs > 0) ? fmtTime(j.secs) : '';
+  const jTime = !j.known ? ''
+              : active(jr) ? (jRem > 0 ? `${fmtTime(j.secs)} / -${fmtDur(jRem)}` : fmtTime(j.secs))
+              : j.secs > 0 ? fmtTime(j.secs)
+              : est > 0 ? `~${fmtDur(est)}` : '';
+  const jTimeTip = active(jr) && jRem > 0 ? 'Elapsed / estimated remaining'
+                 : est > 0 && !j.secs ? 'Estimated runtime' : 'Elapsed job time';
   const canUnload = [RUN.READY, RUN.FINISHED, RUN.STOPPED, RUN.HALTED].includes(jr);
   const startOn = !offline && !alarm && ((canUnload && !moving) || feedHeld || suspended);
   const holdOn = !offline && !alarm && !feedHeld && !suspended && (jr === RUN.RUNNING || running);
@@ -181,7 +195,7 @@ export function Hud() {
         }),
         jWord && h('span', { class: 'hud-jstate ' + jWord[1] }, jWord[0]),
         jName && h('span', { class: 'hud-jname' }, jName),
-        jTime && h('span', { class: 'hud-jtime', title: 'Elapsed job time' }, jTime),
+        jTime && h('span', { class: 'hud-jtime', title: jTimeTip }, jTime),
         active(jr) && h('span', { class: 'hud-jpct' }, `${jPct.toFixed(0)}%`),
         canUnload && h('button', {
           class: 'pill-x', disabled: offline, title: 'Unload job (job unload)',
@@ -204,13 +218,14 @@ export function Hud() {
       h('button', { class: 'pill-x', title: 'Dismiss',
                     onClick: () => update(st => { st.err = ''; }) }, '×')),
 
-    (wcs || pathMode || inch || tParts[0] || wp || al || held) && h('div', { class: 'hud-chips' },
+    (wcs || pathMode || inch || g93 || tParts[0] || wp || al || held) && h('div', { class: 'hud-chips' },
       wcs && h('span', { class: 'tag g' }, wcs),
       pathMode && h('span', {
         class: pathMode.startsWith('G64') ? 'tag g' : 'tag',
         title: pathMode.startsWith('G64') ? 'Path blending (G64)' : 'Exact path (G61)',
       }, pathMode),
       inch && h('span', { class: 'tag g', title: 'Inch mode (G20)' }, 'G20'),
+      g93 && h('span', { class: 'tag g', title: 'Inverse-time feed mode (G93)' }, 'G93'),
       tParts[0] && h('span', { class: 'tag t' },
         `T${tParts[0]}` + (tParts[1] ? ` TLO ${(+tParts[1]).toFixed(2)}` : '')),
       wp && h('span', { class: 'tag', title: 'Wireless probe battery' }, `Probe ${wp}V`),

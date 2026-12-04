@@ -6,14 +6,108 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { update, useStore } from '../store.js';
 import { send } from '../api.js';
 import { RUN, runOf, active } from '../run.js';
+import { fmtDur } from '../parse.js';
 import { pieces } from '../gcode.js';
 import { programLines, refusedTimes, again } from '../programs.js';
+import { toolpath } from '../toolpath.js';
 import { ask } from './dialog.js';
 import { openMenu } from './menu.js';
 
 const ROW = 18;
 
 const baseName = p => (p || '').split('/').pop();
+
+function fmtSize(bytes) {
+  if (!bytes || bytes < 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function parseRange(r) {
+  if (!r) return null;
+  const [loS, hiS] = r.split('..');
+  const lo = +loS, hi = +hiS;
+  if (isNaN(lo) || isNaN(hi)) return null;
+  return { lo, hi, span: Math.abs(hi - lo) };
+}
+
+function JobInfoModal({ path, size, info, onClose }) {
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const flagList = info.flags ? info.flags.split(',').filter(Boolean) : [];
+  const wcsList = info.wcs ? info.wcs.split(',').filter(Boolean) : [];
+  const axes = [
+    ['X', parseRange(info.x), 'mm'],
+    ['Y', parseRange(info.y), 'mm'],
+    ['Z', parseRange(info.z), 'mm'],
+    ['A', parseRange(info.a), '°'],
+  ].filter(([, r]) => r);
+
+  return h('div', { class: 'veil', onClick: onClose },
+    h('div', { class: 'dialog info-dlg', onClick: e => e.stopPropagation() },
+      h('div', { class: 'info-hdr' },
+        h('span', { class: 'info-title', title: path }, baseName(path)),
+        h('button', { class: 'pill-x', title: 'Close (Esc)', onClick: onClose }, '×')),
+      h('div', { class: 'info-path' }, path),
+      h('div', { class: 'info-grid' },
+        h('span', { class: 'info-k' }, 'Estimated'),
+        h('span', { class: 'info-v' }, info.est > 0 ? `~${fmtDur(info.est)}` : '—'),
+        h('span', { class: 'info-k' }, 'Size'),
+        h('span', { class: 'info-v' },
+          [fmtSize(size), info.lines > 0 ? `${info.lines} lines` : '']
+            .filter(Boolean).join(' · ') || '—'),
+        h('span', { class: 'info-k' }, 'Tools'),
+        h('span', { class: 'info-v info-tags' },
+          info.tools && info.tools.length > 0
+            ? info.tools.map(t => h('span', { key: 't' + t, class: 'tag t' }, `T${t}`))
+            : h('span', { class: 'dim' }, 'None (current)')),
+        info.rpm > 0 && h('span', { class: 'info-k' }, 'Max RPM'),
+        info.rpm > 0 && h('span', { class: 'info-v' }, String(info.rpm)),
+        (wcsList.length > 0 || flagList.length > 0) && h('span', { class: 'info-k' }, 'Modes'),
+        (wcsList.length > 0 || flagList.length > 0) && h('span', { class: 'info-v info-tags' },
+          wcsList.map(w => h('span', { key: w, class: 'tag g' }, w)),
+          flagList.map(f => h('span', { key: f, class: f === 'laser' ? 'tag m' : 'tag g' },
+            f === 'A' ? '4-Axis' : f === 'laser' ? 'Laser' : f)))),
+      axes.length > 0 && h('div', { class: 'info-sec' },
+        h('div', { class: 'info-sec-t' }, 'Cutting Bounds'),
+        h('table', { class: 'info-tbl' },
+          h('thead', null, h('tr', null,
+            h('th', null, 'Axis'), h('th', null, 'Min'), h('th', null, 'Max'), h('th', null, 'Span'))),
+          h('tbody', null, axes.map(([ax, r, u]) => {
+            const dec = u === '°' ? 0 : 1;
+            const spanTxt = u === '°' && r.span >= 720
+              ? `${(r.span / 360).toFixed(1)} rev`
+              : `${r.span.toFixed(dec)} ${u}`;
+            return h('tr', { key: ax },
+              h('td', { class: 'ax' }, ax),
+              h('td', null, `${r.lo.toFixed(dec)} ${u}`),
+              h('td', null, `${r.hi.toFixed(dec)} ${u}`),
+              h('td', { class: 'dim' }, spanTxt));
+          })))),
+      h('div', { class: 'row' },
+        h('button', { onClick: onClose }, 'Close'))));
+}
+
+function JobMetaBar({ info, onOpen }) {
+  const rx = parseRange(info.x), ry = parseRange(info.y), rz = parseRange(info.z);
+  const items = [];
+  if (info.est > 0) items.push(`~${fmtDur(info.est)}`);
+  if (info.tools && info.tools.length) items.push(info.tools.map(t => `T${t}`).join(','));
+  if (info.rpm > 0) items.push(`${info.rpm} RPM`);
+  if (rx && ry && rz) {
+    items.push(`${rx.span.toFixed(0)}x${ry.span.toFixed(0)}x${rz.span.toFixed(0)} mm`);
+  }
+  if (!items.length && info.lines > 0) items.push(`${info.lines} lines`);
+  if (!items.length) return null;
+  return h('div', { class: 'pmeta', role: 'button', title: 'Show full job info', onClick: onOpen },
+    h('span', { class: 'pmeta-txt' }, items.join('  /  ')),
+    h('span', { class: 'pmeta-more' }, 'Info'));
+}
 
 // the view keeps the executing line in sight until scrolled by hand; Follow turns it back on
 let following = true;
@@ -78,11 +172,12 @@ function Caller({ path, more, line }) {
     open && h('div', { class: 'fbody' }, rows || h(Waiting, { path })));
 }
 
-function Program({ path, name, macro, args, line, read, choosable, caller, r, bps, selLine,
+function Program({ path, name, size, macro, args, line, read, choosable, caller, r, bps, selLine,
                    offline, stepping, showStep, onToggleStep }) {
   const lines = programLines(path);
   const box = useRef(null);
   const [view, setView] = useState({ top: 0, h: 400 });
+  const [showInfo, setShowInfo] = useState(false);
   const [, redraw] = useState(0);
   const bpSet = useMemo(() => new Set(bps || []), [bps]);
   useLayoutEffect(() => {
@@ -137,6 +232,8 @@ function Program({ path, name, macro, args, line, read, choosable, caller, r, bp
   const mayStep = !offline && (r === RUN.READY || active(r));
   const openStep = !caller && (showStep || stepping);
   const argText = (args || '').trim();
+  const tp = !macro ? toolpath(lines) : null;
+  const info = tp ? tp.info : null;
   return h('div', { class: 'program' + (caller ? ' main-open' : '') },
     h('div', { class: 'phdr' },
       h('div', { class: 'ptitle' },
@@ -152,6 +249,8 @@ function Program({ path, name, macro, args, line, read, choosable, caller, r, bp
         h('button', { class: following ? 'on' : '', title: 'Follow active line',
                       onClick: () => { following = !following; redraw(n => n + 1); } },
           'Follow'))),
+    info && !caller && h(JobMetaBar, { info, onOpen: () => setShowInfo(true) }),
+    showInfo && info && h(JobInfoModal, { path, size, info, onClose: () => setShowInfo(false) }),
     argText && h('div', { class: 'pargs', title: argText }, argText),
     openStep && h('div', { class: 'step-row' + (stepping ? ' stepping' : '') },
       h('button', { disabled: !mayStep, title: 'Next line (into sub)',
@@ -180,7 +279,7 @@ export function Job() {
     return h('div', { class: 'job' }, h('p', { class: 'dim empty-prog' }, 'No program loaded.'));
   }
   const main = j.known && h(Program, {
-    key: 'main', path: j.path, name: baseName(j.path), line: j.line, read: j.read,
+    key: 'main', path: j.path, name: baseName(j.path), size: j.size, line: j.line, read: j.read,
     choosable: true, caller: stack.length > 0, r, bps: j.bps, selLine: s.selLine,
     offline, stepping: j.stepping, showStep, onToggleStep: toggleStep,
   });

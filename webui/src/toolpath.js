@@ -9,9 +9,17 @@ export function toolpath(lines) {
   if (!lines) return null;
   const hit = cache.get(lines);
   if (hit) return hit;
-  const pts = [], cuts = [], from = [];
+  const pts = [], cuts = [], from = [], segTools = [];
+  const lineTime = new Float32Array(lines.length + 1);
   const at = [0, 0, 0];
+  let atA = 0;
   let motion = 0, plane = 17, scale = 1, relative = false, absIjk = false, moved = false;
+  let g93 = false, feedMmS = 1000 / 60, seekMmS = 3000 / 60, totalS = 0, timed = true;
+  let spindleOn = false, modalRpm = 0, maxRpm = 0, curTool = -1;
+  let hasA = false, hasG93 = false, hasInch = false, hasLaser = false;
+  let aMin = Infinity, aMax = -Infinity;
+  const cutLo = [Infinity, Infinity, Infinity], cutHi = [-Infinity, -Infinity, -Infinity];
+  const seenTools = new Set(), allTools = new Set(), wcsSet = new Set();
   let cycle = 0, retractR = false, cycleInit = 0, cycleZ = null, cycleR = null;
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
 
@@ -19,6 +27,14 @@ export function toolpath(lines) {
     pts.push(at[0], at[1], at[2], to[0], to[1], to[2]);
     cuts.push(cut ? 1 : 0);
     from.push(n);
+    segTools.push(curTool);
+    if (cut) {
+      if (curTool >= 0) seenTools.add(curTool);
+      for (let k = 0; k < 3; k++) {
+        cutLo[k] = Math.min(cutLo[k], at[k], to[k]);
+        cutHi[k] = Math.max(cutHi[k], at[k], to[k]);
+      }
+    }
     for (let k = 0; k < 3; k++) {
       if (moved || cut) {
         lo[k] = Math.min(lo[k], at[k], to[k]);
@@ -36,7 +52,11 @@ export function toolpath(lines) {
 
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i].replace(/\([^)]*\)|;.*$/g, '').toUpperCase();
-    if (/[#[<]|^\s*O/.test(text)) continue;
+    if (/[#[<]|^\s*(O|WHILE|REPEAT|SUB|CALL)\b/.test(text)) {
+      timed = false;
+      lineTime[i + 1] = totalS;
+      continue;
+    }
     const words = {};
     const gs = [], ms = [];
     for (const m of text.matchAll(/([A-Z])\s*([-+]?\d*\.?\d+)/g)) {
@@ -44,18 +64,37 @@ export function toolpath(lines) {
       else if (m[1] === 'M') ms.push(+m[2]);
       else words[m[1]] = +m[2];
     }
+    if ('T' in words) {
+      curTool = Math.floor(words.T);
+      if (curTool >= 0) allTools.add(curTool);
+    }
     let skip = ms.some(m => Math.floor(m) === 496);
+    let isDwell = false, explicitG0 = false;
+    for (const m of ms) {
+      const mi = Math.floor(m);
+      if (mi === 3 || mi === 4) {
+        spindleOn = true;
+        if (modalRpm > maxRpm) maxRpm = modalRpm;
+      } else if (mi === 5) spindleOn = false;
+      else if (mi === 6) totalS += 10;
+      else if (mi === 321) hasLaser = true;
+      else if (mi === 98) timed = false;
+    }
     for (const g of gs) {
       if (g === 0 || g === 1 || g === 2 || g === 3) {
         motion = g;
+        if (g === 0) explicitG0 = true;
         cycle = 0;
       } else if (g === 17 || g === 18 || g === 19) plane = g;
-      else if (g === 20) scale = 25.4;
+      else if (g === 20) { scale = 25.4; hasInch = true; }
       else if (g === 21) scale = 1;
+      else if (g >= 54 && g <= 59) wcsSet.add(`G${Math.floor(g)}`);
       else if (g === 90) relative = false;
       else if (g === 91) relative = true;
       else if (g === 90.1) absIjk = true;
       else if (g === 91.1) absIjk = false;
+      else if (g === 93) { g93 = true; hasG93 = true; }
+      else if (g === 94) g93 = false;
       else if (g === 98) retractR = false;
       else if (g === 99) retractR = true;
       else if (g === 80) {
@@ -66,41 +105,108 @@ export function toolpath(lines) {
       } else if (g >= 81 && g <= 89) {
         if (!cycle) cycleInit = at[2];
         cycle = g;
-      } else if (g === 53 || g === 28 || g === 30 || g === 10 || g === 92 || g === 4) {
+      } else if (g === 4) {
+        isDwell = true;
+        skip = true;
+      } else if (g === 53 || g === 28 || g === 30 || g === 10 || g === 92) {
         skip = true;
       }
     }
-    if (skip) continue;
+    if (isDwell) {
+      if ('P' in words && words.P > 0) totalS += words.P;
+      else if ('S' in words && words.S > 0) totalS += words.S;
+      lineTime[i + 1] = totalS;
+      continue;
+    }
+    if ('S' in words && words.S > 0) {
+      modalRpm = Math.round(words.S);
+      if (spindleOn && modalRpm > maxRpm) maxRpm = modalRpm;
+    }
+    const hasPos = ('X' in words || 'Y' in words || 'Z' in words || 'A' in words);
+    if ('F' in words && words.F > 0 && !g93) {
+      const fMmS = words.F * scale / 60;
+      if (motion === 0 && (hasPos || explicitG0)) seekMmS = fMmS;
+      else feedMmS = fMmS;
+    }
+    if (skip) { lineTime[i + 1] = totalS; continue; }
 
     if (cycle >= 81 && cycle <= 89) {
       if ('Z' in words) cycleZ = relative ? at[2] + words.Z * scale : words.Z * scale;
       if ('R' in words) cycleR = relative ? at[2] + words.R * scale : words.R * scale;
-      if (cycleZ == null || cycleR == null) continue;
-      if (!('X' in words || 'Y' in words || 'Z' in words || 'R' in words)) continue;
+      if (cycleZ == null || cycleR == null) { lineTime[i + 1] = totalS; continue; }
+      if (!('X' in words || 'Y' in words || 'Z' in words || 'R' in words)) { lineTime[i + 1] = totalS; continue; }
       const tx = 'X' in words ? (relative ? at[0] + words.X * scale : words.X * scale) : at[0];
       const ty = 'Y' in words ? (relative ? at[1] + words.Y * scale : words.Y * scale) : at[1];
-      if (at[2] !== cycleInit) piece([at[0], at[1], cycleInit], false, i + 1);
-      if (tx !== at[0] || ty !== at[1]) piece([tx, ty, at[2]], false, i + 1);
-      if (at[2] !== cycleR) piece([tx, ty, cycleR], false, i + 1);
+      if (at[2] !== cycleInit) { totalS += Math.abs(cycleInit - at[2]) / seekMmS; piece([at[0], at[1], cycleInit], false, i + 1); }
+      if (tx !== at[0] || ty !== at[1]) { totalS += Math.hypot(tx - at[0], ty - at[1]) / seekMmS; piece([tx, ty, at[2]], false, i + 1); }
+      if (at[2] !== cycleR) { totalS += Math.abs(cycleR - at[2]) / seekMmS; piece([tx, ty, cycleR], false, i + 1); }
+      totalS += Math.abs(cycleZ - at[2]) / feedMmS;
       piece([tx, ty, cycleZ], true, i + 1);
-      piece([tx, ty, retractR ? cycleR : cycleInit], false, i + 1);
+      const rz = retractR ? cycleR : cycleInit;
+      totalS += Math.abs(rz - at[2]) / seekMmS;
+      piece([tx, ty, rz], false, i + 1);
+      lineTime[i + 1] = totalS;
       continue;
     }
 
     const hasArc = motion >= 2 && ('I' in words || 'J' in words || 'K' in words);
-    if (!('X' in words || 'Y' in words || 'Z' in words) && !hasArc) continue;
+    if (!hasPos && !hasArc) { lineTime[i + 1] = totalS; continue; }
     const to = at.slice();
     ['X', 'Y', 'Z'].forEach((a, k) => {
       if (a in words) to[k] = relative ? at[k] + words[a] * scale : words[a] * scale;
     });
-    if (motion < 2) {
-      piece(to, motion === 1, i + 1);
-      continue;
+    let toA = atA;
+    if ('A' in words) {
+      toA = relative ? atA + words.A : words.A;
+      hasA = true;
+      aMin = Math.min(aMin, atA, toA);
+      aMax = Math.max(aMax, atA, toA);
     }
-    arc(at, to, words, scale, motion === 2, plane, absIjk).forEach(p => piece(p, true, i + 1));
+    const da = toA - atA;
+    let dist = 0;
+    if (motion < 2) {
+      dist = Math.hypot(to[0] - at[0], to[1] - at[1], to[2] - at[2], da * 0.35);
+      if ('X' in words || 'Y' in words || 'Z' in words) piece(to, motion === 1, i + 1);
+    } else {
+      const segs = arc(at, to, words, scale, motion === 2, plane, absIjk);
+      let px = at[0], py = at[1], pz = at[2];
+      for (const p of segs) {
+        dist += Math.hypot(p[0] - px, p[1] - py, p[2] - pz);
+        px = p[0]; py = p[1]; pz = p[2];
+        piece(p, true, i + 1);
+      }
+      if (da) dist = Math.hypot(dist, da * 0.35);
+    }
+    atA = toA;
+    if (motion !== 0 && g93 && 'F' in words && words.F > 0) totalS += 60 / words.F;
+    else totalS += dist / (motion === 0 ? seekMmS : feedMmS);
+    lineTime[i + 1] = totalS;
   }
+
+  const toolList = [...seenTools].sort((a, b) => a - b);
+  const infoTools = [...allTools].sort((a, b) => a - b);
+  const flags = [];
+  if (hasA) flags.push('A');
+  if (hasG93) flags.push('G93');
+  if (hasInch) flags.push('G20');
+  if (hasLaser) flags.push('laser');
+  const fmtB = (loV, hiV) => (isFinite(loV) ? `${loV.toFixed(1)}..${hiV.toFixed(1)}` : '');
+  const info = {
+    lines: lines.length,
+    est: timed && totalS > 0.5 ? Math.round(totalS) : 0,
+    tools: infoTools,
+    rpm: maxRpm,
+    wcs: [...wcsSet].sort().join(','),
+    flags: flags.join(','),
+    x: fmtB(cutLo[0], cutHi[0]),
+    y: fmtB(cutLo[1], cutHi[1]),
+    z: fmtB(cutLo[2], cutHi[2]),
+    a: hasA ? `${Math.round(aMin)}..${Math.round(aMax)}` : '',
+  };
   const res = { points: new Float32Array(pts), cuts: new Uint8Array(cuts),
-                lines: new Uint32Array(from), lo, hi };
+                lines: new Uint32Array(from), tools: new Int8Array(segTools),
+                toolList, lineTime: timed && totalS > 0.5 ? lineTime : null,
+                info, lo, hi };
   cache.set(lines, res);
   return res;
 }

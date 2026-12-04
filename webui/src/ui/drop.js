@@ -1,5 +1,5 @@
-// Global file drag-and-drop upload overlay: routes G-code to /sd/gcodes and firmware.bin /
-// config.txt to /sd from anywhere in the UI, draining uploads serially.
+// Global file drag-and-drop upload overlay: routes uploads into the open folder, except
+// firmware.bin which always goes to /sd, draining uploads serially.
 import { h } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { S, useStore, log } from '../store.js';
@@ -7,12 +7,11 @@ import { putFile } from '../api.js';
 import { runOf, active } from '../run.js';
 import { PROGRAM, setJob } from './files.js';
 
-const ROOT_FILE = /^(firmware\.bin|config\.txt)$/i;
+const FW_FILE = /^firmware\.bin$/i;
 
 export function targetDir(name, curDir) {
-  if (ROOT_FILE.test(name)) return '/sd';
-  if (PROGRAM.test(name)) return '/sd/gcodes';
-  return curDir && curDir.startsWith('/sd') ? curDir : '/sd';
+  if (FW_FILE.test(name)) return '/sd';
+  return curDir && curDir.startsWith('/sd') ? curDir : '/sd/gcodes';
 }
 
 function droppedFiles(dt) {
@@ -39,6 +38,15 @@ export function DropUpload() {
   const queue = useRef([]);
   const draining = useRef(false);
   const busy = s.link !== 'up' || active(runOf(s.job));
+  const lastJob = useRef(s.job.known ? s.job.path : '');
+
+  useEffect(() => {
+    const cur = s.job.known ? s.job.path : '';
+    if (cur && cur !== lastJob.current) {
+      setItems(xs => xs.filter(x => !(x.done && x.gcode)));
+    }
+    lastJob.current = cur;
+  }, [s.job.known, s.job.path]);
 
   const dismiss = id => setItems(xs => xs.filter(x => x.id !== id));
 
@@ -88,15 +96,13 @@ export function DropUpload() {
 
   useEffect(() => {
     const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-    const inList = e => e.target && e.target.closest && e.target.closest('.flist');
     const onEnter = e => {
       if (!hasFiles(e) || S.link !== 'up') return;
       depth.current++;
-      setOver(!inList(e));
+      setOver(true);
     };
     const onOver = e => {
       if (!hasFiles(e) || S.link !== 'up') return;
-      if (inList(e)) { setOver(false); return; }
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
       setOver(true);
@@ -109,7 +115,7 @@ export function DropUpload() {
     const onDrop = e => {
       depth.current = 0;
       setOver(false);
-      if (!hasFiles(e) || S.link !== 'up' || inList(e)) return;
+      if (!hasFiles(e) || S.link !== 'up') return;
       e.preventDefault();
       enqueue(droppedFiles(e.dataTransfer));
     };
@@ -128,10 +134,7 @@ export function DropUpload() {
   if (!over && !items.length) return null;
 
   return h('div', null,
-    over && h('div', { class: 'drop-veil' },
-      h('div', { class: 'drop-box' },
-        h('strong', null, 'Drop files to upload'),
-        h('span', { class: 'dim' }, 'G-code to /sd/gcodes, firmware.bin to /sd'))),
+    over && h('div', { class: 'drop-veil' }),
     items.length > 0 && h('div', { class: 'drop-toasts' },
       items.map(u => h('div', { key: u.id, class: 'drop-toast' },
         h('div', { class: 'dt-row' },

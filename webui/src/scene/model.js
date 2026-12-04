@@ -35,10 +35,12 @@ const ANCHOR_ARMS = [{ x0: -15, x1: 0, y0: -15, y1: 85 }, { x0: -15, x1: 85, y0:
 // jaws, tailstock and base plate are drawn to the eye, not measured.
 const CHUCK_AXIS = [37.53, 51.82], CHUCK_SEAT = 27, CHUCK_R = 38, CHUCK_LEN = 42;
 
+export const bedZ = hold => (hold && Number.isFinite(hold.bedZ) ? hold.bedZ : BED_TOP);
+
 // The rotary module's axis and its stock's start, in machine coordinates.
-export function chuck(rack) {
+export function chuck(rack, hold) {
   return { x: rack.anchor1_x + CHUCK_SEAT, y: rack.anchor1_y + CHUCK_AXIS[0],
-           z: BED_TOP + ABOVE_BED + CHUCK_AXIS[1] };
+           z: bedZ(hold) + ABOVE_BED + CHUCK_AXIS[1] };
 }
 
 // The parts: boxes {kind, min, max, colour}, cylinders standing up {kind: 'cyl', at (bottom
@@ -46,13 +48,14 @@ export function chuck(rack) {
 // holes as discs on the bed. `hold` is the setup: the mount, the anchors' kinds, the block
 // and the round stock.
 export function machineModel(rack = RACK, hold = { mount: 'none' }) {
-  const ax = rack.anchor1_x, ay = rack.anchor1_y, z0 = BED_TOP + ABOVE_BED;
+  const bz = bedZ(hold);
+  const ax = rack.anchor1_x, ay = rack.anchor1_y, z0 = bz + ABOVE_BED;
   const parts = [];
   const box = (x0, y0, zlo, x1, y1, zhi, colour) =>
     parts.push({ kind: 'box', min: [x0, y0, zlo], max: [x1, y1, zhi], colour });
 
   const px = ax + PLATE.x, py = ay + PLATE.y;
-  box(px, py, BED_TOP - PLATE.t, px + PLATE.w, py + PLATE.d, BED_TOP, 'mdf');
+  box(px, py, bz - PLATE.t, px + PLATE.w, py + PLATE.d, bz, 'mdf');
   const holes = [];
   for (let i = 0; i < GRID.n; i++)
     for (let j = 0; j < GRID.n; j++)
@@ -60,31 +63,31 @@ export function machineModel(rack = RACK, hold = { mount: 'none' }) {
   for (let i = 0; i < FIXTURE.length; i += 2)
     holes.push([px + FIXTURE[i] / 2, py + FIXTURE[i + 1] / 2]);
   for (const [x, y] of holes)
-    parts.push({ kind: 'disc', at: [x, y, BED_TOP + 0.05], r: HOLE_R, colour: 'hole' });
+    parts.push({ kind: 'disc', at: [x, y, bz + 0.05], r: HOLE_R, colour: 'hole' });
 
   const anchor = hold.mount === 'anchor1' ? 1 : hold.mount === 'anchor2' ? 2 : 0;
   if (anchor) {
     const cx = ax + (anchor === 2 ? rack.anchor2_offset_x : 0);
     const cy = ay + (anchor === 2 ? rack.anchor2_offset_y : 0);
     const top = z0 + ((hold.tall || [])[anchor - 1] ? 15 : 0);
-    for (const a of ANCHOR_ARMS) box(cx + a.x0, cy + a.y0, BED_TOP, cx + a.x1, cy + a.y1, top,
+    for (const a of ANCHOR_ARMS) box(cx + a.x0, cy + a.y0, bz, cx + a.x1, cy + a.y1, top,
                                      'anchor');
   }
   if (hold.mount !== 'rotary' && hold.blockOn !== false && hold.block) {
-    const b = hold.block, bottom = BED_TOP + b.z;
+    const b = hold.block, bottom = bz + b.z;
     box(b.x, b.y, bottom, b.x + b.w, b.y + b.d, bottom + b.h, 'stock');
   }
   if (hold.mount === 'rotary') {
-    const c = chuck(rack), len = hold.round ? hold.round.len : 90;
+    const c = chuck(rack, hold), len = hold.round ? hold.round.len : 90;
     const end = c.x + len;
     // the base plate along the axis, the chuck's body behind its face, the tailstock past
     // the stock's end, its centre on the axis
-    box(c.x - CHUCK_LEN - 20, c.y - 45, BED_TOP, end + 60, c.y + 45, BED_TOP + 12, 'frame');
+    box(c.x - CHUCK_LEN - 20, c.y - 45, bz, end + 60, c.y + 45, bz + 12, 'frame');
     parts.push({ kind: 'xcyl', at: [c.x - CHUCK_LEN, c.y, c.z], r: CHUCK_R, h: CHUCK_LEN,
                  colour: 'metal' });
-    box(c.x - CHUCK_LEN - 20, c.y - 30, BED_TOP + 12, c.x - CHUCK_LEN, c.y + 30,
+    box(c.x - CHUCK_LEN - 20, c.y - 30, bz + 12, c.x - CHUCK_LEN, c.y + 30,
         c.z + CHUCK_R * 0.6, 'frame');
-    box(end + 15, c.y - 22, BED_TOP + 12, end + 55, c.y + 22, c.z + 18, 'frame');
+    box(end + 15, c.y - 22, bz + 12, end + 55, c.y + 22, c.z + 18, 'frame');
     parts.push({ kind: 'xcyl', at: [end + 5, c.y, c.z], r: 6, h: 10, colour: 'metal' });
     if (hold.round)
       parts.push({ kind: 'xcyl', at: [c.x, c.y, c.z], r: hold.round.dia / 2, h: hold.round.len,
@@ -93,7 +96,7 @@ export function machineModel(rack = RACK, hold = { mount: 'none' }) {
 
   // the rack: at slot 6, from the config
   const sx = ax + rack.toolrack_offset_x, sy = ay + rack.toolrack_offset_y;
-  for (const p of RACK_PARTS) box(sx + p.x0, sy + p.y0, BED_TOP, sx + p.x1, sy + p.y1,
+  for (const p of RACK_PARTS) box(sx + p.x0, sy + p.y0, bz, sx + p.x1, sy + p.y1,
                                   z0 + p.top, p.colour);
   return parts;
 }

@@ -206,7 +206,6 @@ export function Files() {
   const [sel, setSel] = useState('');
   const [editing, setEditing] = useState(null);     // {name, value}; name '' for a new folder
   const [uploads, setUploads] = useState([]);       // {name, part, error}
-  const [over, setOver] = useState(false);
   const [preview, setPreview] = useState(null);     // file entry being previewed
   const picker = useRef(null), list = useRef(null);
   const offline = s.link !== 'up';
@@ -270,12 +269,13 @@ export function Files() {
     const todo = [...chosenFiles].map(f => ({ file: f, name: f.name, part: 0 }));
     setUploads(u => [...u, ...todo]);
     for (const u of todo) {
+      const dst = /^firmware\.bin$/i.test(u.name) ? `/sd/${u.name}` : join(dir, u.name);
       try {
-        await putFile(join(dir, u.name), u.file, part => {
+        await putFile(dst, u.file, part => {
           u.part = part;
           setUploads(x => [...x]);
         });
-        log('uploaded ' + join(dir, u.name));
+        log('uploaded ' + dst);
         setUploads(x => x.filter(y => y !== u));
       } catch (err) {
         u.error = err.message;
@@ -352,16 +352,6 @@ export function Files() {
       h('span', { class: 'ftime' }, when(f.time)));
   };
 
-  const drop = e => {
-    e.preventDefault();
-    setOver(false);
-    if (!offline && writable && e.dataTransfer.files.length) upload(e.dataTransfer.files);
-  };
-  const dragOver = e => {
-    e.preventDefault();
-    setOver(!offline && writable);
-  };
-
   let body;
   if (files == null) body = h('p', { class: 'dim' }, 'Loading...');
   else if (files.error) body = h('p', { class: 'dim' }, `Error: ${files.error}`);
@@ -395,13 +385,11 @@ export function Files() {
                  onKeyDown: e => e.key === 'Escape' && setFilter('') }),
     h('div', { class: 'fcols' }, h('span'), head('name', 'Name'), head('size', 'Size'),
       head('time', 'Modified')),
-    h('div', { class: 'fbox' + (over ? ' over' : '') },
-      h('div', { class: 'flist', ref: list, tabIndex: 0, onKeyDown: key,
-                 onDragOver: dragOver, onDragLeave: () => setOver(false), onDrop: drop },
+    h('div', { class: 'fbox' },
+      h('div', { class: 'flist', ref: list, tabIndex: 0, onKeyDown: key },
         editing && !editing.name && h('div', { class: 'entry sel' }, icon('dir'),
                                       h(NameInput, { editing, setEditing, commit })),
-        body,
-        over && h('div', { class: 'dropnote' }, `drop to upload into ${dir}`)),
+        body),
       uploads.length > 0 && h(Uploads, { uploads, dismiss }),
       h(Details, { f: chosen, offline, busy, dirShown: dir, all: shown,
                    loaded: chosen && loaded(chosen), act })),

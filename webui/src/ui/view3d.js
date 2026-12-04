@@ -9,8 +9,8 @@ import { send } from '../api.js';
 import { runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
 import { programLines } from '../programs.js';
-import { machineModel, chuck, BED_Z, PLATE } from '../scene/model.js';
-import { setup, rack, blockPlaced, heldTool, angleA } from '../setup.js';
+import { machineModel, chuck, bedZ, PLATE } from '../scene/model.js';
+import { setup, setSetup, rack, blockPlaced, heldTool, angleA } from '../setup.js';
 import { renderer, solids, wireframe } from '../scene/gl.js';
 import { matrices, ray, screen } from '../scene/math.js';
 import { openMenu } from './menu.js';
@@ -18,7 +18,8 @@ import { ask } from './dialog.js';
 import { levelBuffers, previewGrid, refreshLevel } from './levelgrid.js';
 
 const ISO = { yaw: -35, pitch: 35 };
-const CUT = [0.25, 0.72, 1.0, 1.0], RAPID = [0.75, 0.78, 0.85, 0.30];
+const CUT = [0.25, 0.72, 1.0, 1.0], CUT_DIM = [0.25, 0.72, 1.0, 0.24];
+const RAPID = [0.75, 0.78, 0.85, 0.30];
 const DONE = [0.22, 0.92, 0.52, 1.0], SEL = [1.0, 0.35, 0.85, 1.0];
 const LINE_NOW = [1.0, 0.90, 0.20, 1.0];
 const DROP = [0.22, 0.88, 0.78, 0.65], HOVER = [1.0, 0.68, 0.25, 0.85];
@@ -117,11 +118,22 @@ function lowerBound(arr, target) {
   return lo;
 }
 
-function buildPath(tp) {
-  const n = tp.cuts.length, p = tp.points;
-  let nCut = 0;
-  for (let i = 0; i < n; i++) if (tp.cuts[i]) nCut++;
-  const rapids = new Float32Array((n - nCut) * 14);
+function buildPath(tp, hidden, activeTool, follow, multiTool) {
+  const n = tp.cuts.length, p = tp.points, tools = tp.tools;
+  const filterFollow = follow && activeTool >= 0 && tp.toolList.includes(activeTool);
+  const dimOthers = !filterFollow && multiTool && activeTool >= 0 && tp.toolList.includes(activeTool);
+  const visible = i => {
+    const t = tools ? tools[i] : -1;
+    if (filterFollow) return t === activeTool;
+    return !(t >= 0 && hidden[t]);
+  };
+  let nCut = 0, nRap = 0;
+  for (let i = 0; i < n; i++) {
+    if (!visible(i)) continue;
+    if (tp.cuts[i]) nCut++;
+    else nRap++;
+  }
+  const rapids = new Float32Array(nRap * 14);
   const cuts = new Float32Array(nCut * 14);
   const done = new Float32Array(nCut * 14);
   const cutLines = new Uint32Array(nCut);
@@ -133,12 +145,14 @@ function buildPath(tp) {
     dst[o + 10] = c[0]; dst[o + 11] = c[1]; dst[o + 12] = c[2]; dst[o + 13] = c[3];
   };
   for (let i = 0; i < n; i++) {
+    if (!visible(i)) continue;
     const k = i * 6;
     if (!tp.cuts[i]) {
       write(rapids, ri, k, RAPID);
       ri += 14;
     } else {
-      write(cuts, ci, k, CUT);
+      const c = dimOthers && tools && tools[i] !== activeTool ? CUT_DIM : CUT;
+      write(cuts, ci, k, c);
       write(done, ci, k, DONE);
       cutLines[li++] = tp.lines[i];
       ci += 14;
@@ -170,19 +184,22 @@ export function View3d() {
   const mode = s.ui.view || '2d';
   const setMode = v => update(st => { st.ui.view = v; }, 'ui');
   const canvas = useRef(null), wrap = useRef(null), gl = useRef(null), bufs = useRef({});
-  const drag = useRef(null);
+  const drag = useRef(null), probeSync = useRef(null);
   const [size, setSize] = useState({ w: 400, h: 300 });
+  const [hiddenTools, setHiddenTools] = useState({});
+  const [followTool, setFollowTool] = useState(false);
   const cam = s.ui.cam || defaultCamera();
   const setCam = c => update(st => { st.ui.cam = c; }, 'ui');
   const viewCam = mode === '2d' ? { ...cam, yaw: 0, pitch: 89.9 } : cam;
 
-  const hold = setup(), at = rack();
+  const hold = setup(), at = rack(), bz = bedZ(hold);
   const block = blockPlaced(hold, at);
   const placed = { ...hold, block };
   const key = JSON.stringify([placed, at]);
   const parts = useMemo(() => machineModel(at, placed), [key]);
   const tool = heldTool(), a = angleA();
   const tp = toolpath(s.job.known ? programLines(s.job.path) : null);
+  useEffect(() => setHiddenTools({}), [s.job.path, s.job.size]);
   const st = parseStatus(s.status || '');
   const alVal = st.fields.O || '';
   useEffect(() => {
@@ -207,6 +224,23 @@ export function View3d() {
   const nose = known ? [m[0], m[1], m[2]] : null;
   const tip = known ? [m[0], m[1], m[2] - L] : null;
   const offset = known ? [m[0] - w[0], m[1] - w[1], m[2] - w[2] - L] : [0, 0, 0];
+
+  useEffect(() => {
+    const ps = probeSync.current;
+    if (!ps || !known) return;
+    if (/^(Run|Home)/.test(st.state)) { ps.sawActive = true; return; }
+    if (/^Alarm/.test(st.state)) { probeSync.current = null; return; }
+    if (st.state === 'Idle' && ps.sawActive) {
+      probeSync.current = null;
+      const dz = offset[2] - ps.expectZ;
+      if (Math.abs(dz) >= 0.05 && Math.abs(dz) <= 25) {
+        const wantBed = bz + dz;
+        const sign = dz >= 0 ? '+' : '';
+        ask(`Adjust virtual bed level by ${sign}${dz.toFixed(2)} mm to match probed ${ps.what}?`,
+            () => setSetup({ bedZ: +wantBed.toFixed(2) }), 'Adjust bed');
+      }
+    }
+  }, [st.state, offset[2], bz, known]);
 
   useEffect(() => {
     gl.current = renderer(canvas.current);
@@ -245,7 +279,7 @@ export function View3d() {
   if (r && b.turnKey !== turnKey) {
     const jaws = [], mark = [];
     if (hold.mount === 'rotary') {
-      const c = chuck(at), sr = hold.round.dia / 2;
+      const c = chuck(at, hold), sr = hold.round.dia / 2;
       for (let k = 0; k < 3; k++) {
         const ang = (90 + a + k * 120) * Math.PI / 180;
         jaws.push({ kind: 'xcyl', at: [c.x - 4, c.y + (sr + 5) * Math.cos(ang),
@@ -262,10 +296,15 @@ export function View3d() {
   }
   const doneLine = s.job.known && s.done && s.done.key === `${s.job.path} ${s.job.size}`
     ? s.done.line : 0;
-  const pathKey = useRef(null);
-  if (r && pathKey.current !== tp) {
+  const toolList = tp && tp.toolList ? tp.toolList : [];
+  const multiTool = toolList.length > 1;
+  const toolVisKey = multiTool
+    ? `${followTool ? 1 : 0} ${tool.n} ${toolList.map(t => (hiddenTools[t] ? 0 : 1)).join('')}`
+    : '';
+  const pathKey = useRef(null), visKeyRef = useRef('');
+  if (r && (pathKey.current !== tp || visKeyRef.current !== toolVisKey)) {
     if (tp) {
-      const built = buildPath(tp);
+      const built = buildPath(tp, hiddenTools, tool.n, followTool, multiTool);
       r.set(b.rapids, built.rapids);
       r.set(b.cuts, built.cuts);
       r.set(b.done, built.done);
@@ -277,6 +316,7 @@ export function View3d() {
       b.cutLines = null;
     }
     pathKey.current = tp;
+    visKeyRef.current = toolVisKey;
     b.line = -1;
     b.selLine = -1;
   }
@@ -290,8 +330,8 @@ export function View3d() {
   }
   const doneVerts = b.cutLines && doneLine > 0 ? lowerBound(b.cutLines, doneLine) * 2 : 0;
 
-  const stockTopZ = hold.mount !== 'rotary' && hold.blockOn ? BED_Z + block.z + block.h : null;
-  const lvlZ = (stockTopZ != null ? stockTopZ : BED_Z) + 0.15;
+  const stockTopZ = hold.mount !== 'rotary' && hold.blockOn ? bz + block.z + block.h : null;
+  const lvlZ = (stockTopZ != null ? stockTopZ : bz) + 0.15;
   const al = s.ui.al;
   const showPrev = !alVal && known && s.alPreview;
   const lvlMode = alVal && s.level ? 'active' : showPrev ? 'preview' : s.level ? 'paused' : '';
@@ -311,7 +351,7 @@ export function View3d() {
 
   const dropHit = mode === '3d' && tip
     ? pick({ origin: [tip[0], tip[1], 1000], dir: [0, 0, -1] }, parts) : null;
-  const dropZ = dropHit ? dropHit[2] : BED_Z;
+  const dropZ = dropHit ? dropHit[2] : bz;
   const dropKey = mode === '3d' && tip
     ? `${tip[0].toFixed(2)} ${tip[1].toFixed(2)} ${tip[2].toFixed(2)} ${dropZ.toFixed(2)}`
     : '';
@@ -431,12 +471,22 @@ export function View3d() {
     // o<z_probe> switches to G21 internally, so its args are always mm
     const probe = `o<z_probe> call [${wxMm.toFixed(3)}] [${wyMm.toFixed(3)}]`;
     const clearZ = inch ? 'G53 G0 Z[#<_clearance_z> / 25.4]' : 'G53 G0 Z#<_clearance_z>';
-    const doProbe = () => (tool.n === 0 ? send(probe)
-      : ask('Probe Z with current tool?', () => send(probe), 'Probe'));
+    const onStock = stockTopZ != null && Math.abs(hit[2] - stockTopZ) < 0.25;
+    const onBed = Math.abs(hit[2] - bz) < 0.25;
+    const armSync = () => {
+      if (onStock || onBed) {
+        probeSync.current = { expectZ: hit[2], what: onStock ? 'stock' : 'bed', sawActive: false };
+      }
+    };
+    const doProbe = () => {
+      const run = () => { armSync(); send(probe); };
+      if (tool.n === 0) run();
+      else ask('Probe Z with current tool?', run, 'Probe');
+    };
     openMenu(e, [
       ['Go here', true, () => { send(clearZ); send('G53 G0 ' + here); }],
       ['Set XY0 here', true, () => send('G10 L2 P0 ' + here)],
-      ['Fetch T0 & Probe Z', known, () => send(`M495 X${wxMm.toFixed(3)} Y${wyMm.toFixed(3)} O0 F0`)],
+      ['Fetch T0 & Probe Z', known, () => { armSync(); send(`M495 X${wxMm.toFixed(3)} Y${wyMm.toFixed(3)} O0 F0`); }],
       ['Probe Z here', known, doProbe],
     ], {
       hit,
@@ -459,8 +509,8 @@ export function View3d() {
              scale: Math.max(wMm * pad / Math.max(1, size.w), hMm * pad / Math.max(1, size.h)) });
   };
   const fitBed = () => fitBox(
-    at.anchor1_x + PLATE.x - 10, at.anchor1_y + PLATE.y - 10, BED_Z,
-    at.anchor1_x + PLATE.x + PLATE.w + 45, at.anchor1_y + PLATE.y + PLATE.d + 10, BED_Z, 1.08,
+    at.anchor1_x + PLATE.x - 10, at.anchor1_y + PLATE.y - 10, bz,
+    at.anchor1_x + PLATE.x + PLATE.w + 45, at.anchor1_y + PLATE.y + PLATE.d + 10, bz, 1.08,
   );
   const fitSmart = () => {
     if (tp && isFinite(tp.lo[0])) {
@@ -468,12 +518,12 @@ export function View3d() {
       return fitBox(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], 1.35);
     }
     if (hold.mount === 'rotary') {
-      const c = chuck(at), sr = hold.round.dia / 2;
+      const c = chuck(at, hold), sr = hold.round.dia / 2;
       return fitBox(c.x - 42, c.y - sr - 20, c.z - sr, c.x + hold.round.len + 20, c.y + sr + 20, c.z + sr);
     }
     if (hold.blockOn)
-      return fitBox(block.x, block.y, BED_Z + block.z,
-                    block.x + block.w, block.y + block.d, BED_Z + block.z + block.h);
+      return fitBox(block.x, block.y, bz + block.z,
+                    block.x + block.w, block.y + block.d, bz + block.z + block.h);
     return fitBed();
   };
 
@@ -494,8 +544,8 @@ export function View3d() {
                 : /^Alarm/.test(st.state) ? 'alarm'
                 : /^(Hold|Pause)/.test(st.state) ? 'hold' : 'idle';
 
-  // Z depth gauge (machine Z from 5 down to BED_Z - 5)
-  const zMin = BED_Z - 5, zMax = 5;
+  // Z depth gauge (machine Z from 5 down to bz - 5)
+  const zMin = bz - 5, zMax = 5;
   const zPct = z => Math.max(0, Math.min(100, ((zMax - z) / (zMax - zMin)) * 100));
   const pickZ = s.menu && s.menu.pickZ != null ? s.menu.pickZ : null;
   const onZClick = e => {
@@ -503,7 +553,7 @@ export function View3d() {
     e.stopPropagation();
     const rc = e.currentTarget.getBoundingClientRect();
     const f = Math.max(0, Math.min(1, (e.clientY - rc.top) / Math.max(1, rc.height)));
-    const mz = Math.max(BED_Z, Math.min(0, zMax - f * (zMax - zMin)));
+    const mz = Math.max(bz, Math.min(0, zMax - f * (zMax - zMin)));
     const wz = mz - offset[2];
     const items = [
       ['Set Z0 here', true, () => send(`G10 L2 P0 Z${fmtU(mz + L)}`)],
@@ -545,6 +595,34 @@ export function View3d() {
                                onClick: () => toggleAux(onCmd, offCmd, on) }, lab);
         }))),
 
+    multiTool && h('div', { class: 'tool-bar' },
+      h('button', {
+        class: followTool ? 'on' : '',
+        title: 'Auto-follow active tool (show only current tool path)',
+        onClick: () => setFollowTool(v => !v),
+      }, 'Auto'),
+      toolList.map(t => {
+        const cur = t === tool.n;
+        const vis = followTool && tool.n >= 0 && toolList.includes(tool.n) ? cur : !hiddenTools[t];
+        return h('button', {
+          key: t,
+          class: (vis ? 'on' : '') + (cur ? ' cur' : ''),
+          title: followTool ? `Show T${t} (exits Auto)` : `${vis ? 'Hide' : 'Show'} T${t} toolpath`,
+          onClick: () => {
+            if (followTool) {
+              setFollowTool(false);
+              setHiddenTools(prev => {
+                const next = { ...prev };
+                for (const o of toolList) next[o] = o !== t;
+                return next;
+              });
+            } else {
+              setHiddenTools(prev => ({ ...prev, [t]: !prev[t] }));
+            }
+          },
+        }, `T${t}`);
+      })),
+
     wcsAt && h('div', { class: 'wcs-pin', style: `left:${wcsAt[0].toFixed(1)}px;top:${wcsAt[1].toFixed(1)}px` },
       h('span', { class: 'wcs-cross', style: wcsTf }),
       h('span', { class: 'wcs-lbl' }, wcs || 'W0')),
@@ -559,8 +637,8 @@ export function View3d() {
     h('div', { class: 'zgauge', title: 'Click Z bar to set Z0 or move Z (teal = work Z0)' },
       h('span', { class: 'z-cap' }, 'Z0'),
       h('div', { class: 'z-track' + (!busy && known ? ' click' : ''), onPointerDown: onZClick },
-        stockTopZ != null && h('div', { class: 'z-stock', style: `top:${zPct(stockTopZ)}%;bottom:${100 - zPct(BED_Z)}%` }),
-        h('div', { class: 'z-bed', style: `top:${zPct(BED_Z)}%` }),
+        stockTopZ != null && h('div', { class: 'z-stock', style: `top:${zPct(stockTopZ)}%;bottom:${100 - zPct(bz)}%` }),
+        h('div', { class: 'z-bed', style: `top:${zPct(bz)}%` }),
         known && h('div', { class: 'z-w0', style: `top:${zPct(offset[2])}%` }),
         pickZ != null && h('div', { class: 'z-pick', style: `top:${zPct(pickZ)}%` }),
         known && h('div', { class: 'z-nose', style: `top:${zPct(m[2])}%` }),

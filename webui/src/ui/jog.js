@@ -6,7 +6,7 @@ import { S, update, useStore } from '../store.js';
 import { send } from '../api.js';
 import { parseStatus, nums, activeWcs, haltInfo } from '../parse.js';
 import { runOf, active } from '../run.js';
-import { heldTool } from '../setup.js';
+import { heldTool, setup, rack, anchorCorner } from '../setup.js';
 import { ask } from './dialog.js';
 import { NumInput } from './num.js';
 
@@ -84,6 +84,18 @@ export function Jog() {
     else ask('Probe Z with current tool?', go, 'Probe');
   };
 
+  const hold = setup();
+  const anchor = anchorCorner(hold, rack());
+  const anchorName = hold.mount === 'anchor2' ? 'Anchor 2' : 'Anchor 1';
+  const xy0Anchor = () => {
+    if (!anchor) return;
+    const sc = inch ? 25.4 : 1;
+    const fx = (anchor[0] / sc).toFixed(inch ? 4 : 3);
+    const fy = (anchor[1] / sc).toFixed(inch ? 4 : 3);
+    ask(`Set ${wcs || 'work'} X0 Y0 to ${anchorName} corner?`,
+        () => send(`G10 L2 P0 X${fx} Y${fy}`), 'Set XY0');
+  };
+
   return h('div', { class: 'jog' },
     h('div', { class: 'qbar' },
       h('button', { class: needsHome ? 'need-home' : '', disabled: homeDisabled,
@@ -95,6 +107,8 @@ export function Jog() {
       h('button', { disabled: busy, title: 'Zero work X and Y',
                     onClick: () => ask('Zero work X and Y here?',
                                        () => send('G10 L20 P0 X0 Y0'), 'Zero XY') }, 'Zero XY'),
+      anchor && h('button', { disabled: busy, title: `Set work X0 Y0 to ${anchorName} inside corner`,
+                              onClick: xy0Anchor }, `XY0 ${anchorName}`),
       h('button', { disabled: busy || !known, title: 'Probe Z at current XY',
                     onClick: probeZ }, 'Probe Z')),
 

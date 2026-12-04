@@ -6,11 +6,11 @@ import { gunzipSync } from 'zlib';
 import { tmpdir } from 'os';
 import { encode, Unframer, T } from '../tools/frame.mjs';
 import { parseStatus, parseJob, promptWords, parseListing,
-         haltInfo, activeWcs, parseDiag, evalDro, fmtTime } from '../src/parse.js';
+         haltInfo, activeWcs, parseDiag, evalDro, fmtTime, fmtDur } from '../src/parse.js';
 import { pieces } from '../src/gcode.js';
 import { toolpath } from '../src/toolpath.js';
 import { matrices, ray, screen } from '../src/scene/math.js';
-import { machineModel, chuck, RACK } from '../src/scene/model.js';
+import { machineModel, chuck, bedZ, RACK } from '../src/scene/model.js';
 
 let failed = 0;
 const check = (ok, what) => {
@@ -112,6 +112,29 @@ check(tp.cuts.length === 1 && near(end(tp)[0], 5), 'non-motion G10/G92/M496 skip
 tp = toolpath(['G0 X5 Y0 Z0', 'G3 X5 Y0 I-5 J0 Z-3 P3']);
 check(tp.cuts.length >= 200 && near(end(tp)[2], -3), 'multi-turn helix P3');
 
+// browser-side runtime estimation, lineTime table, tool tracking, and metadata
+tp = toolpath([
+  'G21 G90 G54',
+  'M6 T1',
+  'M3 S12000',
+  'G0 X0 Y0 Z5',
+  'G1 X60 Y0 F600',
+  'G4 P2',
+  'M6 T2',
+  'G93',
+  'G1 X60 Y10 A90 F2',
+  'G94',
+  'M5',
+]);
+// M6 T1 (+10s) + G0 (5mm/50=0.1s) + G1 60mm @ 10mm/s (6s) + G4 P2 (2s) + M6 T2 (+10s) + G93 F2 (30s) = 58.1s
+check(tp.toolList.join() === '1,2' && tp.info.tools.join() === '1,2', 'toolpath tools');
+check(tp.info.rpm === 12000 && tp.info.wcs === 'G54' && tp.info.flags === 'A,G93', 'toolpath info');
+check(tp.info.est === 58 && tp.lineTime && near(tp.lineTime[5], 16.1) && near(tp.lineTime[9], 58.1),
+      'toolpath lineTime and est');
+check(tp.info.x === '0.0..60.0' && tp.info.y === '0.0..10.0' && tp.info.a === '0..90', 'toolpath bounds');
+tp = toolpath(['o100 while [#1 LT 2]', 'G1 X10 F600', 'o100 endwhile']);
+check(tp.lineTime === null && tp.info.est === 0, 'loop disables runtime estimate');
+
 // the camera: its target in the middle of the view, the ray through the middle through it
 const cam = { target: [-200, -100, -150], yaw: -35, pitch: 35, scale: 0.5 };
 const mx = matrices(cam, 800, 600);
@@ -143,6 +166,10 @@ check(!parts.some(p => p.kind === 'box' && p.colour === 'stock') && round && rou
 
 check(fmtTime(0) === '0:00' && fmtTime(-5) === '0:00' && fmtTime(65.9) === '1:05' &&
       fmtTime(3661) === '1:01:01', 'fmtTime');
+check(fmtDur(45) === '45s' && fmtDur(80) === '1m 20s' && fmtDur(3600) === '1h 00m' &&
+      fmtDur(4080) === '1h 08m', 'fmtDur');
+check(near(bedZ({}), -160.6) && near(bedZ({ bedZ: -158.2 }), -158.2) &&
+      near(chuck(RACK, { bedZ: -158.2 }).z, -158.2 + 3.18 + 51.82), 'bedZ override');
 
 // the archive: each entry gunzips to the built file
 const cpio = readFileSync('dist/web.cpio');

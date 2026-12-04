@@ -155,3 +155,12 @@ export function fmtTime(secs) {
   const pad = v => String(v).padStart(2, '0');
   return hh > 0 ? `${hh}:${pad(mm)}:${pad(ss)}` : `${mm}:${pad(ss)}`;
 }
+
+export function fmtDur(secs) {
+  const n = Math.max(0, Math.round(secs || 0));
+  const hh = Math.floor(n / 3600), mm = Math.floor((n % 3600) / 60), ss = n % 60;
+  const pad = v => String(v).padStart(2, '0');
+  if (hh > 0) return `${hh}h ${pad(mm)}m`;
+  if (mm > 0) return `${mm}m ${pad(ss)}s`;
+  return `${ss}s`;
+}
