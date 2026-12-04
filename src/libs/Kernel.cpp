@@ -264,8 +264,11 @@ const char *Kernel::get_query_string(size_t &len)
     put_rotary(r);
 
     // current feedrate and requested fr and override
+    uint8_t modal= gcode_dispatch.get_modal_command();
     float fr= running ? THEROBOT.from_millimeters(THECONVEYOR.get_current_feedrate()*60.0F) : 0;
-    float frr= THEROBOT.from_millimeters(THEROBOT.get_feed_rate(gcode_dispatch.get_modal_command()));
+    float frr= (THEROBOT.is_inverse_time_mode() && modal != 0)
+        ? (running ? THEROBOT.from_millimeters(THECONVEYOR.get_nominal_feedrate()*60.0F) : 0.0F)
+        : THEROBOT.from_millimeters(THEROBOT.get_feed_rate(modal));
     float fro= THECONVEYOR.feed_factor() * 100.0F;
     r.put("|F:%1.1f,%1.1f,%1.1f", fr, frr, fro);
 

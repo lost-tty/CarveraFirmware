@@ -8,6 +8,9 @@ o<drill> sub
   o14 if [#119 EQ 0]
     o<drill> abort [17]
   o14 endif
+  o15 if [#<_feed_mode> EQ 93]
+    o<drill> abort [17]
+  o15 endif
   o16 if [#114 LE 0]
     o<drill> abort [17]
   o16 endif

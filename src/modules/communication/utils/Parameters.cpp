@@ -115,6 +115,7 @@ static float probe_ok(void *) { return probe_axis(3); }
 static float cycle_initial(void *) { return gcode_dispatch.get_cycle_initial(); }
 static float metric(void *) { return THEROBOT.get_units_code() == 21; }
 static float imperial(void *) { return THEROBOT.get_units_code() == 20; }
+static float feed_mode(void *) { return THEROBOT.get_feed_mode_code(); }
 static float motion_mode(void *) { return gcode_dispatch.get_modal_command(); }
 
 static constexpr Parameters::Named BUILTIN[] = {
@@ -131,6 +132,7 @@ static constexpr Parameters::Named BUILTIN[] = {
     {"_motion_mode", motion_mode, false},
     {"_metric",      metric,        true},
     {"_imperial",    imperial,      true},
+    {"_feed_mode",   feed_mode,     true},
 };
 
 void Parameters::init()

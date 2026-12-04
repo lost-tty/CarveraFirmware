@@ -1213,18 +1213,24 @@ void SimpleShell::print_state(StreamOutput *stream)
     else
         strcpy(path, "G61");
 
-    stream->printf("[G%d %s G%d G%d G%d G%d G94 %s M0 M%c M%c T%d F%1.4f S%1.4f]\n",
-        gcode_dispatch.get_modal_command(),
+    uint8_t modal = gcode_dispatch.get_modal_command();
+    float f = (THEROBOT.is_inverse_time_mode() && modal != 0)
+        ? THEROBOT.get_inverse_feed_rate()
+        : THEROBOT.from_millimeters(THEROBOT.get_feed_rate(modal));
+
+    stream->printf("[G%d %s G%d G%d G%d G%d G%d %s M0 M%c M%c T%d F%1.4f S%1.4f]\n",
+        modal,
         wcs2gcode(THEROBOT.get_current_wcs()).c_str(),
         THEROBOT.get_plane_code(),
         THEROBOT.get_units_code(),
         THEROBOT.get_stroke_code(),
         THEROBOT.get_distance_code(),
+        THEROBOT.get_feed_mode_code(),
         path,
         get_switch_state("spindle") ? '3' : '5',
         get_switch_state("mist") ? '7' : get_switch_state("flood") ? '8' : '9',
         persist.tool(),
-        THEROBOT.from_millimeters(THEROBOT.get_feed_rate(gcode_dispatch.get_modal_command())),
+        f,
         THEROBOT.get_s_value());
 }
 

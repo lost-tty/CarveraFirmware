@@ -85,6 +85,7 @@ public:
     }
 
     float get_current_feedrate() const { return current_feedrate; }
+    float get_nominal_feedrate() const { return nominal_feedrate; }
     float feed_factor() const { return factor; }
     void set_feed_factor(float f) { factor= f; }
 
@@ -157,7 +158,8 @@ private:
 
 
     bool initialized{false};
-    float current_feedrate{0}; // actual nominal feedrate that current block is running at in mm/sec
+    float current_feedrate{0}; // actual feedrate that current block is running at in mm/sec (with override & cap)
+    float nominal_feedrate{0}; // requested nominal feedrate of current block in mm/sec (before override & cap)
 
     // separate bytes so unlocked cross-task writes do not read-modify-write each other
     volatile bool running;

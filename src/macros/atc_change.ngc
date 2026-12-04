@@ -7,6 +7,10 @@ o<atc_change> sub
   o2 if [#<_spindle_on> NE 0]
     o<atc_change> abort [5]
   o2 endif
+  #<fm> = #<_feed_mode>
+  o11 if [#<fm> EQ 93]
+    G94
+  o11 endif
   o3 if [#1 EQ #<_active_tool>]
     o4 if [[#1 EQ -1] AND [#<_laser_mode> NE 0]]
       #<sx> = #5021
@@ -15,9 +19,15 @@ o<atc_change> sub
       G53 G0 Z#<_clearance_z>
       G53 G0 X#<sx> Y#<sy>
     o4 endif
+    o8 if [#<fm> EQ 93]
+      G93
+    o8 endif
     o<atc_change> return
   o3 endif
   o5 if [[#1 GT -1] AND [#<_laser_mode> NE 0]]
+    o9 if [#<fm> EQ 93]
+      G93
+    o9 endif
     o<atc_change> return
   o5 endif
   #<sx> = #5021
@@ -40,4 +50,7 @@ o<atc_change> sub
   o6 endif
   G53 G0 Z#<_clearance_z>
   G53 G0 X#<sx> Y#<sy>
+  o10 if [#<fm> EQ 93]
+    G93
+  o10 endif
 o<atc_change> endsub

@@ -28,7 +28,7 @@ struct Machine : gcode::ParamStore {
         {"_atc_probe_fast_rate", 300}, {"_atc_probe_slow_rate", 60}, {"_atc_probe_retract", 2}, {"_atc_probe_height", 0},
         {"_probe_mx", -3}, {"_probe_my", -54}, {"_probe_mz", -145},
         {"_active_tool", -1}, {"_laser_mode", 0}, {"_spindle_on", 0}, {"_tlo", 10}, {"_clamp_state", 1}, {"_tool_detected", 0},
-        {"_motion_mode", 0},
+        {"_motion_mode", 0}, {"_feed_mode", 94},
     };
     bool get(int n, float &out) const override { auto i = v.find(n); if (i == v.end()) return false; out = i->second; return true; }
     bool set(int n, float val) override { v[n] = val; return true; }

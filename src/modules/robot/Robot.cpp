@@ -143,12 +143,14 @@ static void robot_config_changed(const ConfigTable::Group *g, const void *c)
 // The Robot converts GCodes into actual movements, and then adds them to the Planner, which passes them to the Conveyor so they can be added to the queue
 // It takes care of cutting arcs into segments, same thing for line that are too long
 
-// G21 G90 G91.1 G17. work offsets not touched
+// G21 G90 G91.1 G94 G17. work offsets not touched
 void Robot::reset_modal_state()
 {
     this->inch_mode = false;
     this->absolute_mode = true;
     this->absolute_arc_centre = false;
+    this->inverse_time_mode = false;
+    this->inverse_feed_rate = 0.0F;
     this->select_plane(X_AXIS, Y_AXIS, Z_AXIS);
 }
 
@@ -907,6 +909,9 @@ void Robot::on_gcode_received(Gcode *argument)
 
             case 90: if(gcode->subcode() == 0) this->absolute_mode = true; else if(gcode->subcode() == 1) this->absolute_arc_centre = true; break;
             case 91: if(gcode->subcode() == 0) this->absolute_mode = false; else if(gcode->subcode() == 1) this->absolute_arc_centre = false; break;
+            case 93: flush_smoothing(); this->inverse_time_mode = true; break;
+            case 94: flush_smoothing(); this->inverse_time_mode = false; break;
+            case 95: gcode->error_text = "G95 not supported"; break;
 
             case 92: {
                 if(gcode->subcode() == 1 || gcode->subcode() == 2 || gcode->get_num_args() == 0) {
@@ -1337,11 +1342,24 @@ void Robot::process_move(Gcode *gcode, enum MOTION_MODE_T motion_mode)
     }
     #endif
 
-    if( gcode->has_letter('F') ) {
-        if( motion_mode == SEEK )
-            this->seek_rate = this->to_millimeters( gcode->get_value('F') );
+    if (motion_mode != SEEK && this->inverse_time_mode) {
+        if (!gcode->has_letter('F')) {
+            flush_smoothing();
+            gcode->error_text = "G93 requires F on every feed move";
+            return;
+        }
+        float inv_feed = gcode->get_value('F');
+        if (inv_feed <= 0.0F) {
+            flush_smoothing();
+            gcode->error_text = (inv_feed == 0.0F ? "Undefined feed rate" : "feed rate < 0");
+            return;
+        }
+        this->inverse_feed_rate = inv_feed;
+    } else if (gcode->has_letter('F')) {
+        if (motion_mode == SEEK)
+            this->seek_rate = this->to_millimeters(gcode->get_value('F'));
         else
-            this->feed_rate = this->to_millimeters( gcode->get_value('F') );
+            this->feed_rate = this->to_millimeters(gcode->get_value('F'));
     }
 
     if(gcode->has_letter('S')) {
@@ -1417,7 +1435,8 @@ void Robot::process_move(Gcode *gcode, enum MOTION_MODE_T motion_mode)
             break;
 
         case LINEAR:
-            moved = this->append_line(gcode, target, this->feed_rate / 60.0F, true);
+            moved = this->append_line(gcode, target,
+                (this->inverse_time_mode ? this->inverse_feed_rate : this->feed_rate) / 60.0F, true);
             break;
 
         case CW_ARC:
@@ -1831,7 +1850,7 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
 
         // In G94 cutting moves involving A, scale feed from workpiece surface length to 4D metric length
 #if MAX_ROBOT_ACTUATORS > 3
-        if (cutting && n_motors > A_AXIS && fabsf(deltas[A_AXIS]) >= 0.00001F) {
+        if (cutting && !this->inverse_time_mode && n_motors > A_AXIS && fabsf(deltas[A_AXIS]) >= 0.00001F) {
             wcs_t curr_wpos = this->mcs2wcs(wcs_t(target[X_AXIS], target[Y_AXIS], target[Z_AXIS]));
             float r = hypotf(std::get<Y_AXIS>(curr_wpos), std::get<Z_AXIS>(curr_wpos));
             float a_mm_per_deg = r > 1e-4F ? (2.0F * PI * r / 360.0F) : 1.0F;
@@ -2067,7 +2086,7 @@ bool Robot::clear_of_keepout(const float from[], const float to[], Gcode *gcode)
 
 bool Robot::smoothable(const float target[], bool cutting, const Gcode *gcode) const
 {
-    if(!cutting || compensationTransform != nullptr || THEKERNEL->planner.tolerance <= 0.0F)
+    if(!cutting || this->inverse_time_mode || compensationTransform != nullptr || THEKERNEL->planner.tolerance <= 0.0F)
         return false;
     if(gcode != nullptr && gcode->mcs)
         return false;
@@ -2159,14 +2178,28 @@ bool Robot::append_line(Gcode *gcode, const float target[], float rate_mm_s, boo
 
     if(millimeters_of_travel < 0.00001F) {
         flush_smoothing();
-        if(!cutting && (gcode == nullptr || !gcode->has_letter('F')) &&
+        if (cutting && this->inverse_time_mode) {
+            float aux_dist = metric_travel;
+            if (aux_dist < 0.00001F) {
+                float aux_sos = 0.0F;
+                for (size_t i = Planner::k_metric_axes; i < n_motors; i++) {
+                    float d = target[i] - machine_position[i];
+                    aux_sos += d * d;
+                }
+                aux_dist = sqrtf(aux_sos);
+            }
+            if (aux_dist < 0.00001F) return false;
+            rate_mm_s *= aux_dist;
+        } else if(!cutting && (gcode == nullptr || !gcode->has_letter('F')) &&
            n_motors > A_AXIS && fabsf(da) >= 0.00001F) {
             rate_mm_s = actuators[A_AXIS]->get_max_rate();
         }
         return this->append_milestone(target, rate_mm_s, gcode, cutting);
     }
 
-    if (!cutting && (gcode == nullptr || !gcode->has_letter('F')) && fabsf(da) >= 0.00001F) {
+    if (cutting && this->inverse_time_mode) {
+        rate_mm_s *= metric_travel;
+    } else if (!cutting && (gcode == nullptr || !gcode->has_letter('F')) && fabsf(da) >= 0.00001F) {
         // Rapid XYZ+A: scale seek_rate from XYZ to 4D metric so A isn't throttled below its max_rate
         rate_mm_s *= metric_travel / millimeters_of_travel;
     }
@@ -2251,7 +2284,7 @@ bool Robot::append_line(Gcode *gcode, const float target[], float rate_mm_s, boo
 bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[], float radius, bool is_clockwise, bool cutting )
 {
     flush_smoothing();
-    float rate_mm_s= this->feed_rate / 60.0F;
+    float rate_mm_s = (cutting && this->inverse_time_mode ? this->inverse_feed_rate : this->feed_rate) / 60.0F;
     // catch negative or zero feed rates and return the same error as GRBL does
     if(rate_mm_s <= 0.0F) {
         gcode->error_text= (rate_mm_s == 0 ? "Undefined feed rate" : "feed rate < 0");
@@ -2294,6 +2327,16 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
     // We don't care about non-XYZ moves ( for example the extruder produces some of those )
     if( millimeters_of_travel < 0.000001F ) {
         return false;
+    }
+
+    if (cutting && this->inverse_time_mode) {
+#if MAX_ROBOT_ACTUATORS > 3
+        float da = (compensationTransform != nullptr && n_motors > A_AXIS)
+            ? (target[A_AXIS] - machine_position[A_AXIS]) : 0.0F;
+        rate_mm_s *= hypotf(millimeters_of_travel, da);
+#else
+        rate_mm_s *= millimeters_of_travel;
+#endif
     }
 
     bool moved= false;
@@ -2459,6 +2502,9 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
             arc_target[this->plane_axis_0] = center_axis0 + r_axis0;
             arc_target[this->plane_axis_1] = center_axis1 + r_axis1;
             arc_target[this->plane_axis_2] += linear_per_segment;
+            for (size_t j = A_AXIS; j < n_motors; j++) {
+                arc_target[j] = this->machine_position[j] + (target[j] - this->machine_position[j]) * ((float)i / segments);
+            }
 
             // Append this segment to the queue
             bool b= this->append_milestone(arc_target, rate_mm_s, gcode, cutting);

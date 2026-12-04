@@ -102,6 +102,10 @@ class Robot : public Module {
         uint8_t get_current_wcs() const { return current_wcs; }
         uint8_t get_plane_code() const;                                  // G17, G18 or G19
         uint8_t get_units_code() const { return inch_mode ? 20 : 21; }
+        uint8_t get_feed_mode_code() const { return inverse_time_mode ? 93 : 94; }
+        bool is_inverse_time_mode() const { return inverse_time_mode; }
+        float get_inverse_feed_rate() const { return inverse_feed_rate; }
+        void reset_feed_mode() { inverse_time_mode = false; inverse_feed_rate = 0.0F; }
         uint8_t get_distance_code() const { return absolute_mode ? 90 : 91; }
         uint8_t get_stroke_code() const { return keepout_on ? 22 : 23; }
         void set_keepout(bool on) { keepout_on= on; }
@@ -183,6 +187,7 @@ class Robot : public Module {
             bool disable_segmentation:1;
             bool inch_mode:1;                                 // true for inch mode, false for millimeter mode ( default )
             bool absolute_mode:1;                             // true for absolute mode ( default ), false for relative mode
+            bool inverse_time_mode:1;                         // true for G93 (1/min), false for G94 (mm/min)
             uint8_t plane_axis_0:2;                           // Current plane ( XY, XZ, YZ )
             uint8_t plane_axis_1:2;
             uint8_t plane_axis_2:2;
@@ -247,6 +252,7 @@ class Robot : public Module {
 
         float seek_rate;                                     // Current rate for seeking moves ( mm/min )
         float feed_rate;                                     // Current rate for feeding moves ( mm/min )
+        float inverse_feed_rate{0.0F};                       // Current F word in G93 mode ( 1/min )
         float mm_per_line_segment;                           // Set from config, changed by M665 U.
         float delta_segments_per_second;                     // Set from config, changed by M665 S.
         float default_acceleration;                          // Set from config, changed by M204 S.

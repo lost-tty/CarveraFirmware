@@ -432,6 +432,7 @@ void MachineTask::stop_motion()
     if(halted) return;
 
     THECONVEYOR.flush_queue();
+    THEROBOT.reset_feed_mode();
     ticker.release(false);
     THECONVEYOR.wait_for_idle();
     if(THEKERNEL->get_feed_hold())
@@ -486,6 +487,7 @@ void MachineTask::finish_clear()
 
     drop_all();
     THECONVEYOR.flush_queue();
+    THEROBOT.reset_feed_mode();
 
     while(THECONVEYOR.flushing()) tick();
 

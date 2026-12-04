@@ -424,6 +424,7 @@ void Player::job_ended(Program::Outcome how)
     printk("%s ran for %02lu:%02lu:%02lu\n", program.job_name(),
            secs / 3600, (secs % 3600) / 60, secs % 60);
     m1_stops = false;
+    THEROBOT.reset_feed_mode();
 }
 
 // stops whatever the machine is doing, held or not, and closes the file if one is open: a hold

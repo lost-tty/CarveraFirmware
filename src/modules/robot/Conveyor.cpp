@@ -84,6 +84,7 @@ void Conveyor::start(uint8_t n_actuators)
 
 void Conveyor::cleanup()
 {
+    THEROBOT.reset_feed_mode();
     flush_queue();
 }
 
@@ -873,6 +874,7 @@ Block *Conveyor::take_block(unsigned int i)
     Block *b= queue.item_ref(i);
     playing= b->mark;
     current_feedrate= b->top_speed(factor);
+    nominal_feedrate= b->nominal_speed;
     return b;
 }
 
