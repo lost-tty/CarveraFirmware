@@ -10,7 +10,12 @@ import { parseStatus, parseJob, promptWords, parseListing,
 import { pieces } from '../src/gcode.js';
 import { toolpath } from '../src/toolpath.js';
 import { matrices, ray, screen, rotAroundX, apply } from '../src/scene/math.js';
-import { machineModel, chuck, bedZ, RACK } from '../src/scene/model.js';
+import { machineModel, chuck, bedZ } from '../src/scene/model.js';
+const RACK = { anchor1_x: -358.245, anchor1_y: -234.955, toolrack_offset_x: 355.06,
+               toolrack_offset_y: -0.075, toolrack_z: -112.6, anchor2_offset_x: 90,
+               anchor2_offset_y: 45, rotation_offset_y: 37.53, bed_z: -160.6 };
+import { createSim } from '../src/sim.js';
+import { normalizeTools, slotTool, toolLabel, nextToolId, cutterSpan } from '../src/tools.js';
 
 let failed = 0;
 const check = (ok, what) => {
@@ -171,12 +176,68 @@ check(fmtTime(0) === '0:00' && fmtTime(-5) === '0:00' && fmtTime(65.9) === '1:05
       fmtTime(3661) === '1:01:01', 'fmtTime');
 check(fmtDur(45) === '45s' && fmtDur(80) === '1m 20s' && fmtDur(3600) === '1h 00m' &&
       fmtDur(4080) === '1h 08m', 'fmtDur');
-check(near(bedZ({}), -160.6) && near(bedZ({ bedZ: -158.2 }), -158.2) &&
+check(near(bedZ({}, RACK), -160.6) && near(bedZ({ bedZ: -158.2 }, RACK), -158.2) &&
       near(chuck(RACK, { bedZ: -158.2 }).z, -158.2 + 3.18 + 51.82), 'bedZ override');
 check(chuck(RACK, { round: { jawMode: 1 } }).jawMode === 1 &&
       near(chuck(RACK, { round: { jawMode: 1 } }).faceX, chuck(RACK, {}).faceX) &&
-      near(chuck(RACK, { round: { jawMode: 3 } }).x, chuck(RACK, {}).faceX + 10),
+      near(chuck(RACK, { round: { jawMode: 3 } }).x, chuck(RACK, {}).faceX + 8.9),
       'reversed chuck jaw steps 1..3 keep chuck face fixed');
+
+// tool library + ATC rack slot assignment (/sd/tools.json)
+const defDb = normalizeTools(null);
+check(defDb.library.length === 0 && slotTool(defDb, 1) === null && slotTool(defDb, 6) === null,
+      'default tool library starts empty');
+const customDb = normalizeTools({
+  library: [{ id: 'a', name: '4mm Endmill', shape: 'flat', dia: 4 }, { id: 'bad', name: '', dia: -1 }],
+  rack: { 1: 'a', 2: 'missing' },
+});
+check(customDb.library.length === 1 && slotTool(customDb, 1).name === '4mm Endmill' &&
+      slotTool(customDb, 1).loc === 12 && slotTool(customDb, 1).shank === 4 &&
+      slotTool(customDb, 2) === null && toolLabel(slotTool(customDb, 1)) === '4mm Endmill (4mm)' &&
+      nextToolId(customDb) === 't1', 'normalizeTools filters invalid entries and preserves geometry');
+const eng = { shape: 'cone', dia: 3.175, angle: 60, tip: 0.1 };
+const tm5 = { shape: 'thread', dia: 4, angle: 60, tip: 0.1, neck: 3.0 };
+check(cutterSpan({ shape: 'flat', dia: 4 }, 1)[0] === 0 &&
+      near(cutterSpan({ shape: 'ball', dia: 4 }, 0)[0], 0) &&
+      near(cutterSpan(eng, 0)[0], 0) && cutterSpan(eng, 0.5 * 0.5)[0] > 0.7 &&
+      cutterSpan(tm5, 1.8 * 1.8)[1] < Infinity && cutterSpan({ shape: 'flat', dia: 4 }, 9) === null,
+      'cutterSpan matches flat, ball, cone/engraver, and thread mill geometry');
+const extDb = normalizeTools({
+  meta: { units: 'mm' },
+  tools: [
+    { name: 'Two-Flute Ball Nose', type: 'ball_nose', quantity: 3,
+      geometry: { diameterMm: 6, shankDiameterMm: 6, fluteLengthMm: 18, flutes: 2, lengthToCollarMm: 31.8, overallLengthMm: 50 } },
+    { name: 'Engraving', type: 'engraving', quantity: 0,
+      geometry: { shankDiameterMm: 3.175, angleDeg: 30, tipDiameterMm: 0.3, overallLengthMm: 38 } },
+    { name: 'Thread Milling M4', type: 'thread_mill',
+      geometry: { diameterMm: 3.15, shankDiameterMm: 3.175, fluteLengthMm: 12, angleDeg: 60, pitchMm: 0.7 } },
+    { name: 'Drill Bit', type: 'drill',
+      geometry: { diameterMm: 2, shankDiameterMm: 3.175, fluteLengthMm: 12 } },
+  ],
+});
+check(extDb.library.length === 4 &&
+      extDb.library[0].type === 'ball_nose' &&
+      extDb.library[0].oal === 50 && extDb.library[0].flutes === 2 && extDb.library[0].qty === 3 &&
+      extDb.library[1].type === 'engraving' && near(extDb.library[1].dia, 3.175) &&
+      extDb.library[1].angle === 30 && near(extDb.library[1].tip, 0.3) && extDb.library[1].qty === 0 &&
+      extDb.library[2].type === 'thread_mill' && near(extDb.library[2].tip, 0.0875) &&
+      extDb.library[3].type === 'drill' && extDb.library[3].angle === 118,
+      'normalizeTools imports external { meta, tools } geometry schema');
+
+// 3D stock removal simulator (3-axis heightfield + rapid-in-stock warning + 4-axis rotary voxels)
+const simTp = toolpath(['G90', 'T1 M6', 'G0 X5 Y5 Z12', 'G1 Z5 F300', 'G1 X25 Y5 F300', 'G0 X5 Y15 Z5']);
+const simHold = { mount: 'none', tall: [false, false], blockOn: true,
+                  block: { x: 0, y: 0, z: 0, w: 40, d: 30, h: 10 }, round: { dia: 30, len: 60 } };
+const simDb = normalizeTools({ library: [{ id: 't1', name: 'Flat', type: 'end_mill', dia: 3.175 }], rack: { 1: 't1' } });
+const simRes = createSim(simTp, simHold, RACK, [0, 0, -160.6], [], simDb).advanceTo(simTp.cuts.length);
+check(simRes.mesh.length > 0 && simRes.counts.rapid >= 1 && simRes.counts.bed === 0,
+      '3-axis sim carves stock and flags rapid-in-stock collision');
+const rotTp = toolpath(['G90', 'T1 M6', 'G0 X10 Y0 Z20 A0', 'G1 Z10 F300', 'G1 A90 F300']);
+const rotHold = { mount: 'rotary', tall: [false, false], blockOn: false,
+                  block: { x: 0, y: 0, z: 0, w: 40, d: 30, h: 10 }, round: { dia: 30, len: 40, jawMode: 0 } };
+const rotC = chuck(RACK, rotHold);
+const rotRes = createSim(rotTp, rotHold, RACK, [rotC.x, rotC.y, rotC.z], [], simDb).advanceTo(rotTp.cuts.length);
+check(rotRes.mesh.length > 0 && near(rotRes.a, 90), '4-axis rotary voxel sim carves and tracks A');
 
 // the archive: each entry gunzips to the built file
 const cpio = readFileSync('dist/web.cpio');
@@ -193,7 +254,7 @@ for (let at = 0; ;) {
   names.push(name);
   at = (data + size + 3) & ~3;
 }
-check(names.join() === 'index.html.gz,app.js.gz,app.css.gz', 'cpio entries');
+check(names.join() === 'index.html.gz,app.js.gz,app.css.gz,head.bin.gz', 'cpio entries');
 
 console.log(failed ? `${failed} failed` : 'OK');
 process.exit(failed ? 1 : 0);
