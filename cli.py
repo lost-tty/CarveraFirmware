@@ -397,6 +397,8 @@ class Console:
             self.pushed = True
             self.redraw()
             return
+        if ftype not in (INFO, STATUS, LOAD_INFO, LOAD_FINISH, LOAD_ERROR):
+            return
         text = payload.decode(errors='replace').rstrip()
         ask = self.asks[0] if self.asks else None
         if ftype == INFO and ask is not None and ask.kind == 'watch' and text == 'watch on':
