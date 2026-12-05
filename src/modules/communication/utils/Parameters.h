@@ -20,6 +20,7 @@ public:
     static void add(Table &slot, const Named *rows, unsigned count, void *context);
 
     bool get(int n, float &v) const override;
+    bool has(int n) const override;
     bool set(int n, float v) override;
     bool get_named(const char *name, float &v) const override;
     bool has_named(const char *name) const override;

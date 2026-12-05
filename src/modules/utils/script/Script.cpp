@@ -717,6 +717,13 @@ const Runner::Named *Runner::find_named(const char *name, uint8_t depth) const
     return const_cast<Runner *>(this)->find_named(name, depth);
 }
 
+bool Runner::Store::has(int n) const
+{
+    if (n >= 1 && n <= (int)MAX_ARGS && !r.at_main())
+        return r.n_frames != 0 && (r.top().has_arg & (1u << (n - 1))) != 0;
+    return r.machine.has(n);
+}
+
 bool Runner::Store::get(int n, float &v) const
 {
     if (n >= 1 && n <= (int)MAX_ARGS && !r.at_main()) {

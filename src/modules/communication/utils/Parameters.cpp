@@ -27,6 +27,22 @@ static bool machine_state(int n)
     return n == 2000 || n == 3026 || n == 3027 || (n >= 5021 && n <= 5044);
 }
 
+bool Parameters::has(int n) const
+{
+    if (n >= 101 && n <= 120) return true;
+    if (n >= 501 && n <= 520) return !std::isnan(persist.user_var(n - 501));
+    switch (n) {
+        case 2000: case 3026: case 3027: case 3033:
+        case 5021: case 5022: case 5023:
+        case 5041: case 5042: case 5043:
+#if MAX_ROBOT_ACTUATORS > 3
+        case 5024: case 5044:
+#endif
+            return true;
+    }
+    return false;
+}
+
 bool Parameters::get(int n, float &v) const
 {
     if (n >= 101 && n <= 120) {

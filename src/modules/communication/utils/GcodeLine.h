@@ -38,6 +38,7 @@ class ParamStore {
 public:
     virtual ~ParamStore() {}
     virtual bool get(int n, float &v) const = 0;
+    virtual bool has(int n) const { float v; return get(n, v); }
     virtual bool set(int n, float v) = 0;
     virtual bool get_named(const char *name, float &v) const { (void)name; (void)v; return false; } // #<name>, scripts only
     virtual bool set_named(const char *name, float v, std::string &err) { (void)name; (void)v; (void)err; return false; }

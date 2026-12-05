@@ -142,21 +142,31 @@ static bool function(const char *name, const char *&p, float &out, const ParamSt
     if (strcasecmp(name, "EXISTS") == 0) {
         p++;
         skip_space(p);
-        char pname[MAX_PARAM_NAME];
-        if (*p != '#' || p[1] != '<') {
-            err = "EXISTS needs #<name>";
+        if (*p != '#') {
+            err = "EXISTS needs #<name> or #n";
             return false;
         }
         p++;
-        if (!named_param(p, pname, sizeof(pname), err))
+        bool found = false;
+        if (*p == '<') {
+            char pname[MAX_PARAM_NAME];
+            if (!named_param(p, pname, sizeof(pname), err))
+                return false;
+            found = params != nullptr && params->has_named(pname);
+        } else if (isdigit((unsigned char)*p)) {
+            int n = 0;
+            while (isdigit((unsigned char)*p)) n = n * 10 + (*p++ - '0');
+            found = params != nullptr && params->has(n);
+        } else {
+            err = "EXISTS needs #<name> or #n";
             return false;
-
+        }
         skip_space(p);
         if (*p++ != ']') {
             err = "missing ]";
             return false;
         }
-        out = params != nullptr && params->has_named(pname) ? 1 : 0;
+        out = found ? 1 : 0;
         return true;
     }
     float a;
