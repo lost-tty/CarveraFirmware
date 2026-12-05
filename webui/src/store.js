@@ -3,6 +3,7 @@
 // the console's log and history, the jog's settings, the setup, the machine's last status,
 // job and modal state (shown as stale until the machine speaks again), the programs read.
 import { useEffect, useState } from 'preact/hooks';
+import { normalizeTools } from './tools.js';
 
 const PREFIX = 'carvera.';
 const LOG_KEEP = 500;
@@ -57,6 +58,7 @@ export const S = {
   programs: load('programs', {}),
   setup: load('setup', {}),
   rack: load('rack', {}),
+  tools: normalizeTools(load('tools', null)),
   ui: {
     tab: 'jog', view: '2d',
     ...savedUi,

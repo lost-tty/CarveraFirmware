@@ -7,6 +7,7 @@ import { send } from '../api.js';
 import { parseStatus, nums, activeWcs, haltInfo } from '../parse.js';
 import { runOf, active } from '../run.js';
 import { heldTool, setup, rack, anchorCorner } from '../setup.js';
+import { slotTool, toolLabel } from '../tools.js';
 import { ask } from './dialog.js';
 import { NumInput } from './num.js';
 
@@ -163,11 +164,15 @@ export function Jog() {
                                 () => send('M491'), 'Calibrate')
                           : send('M491')) }, 'Calibrate'))),
       h('div', { class: 'atc-grid' },
-        [0, 1, 2, 3, 4, 5, 6].map(n => h('button', {
-          class: 'atc-btn' + (tool.n === n ? ' on' : ''), disabled: busy,
-          title: n === 0 ? 'Load probe (M6 T0)' : `Load tool ${n} (M6 T${n})`,
-          onClick: () => send(`M6 T${n}`),
-        }, `T${n}`))),
+        [0, 1, 2, 3, 4, 5, 6].map(n => {
+          const td = n > 0 ? slotTool(s.tools, n) : null;
+          const tip = n === 0 ? 'Load probe (M6 T0)'
+            : td ? `Load T${n} — ${toolLabel(td)} (M6 T${n})` : `Load tool ${n} (M6 T${n})`;
+          return h('button', {
+            class: 'atc-btn' + (tool.n === n ? ' on' : ''), disabled: busy,
+            title: tip, onClick: () => send(`M6 T${n}`),
+          }, `T${n}`);
+        })),
       h('div', { class: 'atc-clamp' },
         h('button', {
           class: clamp === 'clamped' ? 'on' : '',

@@ -10,6 +10,7 @@ import { fmtDur } from '../parse.js';
 import { pieces } from '../gcode.js';
 import { programLines, refusedTimes, again } from '../programs.js';
 import { toolpath } from '../toolpath.js';
+import { slotTool, toolLabel } from '../tools.js';
 import { ask } from './dialog.js';
 import { openMenu } from './menu.js';
 
@@ -32,7 +33,7 @@ function parseRange(r) {
   return { lo, hi, span: Math.abs(hi - lo) };
 }
 
-function JobInfoModal({ path, size, info, onClose }) {
+function JobInfoModal({ path, size, info, toolsDb, onClose }) {
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -64,7 +65,11 @@ function JobInfoModal({ path, size, info, onClose }) {
         h('span', { class: 'info-k' }, 'Tools'),
         h('span', { class: 'info-v info-tags' },
           info.tools && info.tools.length > 0
-            ? info.tools.map(t => h('span', { key: 't' + t, class: 'tag t' }, `T${t}`))
+            ? info.tools.map(t => {
+                const td = slotTool(toolsDb, t);
+                return h('span', { key: 't' + t, class: 'tag t',
+                                   title: td ? toolLabel(td) : '' }, `T${t}`);
+              })
             : h('span', { class: 'dim' }, 'None (current)')),
         info.rpm > 0 && h('span', { class: 'info-k' }, 'Max RPM'),
         info.rpm > 0 && h('span', { class: 'info-v' }, String(info.rpm)),
@@ -173,7 +178,7 @@ function Caller({ path, more, line }) {
 }
 
 function Program({ path, name, size, macro, args, line, read, choosable, caller, r, bps, selLine,
-                   offline, stepping, showStep, onToggleStep }) {
+                   offline, stepping, showStep, onToggleStep, toolsDb }) {
   const lines = programLines(path);
   const box = useRef(null);
   const [view, setView] = useState({ top: 0, h: 400 });
@@ -250,7 +255,7 @@ function Program({ path, name, size, macro, args, line, read, choosable, caller,
                       onClick: () => { following = !following; redraw(n => n + 1); } },
           'Follow'))),
     info && !caller && h(JobMetaBar, { info, onOpen: () => setShowInfo(true) }),
-    showInfo && info && h(JobInfoModal, { path, size, info, onClose: () => setShowInfo(false) }),
+    showInfo && info && h(JobInfoModal, { path, size, info, toolsDb, onClose: () => setShowInfo(false) }),
     argText && h('div', { class: 'pargs', title: argText }, argText),
     openStep && h('div', { class: 'step-row' + (stepping ? ' stepping' : '') },
       h('button', { disabled: !mayStep, title: 'Next line (into sub)',
@@ -281,7 +286,7 @@ export function Job() {
   const main = j.known && h(Program, {
     key: 'main', path: j.path, name: baseName(j.path), size: j.size, line: j.line, read: j.read,
     choosable: true, caller: stack.length > 0, r, bps: j.bps, selLine: s.selLine,
-    offline, stepping: j.stepping, showStep, onToggleStep: toggleStep,
+    offline, stepping: j.stepping, showStep, onToggleStep: toggleStep, toolsDb: s.tools,
   });
   let sub = null;
   if (stack.length) {

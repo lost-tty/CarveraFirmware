@@ -9,6 +9,7 @@ import { send, realtime } from '../api.js';
 import { RUN, runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
 import { programLines } from '../programs.js';
+import { slotTool, toolLabel } from '../tools.js';
 
 export function stateClass(state) {
   if (/^(Run|Home)/.test(state)) return 'green';
@@ -226,8 +227,10 @@ export function Hud() {
       }, pathMode),
       inch && h('span', { class: 'tag g', title: 'Inch mode (G20)' }, 'G20'),
       g93 && h('span', { class: 'tag g', title: 'Inverse-time feed mode (G93)' }, 'G93'),
-      tParts[0] && h('span', { class: 'tag t' },
-        `T${tParts[0]}` + (tParts[1] ? ` TLO ${(+tParts[1]).toFixed(2)}` : '')),
+      tParts[0] && h('span', {
+        class: 'tag t',
+        title: (() => { const td = slotTool(s.tools, +tParts[0]); return td ? toolLabel(td) : ''; })(),
+      }, `T${tParts[0]}` + (tParts[1] ? ` TLO ${(+tParts[1]).toFixed(2)}` : '')),
       wp && h('span', { class: 'tag', title: 'Wireless probe battery' }, `Probe ${wp}V`),
       al && h('span', {
         class: 'tag g', style: 'cursor:pointer', title: 'Auto-leveling active — open Setup',
