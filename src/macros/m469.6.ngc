@@ -1,0 +1,16 @@
+(M469.6 [R dia] [D tip] [C clearance] calibrates 4th-axis center of rotation)
+o<m469.6> sub
+  #<dia> = 50.0
+  #<tip> = #<_atc_probe_tip_diameter>
+  #<clr> = 2.0
+  o1 if [EXISTS[#<r>]]
+    #<dia> = #<r>
+  o1 endif
+  o2 if [EXISTS[#<d>]]
+    #<tip> = #<d>
+  o2 endif
+  o3 if [EXISTS[#<c>]]
+    #<clr> = #<c>
+  o3 endif
+  o<calibrate_4th> call [#<dia>] [#<tip>] [#<clr>]
+o<m469.6> endsub
