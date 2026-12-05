@@ -64,6 +64,8 @@ function dispatchEvent(type, d) {
       const line = l.replace(/\r$/, '');
       if (!line) continue;
       log(line);
+      const prb = line.match(/^\[PRB:([-.\d]+),([-.\d]+),([-.\d]+):1\]/);
+      if (prb) update(s => { s.lastProbe = { x: +prb[1], y: +prb[2], z: +prb[3], seq: (s.lastProbe ? s.lastProbe.seq : 0) + 1 }; });
       if (/^error:/i.test(line)) update(s => { s.err = line.replace(/^error:\s*/i, ''); });
     }
   } else if (type === 'diag') {
@@ -166,6 +168,10 @@ export function putFile(path, body, progress) {
 // A setting of the machine's config by its key: its value; 404 when there is no such key.
 export async function getConfig(key) {
   return (await asked(await fetch('/config/' + key), 200)).text().then(t => t.trim());
+}
+
+export async function setConfig(key, value) {
+  await asked(await fetch('/config/' + key, { method: 'PUT', body: String(value) }), 200);
 }
 
 // A file's address for the browser to save it.

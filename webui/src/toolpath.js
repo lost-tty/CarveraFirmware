@@ -210,7 +210,7 @@ export function toolpath(lines) {
                 lines: new Uint32Array(from), tools: new Int8Array(segTools),
                 aVals: hasA ? new Float32Array(segA) : null,
                 toolList, lineTime: timed && totalS > 0.5 ? lineTime : null,
-                info, lo, hi };
+                info, lo, hi, cutLo, cutHi };
   cache.set(lines, res);
   return res;
 }
