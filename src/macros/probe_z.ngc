@@ -1,0 +1,19 @@
+(fast + slow Z probe at current XY or machine #1 #2; leaves result in #<_probe_z> and [PRB:x,y,z:1])
+o<probe_z> sub
+  G21 G90 G91.1 G17
+  o100 if [EXISTS[#1] AND EXISTS[#2]]
+    o101 if [#<_active_tool> NE 0]
+      T0 M6
+    o101 endif
+    M497.5
+    G53 G0 Z#<_clearance_z>
+    G53 G0 X#1 Y#2
+  o100 else
+    M497.5
+  o100 endif
+  G38.2 Z#<_probe_mz> F#<_atc_probe_fast_rate>
+  G91 G0 Z#<_atc_probe_retract>
+  G38.2 Z[-1 - #<_atc_probe_retract>] F#<_atc_probe_slow_rate>
+  G91 G0 Z#<_atc_probe_retract>
+  G90
+o<probe_z> endsub
