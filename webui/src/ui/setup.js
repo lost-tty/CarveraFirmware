@@ -5,12 +5,14 @@
 // and the round stock's sizes are edited and then applied, so a half-typed number does not
 // move them.
 import { h } from 'preact';
-import { useEffect } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { AL_DEFAULT, S, update, useStore } from '../store.js';
 import { send } from '../api.js';
 import { parseStatus, nums } from '../parse.js';
 import { runOf, active } from '../run.js';
-import { MOUNTS, setup, setSetup, rack, anchorCorner } from '../setup.js';
+import { MOUNTS, setup, setSetup, rack, anchorCorner, saveTools, heldTool } from '../setup.js';
+import { chuck, bedZ } from '../scene/model.js';
+import { TOOL_TYPES, toolShape, toolLabel, nextToolId, normalizeTools } from '../tools.js';
 import { programLines } from '../programs.js';
 import { toolpath } from '../toolpath.js';
 import { ask } from './dialog.js';
@@ -23,46 +25,118 @@ function Num({ value, onChange, step = 0.1, disabled }) {
   return h(NumInput, { step, value, disabled, onChange });
 }
 
-function Block({ hold }) {
+function wcsOriginMm(s) {
+  const st = parseStatus(s.status || '');
+  const mRaw = nums(st.fields.MPos), wRaw = nums(st.fields.WPos);
+  if (mRaw.length < 3 || wRaw.length < 3) return null;
+  const sc = /\bG20\b/.test(s.modal || '') ? 25.4 : 1;
+  const L = heldTool().len;
+  return [
+    (mRaw[0] - wRaw[0]) * sc,
+    (mRaw[1] - wRaw[1]) * sc,
+    (mRaw[2] - wRaw[2]) * sc - L,
+  ];
+}
+
+function Block({ hold, s }) {
   const b = hold.block;
   const corner = anchorCorner(hold, rack());
-  const at = corner ? { ...b, x: corner[0], y: corner[1] } : b;
+  const offline = s.link !== 'up';
   const set = patch => setSetup({ block: { ...b, ...patch } });
+  const w = Math.abs(b.x1 - b.x0), d = Math.abs(b.y1 - b.y0), hgt = Math.abs(b.z1 - b.z0);
+  const fromJob = () => {
+    const tp = toolpath(programLines(s.job.path));
+    if (!tp || !isFinite(tp.cutLo[0])) return;
+    const z1 = +Math.max(0, tp.cutHi[2]).toFixed(1);
+    const z0 = +Math.min(tp.cutLo[2], z1 - 1).toFixed(1);
+    set({ x0: +tp.cutLo[0].toFixed(1), x1: +tp.cutHi[0].toFixed(1),
+          y0: +tp.cutLo[1].toFixed(1), y1: +tp.cutHi[1].toFixed(1), z0, z1 });
+  };
+  const zeroAnchorXY = () => {
+    if (!corner) return;
+    const inch = /\bG20\b/.test(s.modal || '');
+    const sc = inch ? 25.4 : 1, dp = inch ? 4 : 3;
+    const x0 = Math.min(b.x0, b.x1), y0 = Math.min(b.y0, b.y1);
+    const cmd = `G10 L2 P0 X${((corner[0] - x0) / sc).toFixed(dp)} Y${((corner[1] - y0) / sc).toFixed(dp)}`;
+    ask(`Zero active WCS XY so stock min corner sits at ${hold.mount}?\n${cmd}`, () => send(cmd), 'Zero XY');
+  };
   return h('section', null,
-    h('h4', null, 'Stock'),
+    h('div', { class: 'sec-hdr' },
+      h('h4', null, 'Stock (WCS)'),
+      h('div', { class: 'row' },
+        s.job.known && h('button', { title: 'Set stock WCS bounds from loaded job toolpath',
+                                     onClick: fromJob }, 'From job'),
+        corner && h('button', { disabled: offline,
+                                title: 'Zero active WCS XY so stock min corner rests against anchor (Z untouched)',
+                                onClick: zeroAnchorXY }, 'Zero XY'))),
     h('label', null, h('input', { type: 'checkbox', checked: hold.blockOn,
                                   onChange: e => setSetup({ blockOn: e.target.checked }) }),
       'Show stock'),
     h('div', { class: 'grid' },
-      h('span', null, 'Corner X Y'),
-      h(Num, { value: at.x, disabled: !!corner, onChange: x => set({ x }) }),
-      h(Num, { value: at.y, disabled: !!corner, onChange: y => set({ y }) }),
-      h('span', { class: 'dim' }, corner ? 'at ' + hold.mount : ''),
-      h('span', null, 'Size W D H'),
-      h(Num, { value: b.w, onChange: w => set({ w: Math.max(1, w) }) }),
-      h(Num, { value: b.d, onChange: d => set({ d: Math.max(1, d) }) }),
-      h(Num, { value: b.h, onChange: v => set({ h: Math.max(1, v) }) }),
-      h('span', null, 'Z offset'),
-      h(Num, { value: b.z, onChange: z => set({ z: Math.max(0, z) }) }),
-      h('button', { onClick: () => set({ z: 0 }) }, 'Flush'), h('span')));
+      h('span', null, 'X min, max'),
+      h(Num, { value: b.x0, onChange: x0 => set({ x0 }) }),
+      h(Num, { value: b.x1, onChange: x1 => set({ x1 }) }),
+      h('span', { class: 'dim' }, `${w.toFixed(1)} mm`),
+      h('span', null, 'Y min, max'),
+      h(Num, { value: b.y0, onChange: y0 => set({ y0 }) }),
+      h(Num, { value: b.y1, onChange: y1 => set({ y1 }) }),
+      h('span', { class: 'dim' }, `${d.toFixed(1)} mm`),
+      h('span', null, 'Z min, max'),
+      h(Num, { value: b.z0, onChange: z0 => set({ z0 }) }),
+      h(Num, { value: b.z1, onChange: z1 => set({ z1 }) }),
+      h('span', { class: 'dim' }, `${hgt.toFixed(1)} mm`)));
 }
 
 const JAW_MODES = ['Normal', 'Rev 1', 'Rev 2', 'Rev 3'];
 
-function Round({ hold }) {
+function Round({ hold, s }) {
   const r = hold.round;
   const jawMode = r.jawMode || 0;
+  const wcs = wcsOriginMm(s);
+  const offline = s.link !== 'up';
   const set = patch => setSetup({ round: { ...r, ...patch } });
+  const fromJob = () => {
+    const tp = toolpath(programLines(s.job.path));
+    if (!tp || !isFinite(tp.cutLo[0])) return;
+    const rad = Math.max(Math.abs(tp.cutLo[2]), Math.abs(tp.cutHi[2]), 2);
+    set({ x0: +tp.cutLo[0].toFixed(1), x1: +tp.cutHi[0].toFixed(1), dia: +(rad * 2).toFixed(1) });
+  };
+  const zeroAtChuck = () => {
+    const c = chuck(rack(), hold);
+    if (!c) return;
+    const inch = /\bG20\b/.test(s.modal || '');
+    const sc = inch ? 25.4 : 1, dp = inch ? 4 : 3;
+    const L = heldTool().len;
+    const x0 = Math.min(r.x0, r.x1);
+    const cmd = `G10 L2 P0 X${((c.x - x0) / sc).toFixed(dp)} Y${(c.y / sc).toFixed(dp)} Z${((c.z + L) / sc).toFixed(dp)}`;
+    ask(`Zero active WCS to 4th-axis chuck (X min at chuck face, YZ on axis)?\n${cmd}`, () => send(cmd), 'Zero WCS');
+  };
+  const snapToWcs = () => {
+    if (!wcs) return;
+    setSetup({ bedZ: +(wcs[2] - 55).toFixed(2) });
+  };
   return h('section', null,
-    h('h4', null, 'Rotary stock'),
+    h('div', { class: 'sec-hdr' },
+      h('h4', null, 'Rotary stock (WCS)'),
+      h('div', { class: 'row' },
+        s.job.known && h('button', { title: 'Set X bounds and diameter from loaded job toolpath',
+                                     onClick: fromJob }, 'From job'),
+        h('button', { disabled: offline,
+                      title: 'Zero active WCS to calibrated 4th-axis chuck & rotary axis',
+                      onClick: zeroAtChuck }, 'Zero chuck'))),
     h('div', { class: 'row' },
       JAW_MODES.map((lab, m) => h('label', { key: m },
         h('input', { type: 'radio', checked: jawMode === m,
                      onChange: () => set({ jawMode: m }) }), lab))),
     h('div', { class: 'grid' },
-      h('span', null, 'Dia, length'),
+      h('span', null, 'X min, max'),
+      h(Num, { value: r.x0, onChange: x0 => set({ x0 }) }),
+      h(Num, { value: r.x1, onChange: x1 => set({ x1 }) }),
+      h('span', { class: 'dim' }, `${r.len.toFixed(1)} mm`),
+      h('span', null, 'Diameter'),
       h(Num, { value: r.dia, onChange: dia => set({ dia: Math.max(1, dia) }) }),
-      h(Num, { value: r.len, onChange: len => set({ len: Math.max(1, len) }) }),
+      h('button', { disabled: !wcs, title: 'Snap virtual bedZ so rotary axis Z matches current WCS (machine unchanged)',
+                    onClick: snapToWcs }, 'Snap Z'),
       h('span')));
 }
 
