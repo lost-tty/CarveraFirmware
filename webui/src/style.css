@@ -450,6 +450,12 @@ input.fname { background: #15161a; border: 1px solid var(--orange); border-radiu
 .view-bar .bounds-pill.warn { color: var(--red); border-color: var(--red);
   background: rgba(230, 110, 92, .18); font-weight: 600; }
 .view-bar .bounds-pill.warn.on { background: rgba(230, 110, 92, .30); }
+.view-bar > button.on { background: rgba(242, 189, 77, .35); color: var(--text); }
+.sim-bar { position: absolute; left: 10px; right: 48px; bottom: 12px; z-index: 3;
+  display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px;
+  background: rgba(26, 28, 33, .92); border: 1px solid var(--grid); font: var(--fs-xs) var(--mono); }
+.sim-bar input[type=range] { flex: 1; min-width: 80px; }
+.sim-bar output { white-space: nowrap; }
 
 /* screen-projected markers (work origin & live spindle reticle) */
 .wcs-pin, .head-pin, .pick-pin { position: absolute; z-index: 2; pointer-events: none;

@@ -4,10 +4,11 @@
 import { h } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
-import { parseStatus, nums, activeWcs, parseDiag } from '../parse.js';
+import { parseStatus, nums, activeWcs, parseDiag, fmtDur } from '../parse.js';
 import { send } from '../api.js';
 import { runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
+import { createSim } from '../sim.js';
 import { slotTool, toolLabel, toolShape } from '../tools.js';
 import { programLines } from '../programs.js';
 import { machineModel, chuck, bedZ, hasRack, PLATE } from '../scene/model.js';
@@ -277,14 +278,19 @@ export function View3d() {
   const [size, setSize] = useState({ w: 400, h: 300 });
   const [hiddenTools, setHiddenTools] = useState({});
   const [followTool, setFollowTool] = useState(false);
+  const [simOn, setSimOn] = useState(false);
+  const [simPlay, setSimPlay] = useState(false);
+  const [simSpeed, setSimSpeed] = useState(1);
+  const [simState, setSimState] = useState(null);
+  const simRef = useRef(null), scrubRef = useRef({ raf: 0, tgt: 0 });
   const cam = s.ui.cam || defaultCamera();
   const setCam = c => update(st => { st.ui.cam = c; }, 'ui');
   const viewCam = mode === '2d' ? { ...cam, yaw: 0, pitch: 89.9 } : cam;
 
   const hold = setup(), at = rack(), bz = bedZ(hold, at);
-  const tool = heldTool(), a = angleA();
+  const tool = heldTool();
   const tp = toolpath(s.job.known ? programLines(s.job.path) : null);
-  useEffect(() => setHiddenTools({}), [s.job.path, s.job.size]);
+  useEffect(() => { setHiddenTools({}); setSimOn(false); setSimPlay(false); }, [s.job.path, s.job.size]);
   const st = parseStatus(s.status || '');
   const alVal = st.fields.O || '';
   useEffect(() => {
@@ -323,6 +329,42 @@ export function View3d() {
   const placed = { ...hold, block };
   const key = JSON.stringify([placed, at]);
   const parts = useMemo(() => machineModel(at, placed), [key]);
+
+  const offKey = `${offset[0].toFixed(2)},${offset[1].toFixed(2)},${offset[2].toFixed(2)}`;
+  useEffect(() => {
+    if (!simOn || !tp || !tp.cuts.length) {
+      simRef.current = null;
+      setSimState(null);
+      setSimPlay(false);
+      return;
+    }
+    const eng = createSim(tp, placed, at, offset, parts, s.tools);
+    simRef.current = eng;
+    setSimState(eng.advanceTo(eng.total));
+    setSimPlay(false);
+  }, [simOn, tp, key, offKey, s.tools]);
+
+  useEffect(() => {
+    if (!simOn || !simPlay || !simRef.current) return;
+    const eng = simRef.current;
+    const totalT = Math.max(0.1, eng.totalSec);
+    let tSec = simState ? simState.time : 0;
+    let raf = 0, last = performance.now(), lastMesh = 0;
+    const step = now => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      tSec = Math.min(totalT, tSec + dt * simSpeed);
+      const meshNow = (now - lastMesh >= 80) || tSec >= totalT;
+      if (meshNow) lastMesh = now;
+      setSimState(eng.advanceTime(tSec, meshNow));
+      if (tSec >= totalT) { setSimPlay(false); return; }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [simOn, simPlay, simSpeed, tp]);
+
+  const a = simOn && simState ? simState.a : angleA();
 
   // Save coordinate.bed_z from the slow-probe [PRB:x,y,z:1] result after o<probe_z> finishes.
   useEffect(() => {
@@ -364,19 +406,25 @@ export function View3d() {
         setSize(v => ({ ...v }));
       }
     });
-    for (const k of ['tool', 'turning', 'lvlMesh', 'bndMesh']) b[k] = r.buffer(EMPTY, true);
-    for (const k of ['mark', 'rapids', 'cuts', 'done', 'sel', 'here', 'lvlLine', 'drop', 'hover', 'bndLine'])
+    for (const k of ['tool', 'turning', 'lvlMesh', 'bndMesh', 'simMesh']) b[k] = r.buffer(EMPTY, true);
+    for (const k of ['mark', 'rapids', 'cuts', 'done', 'sel', 'here', 'lvlLine', 'drop', 'hover', 'bndLine', 'simWarn'])
       b[k] = r.buffer(EMPTY, false);
     setScene();
   }
   if (r && b.sceneKey !== key) setScene();
-  const activeSpec = tool.n > 0 ? slotTool(s.tools, tool.n) : null;
-  const hasCollar = tool.n > 0;
-  const toolKey = `${L.toFixed(2)} ${hasCollar ? 1 : 0} ` + (activeSpec
+  const activeToolN = simOn
+    ? (simState && simState.tool > 0 ? simState.tool : ((tp && tp.toolList && tp.toolList[0]) || (tool.n > 0 ? tool.n : 1)))
+    : tool.n;
+  const activeSpec = activeToolN > 0 ? slotTool(s.tools, activeToolN) : null;
+  const drawLen = simOn
+    ? (activeSpec && activeSpec.oal > 18 ? activeSpec.oal - 12 : (L > 0 ? L : 26))
+    : L;
+  const hasCollar = activeToolN > 0;
+  const toolKey = `${drawLen.toFixed(2)} ${hasCollar ? 1 : 0} ` + (activeSpec
     ? `${activeSpec.type} ${activeSpec.dia} ${activeSpec.loc} ${activeSpec.shank} ${activeSpec.angle || 0} ${activeSpec.tip || 0} ${activeSpec.neck || 0}`
     : `${tool.dia}`);
   if (r && b.toolKey !== toolKey) {
-    r.set(b.tool, toolMesh(activeSpec || { dia: tool.dia, type: 'end_mill' }, L, hasCollar));
+    r.set(b.tool, toolMesh(activeSpec || { dia: tool.dia, type: 'end_mill' }, drawLen, hasCollar));
     b.toolKey = toolKey;
   }
   const turnKey = hold.mount === 'rotary' ? `${a} ${key}` : '';
@@ -518,6 +566,21 @@ export function View3d() {
     b.bndKey = bndKey;
   }
 
+  const simMeshVer = simOn && simState ? simState.meshVer : 0;
+  if (r && (b.simMeshVer !== simMeshVer || b.simOn !== simOn)) {
+    r.set(b.simMesh, simOn && simState ? simState.mesh : EMPTY);
+    b.simMeshVer = simMeshVer;
+    b.simOn = simOn;
+  }
+  const simWarnLen = simOn && simState ? simState.warnLines.length : 0;
+  if (r && (b.simWarnLen !== simWarnLen || (!simOn && b.simWarnLen))) {
+    r.set(b.simWarn, simOn && simState ? simState.warnLines : EMPTY);
+    b.simWarnLen = simWarnLen;
+  }
+  const simNose = simOn && simState && simState.tip
+    ? [simState.tip[0], simState.tip[1], simState.tip[2] + drawLen] : null;
+  const drawNose = simOn ? simNose : nose;
+
   const mx = matrices(viewCam, size.w, size.h);
   const drawFrame = () => {
     if (!r) return;
@@ -545,11 +608,18 @@ export function View3d() {
       draws.push({ b: b.bndLine, off: offset, depth: pathDepth });
     }
     if (mode === '3d') {
-      draws.push({ b: b.stock, depth: true, depthWrite: false });
-      if (tip) draws.push({ b: b.drop, depth: true });
+      if (simOn && simState) {
+        const simMvp = simState.rotaryAxis
+          ? rotAroundX(mx.mvp, simState.rotaryAxis[0], simState.rotaryAxis[1], simState.a) : mx.mvp;
+        draws.push({ b: b.simMesh, depth: true, mvp: simMvp });
+        draws.push({ b: b.simWarn, depth: false });
+      } else {
+        draws.push({ b: b.stock, depth: true, depthWrite: false });
+      }
+      if (!simOn && tip) draws.push({ b: b.drop, depth: true });
       if (b.hoverOn) draws.push({ b: b.hover, depth: true });
     }
-    if (nose && mode === '3d') draws.push({ b: b.head, off: nose }, { b: b.tool, off: nose });
+    if (drawNose && mode === '3d') draws.push({ b: b.head, off: drawNose }, { b: b.tool, off: drawNose });
     r.frame(mx.mvp, cv.width, cv.height, draws);
   };
 
@@ -722,6 +792,14 @@ export function View3d() {
       mode === '3d' && h('button', { onClick: () => setCam({ ...cam, ...ISO }) }, 'Iso'),
       h('button', { onClick: fitSmart, title: 'Fit job or stock' }, 'Fit'),
       h('button', { onClick: fitBed, title: 'Fit machine bed' }, 'Bed'),
+      tp && tp.cuts.length > 0 && h('button', {
+        class: simOn ? 'on' : '',
+        title: 'Simulate 3D stock removal & check rapid/bed/anchor collisions',
+        onClick: () => {
+          if (!simOn && mode !== '3d') setMode('3d');
+          setSimOn(v => !v);
+        },
+      }, 'Sim'),
       hasBounds && h('button', {
         class: 'bounds-pill' + (showBounds ? ' on' : '') + (outOfBed ? ' warn' : ''),
         title: `Toggle bounds box — X ${tp.lo[0].toFixed(1)}..${tp.hi[0].toFixed(1)}  Y ${tp.lo[1].toFixed(1)}..${tp.hi[1].toFixed(1)}  Z ${tp.lo[2].toFixed(1)}..${tp.hi[2].toFixed(1)} mm`,
@@ -786,6 +864,54 @@ export function View3d() {
         known && h('div', { class: 'z-nose', style: `top:${zPct(m[2])}%` }),
         tip && tool.len > 0 && h('div', { class: 'z-tip ' + headCls, style: `top:${zPct(tip[2])}%` })),
       h('span', { class: 'z-cap' }, 'Bed')),
+
+    simOn && simState && h('div', { class: 'sim-bar' },
+      h('button', {
+        onClick: () => {
+          if (!simPlay && simState.seg >= simState.total && simRef.current) {
+            setSimState(simRef.current.advanceTo(0));
+          }
+          setSimPlay(p => !p);
+        },
+      }, simPlay ? 'Pause' : 'Play'),
+      h('button', {
+        onClick: () => { setSimPlay(false); if (simRef.current) setSimState(simRef.current.advanceTo(0)); },
+      }, '0%'),
+      h('button', {
+        onClick: () => { setSimPlay(false); if (simRef.current) setSimState(simRef.current.advanceTo(simState.total)); },
+      }, '100%'),
+      h('input', {
+        type: 'range', min: 0, max: Math.max(0.01, simState.totalSec), step: 'any', value: simState.time,
+        onInput: e => {
+          setSimPlay(false);
+          const sc = scrubRef.current;
+          sc.tgt = +e.target.value;
+          if (!sc.raf) {
+            sc.raf = requestAnimationFrame(() => {
+              sc.raf = 0;
+              if (simRef.current) setSimState(simRef.current.advanceTime(sc.tgt));
+            });
+          }
+        },
+      }),
+      h('select', {
+        title: 'Playback speed (1× = real-time feedrate)',
+        value: simSpeed,
+        onChange: e => setSimSpeed(+e.target.value),
+      }, [0.5, 1, 2, 5, 10, 25, 50, 100].map(v => h('option', { key: v, value: v }, `${v}×`))),
+      h('output', { class: 'dim' },
+        (simState.totalSec > 0
+          ? `${fmtDur(simState.time)}/${fmtDur(simState.totalSec)}`
+          : `${Math.round((simState.seg / Math.max(1, simState.total)) * 100)}%`) +
+        (simState.line ? ` L${simState.line}` : '') +
+        (simState.tool > 0 ? ` T${simState.tool}` : '')),
+      (simState.counts.rapid + simState.counts.bed + simState.counts.anchor) > 0
+        ? h('output', { class: 'red' }, [
+            simState.counts.rapid ? `${simState.counts.rapid} rapid` : '',
+            simState.counts.bed ? `${simState.counts.bed} bed` : '',
+            simState.counts.anchor ? `${simState.counts.anchor} anchor` : '',
+          ].filter(Boolean).join(' · '))
+        : h('output', { class: 'green' }, 'Clear')),
 
     !r && h('p', { class: 'dim nogl' }, 'WebGL unavailable.'));
 }
