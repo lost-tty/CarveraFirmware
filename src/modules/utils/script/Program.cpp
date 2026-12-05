@@ -500,6 +500,12 @@ bool Program::step(Step how)
     return true;
 }
 
+void Program::poll_fence()
+{
+    Guard g;
+    follow_fence();
+}
+
 void Program::follow_fence()
 {
     if(!stepper.fencing || !THECONVEYOR.fence_settled())

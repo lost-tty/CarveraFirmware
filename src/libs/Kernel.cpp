@@ -179,7 +179,7 @@ uint8_t Kernel::get_state()
         return HOLD;
     } else if (machine_task.is_jogging()) {
         return JOG;
-    } else if (program.suspended() && !program.loaded()) {
+    } else if (program.paused() && !program.loaded()) {
         return SUSPEND;
     } else if (THECONVEYOR.is_idle() && !program.running()) {
         return IDLE;

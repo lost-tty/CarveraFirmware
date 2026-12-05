@@ -229,6 +229,8 @@ void GcodeDispatch::drain_pending()
 void GcodeDispatch::service()
 {
     drain_pending();
+    program.poll_fence();
+
     if(machine_task.full())
         return;
 
@@ -240,7 +242,7 @@ void GcodeDispatch::service()
         params.clear_behind();
     }
 
-    if((rest.for_room || rest.from != 0) && (rest.for_room || !program.in_sub())) {
+    if(!program.suspended() && (rest.for_room || rest.from != 0) && (rest.for_room || !program.in_sub())) {
         if(rest.for_drain && !machine_task.idle())
             return;
 

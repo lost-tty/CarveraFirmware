@@ -64,7 +64,7 @@ unsigned long Player::calculate_elapsed_secs()
 void Player::sample_runtime()
 {
     TickType_t now = xTaskGetTickCount();
-    if (program.playing() && !program.suspended() && !THEKERNEL->get_feed_hold()
+    if (program.playing() && !program.paused() && !THEKERNEL->get_feed_hold()
         && !machine_task.is_halted()) {
         run_ticks += now - sampled_at;
     }
@@ -357,7 +357,7 @@ const char *Player::phase_name() const
     if (program.loaded())
         return "loaded";
 
-    if (program.suspended())
+    if (program.paused())
         return "pause";
 
     return THEKERNEL->get_feed_hold() ? "hold" : "run";

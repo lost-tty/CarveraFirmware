@@ -69,6 +69,8 @@ public:
     unsigned job_read() const;
 
     bool suspended() const { return pause != NONE; }
+    bool paused() const { return pause != NONE && !step_running(); }
+    void poll_fence();
     bool loaded() const { return waiting; }
     bool stepping() const { return stepper.stop_depth != 0; }
     void suspend();
