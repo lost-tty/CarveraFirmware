@@ -8,11 +8,11 @@ import { parseStatus, nums, activeWcs, parseDiag } from '../parse.js';
 import { send } from '../api.js';
 import { runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
-import { slotTool, toolShape } from '../tools.js';
+import { slotTool, toolLabel, toolShape } from '../tools.js';
 import { programLines } from '../programs.js';
-import { machineModel, chuck, bedZ, PLATE } from '../scene/model.js';
+import { machineModel, chuck, bedZ, hasRack, PLATE } from '../scene/model.js';
 import { loadHeadMesh } from '../scene/head.js';
-import { setup, setSetup, rack, blockPlaced, heldTool, angleA } from '../setup.js';
+import { setup, rack, blockPlaced, heldTool, angleA, saveBedZ, probeLength } from '../setup.js';
 import { renderer, solids, wireframe } from '../scene/gl.js';
 import { matrices, ray, screen, rotAroundX } from '../scene/math.js';
 import { openMenu } from './menu.js';
@@ -140,7 +140,9 @@ function toolMesh(spec, len, hasCollar) {
 
 function defaultCamera() {
   const r = rack();
-  return { target: [r.anchor1_x + 170, r.anchor1_y + 110, -150], ...ISO, scale: 0.6 };
+  return hasRack(r)
+    ? { target: [r.anchor1_x + 170, r.anchor1_y + 110, -150], ...ISO, scale: 0.6 }
+    : { target: [0, 0, -150], ...ISO, scale: 0.6 };
 }
 
 function hitX(r, p) {
@@ -271,7 +273,7 @@ export function View3d() {
   const mode = s.ui.view || '2d';
   const setMode = v => update(st => { st.ui.view = v; }, 'ui');
   const canvas = useRef(null), wrap = useRef(null), gl = useRef(null), bufs = useRef({});
-  const drag = useRef(null), probeSync = useRef(null);
+  const drag = useRef(null), bedProbe = useRef(null);
   const [size, setSize] = useState({ w: 400, h: 300 });
   const [hiddenTools, setHiddenTools] = useState({});
   const [followTool, setFollowTool] = useState(false);
@@ -279,11 +281,7 @@ export function View3d() {
   const setCam = c => update(st => { st.ui.cam = c; }, 'ui');
   const viewCam = mode === '2d' ? { ...cam, yaw: 0, pitch: 89.9 } : cam;
 
-  const hold = setup(), at = rack(), bz = bedZ(hold);
-  const block = blockPlaced(hold, at);
-  const placed = { ...hold, block };
-  const key = JSON.stringify([placed, at]);
-  const parts = useMemo(() => machineModel(at, placed), [key]);
+  const hold = setup(), at = rack(), bz = bedZ(hold, at);
   const tool = heldTool(), a = angleA();
   const tp = toolpath(s.job.known ? programLines(s.job.path) : null);
   useEffect(() => setHiddenTools({}), [s.job.path, s.job.size]);
@@ -310,24 +308,35 @@ export function View3d() {
   const L = tool.len;
   const nose = known ? [m[0], m[1], m[2]] : null;
   const tip = known ? [m[0], m[1], m[2] - L] : null;
-  const offset = known ? [m[0] - w[0], m[1] - w[1], m[2] - w[2] - L] : [0, 0, 0];
+  const rawOff = known ? [m[0] - w[0], m[1] - w[1], m[2] - w[2] - probeLength(at) - tool.tlo] : null;
+  const block = blockPlaced(hold, at, rawOff, known);
+  const offset = rawOff || (hold.mount === 'rotary'
+    ? (() => {
+      const c = chuck(at, hold);
+      return c ? [c.x - Math.min(hold.round.x0, hold.round.x1), c.y, c.z] : [0, 0, bz];
+    })()
+    : (block
+      ? [block.x - Math.min(hold.block.x0, hold.block.x1),
+         block.y - Math.min(hold.block.y0, hold.block.y1),
+         bz + block.z - Math.min(hold.block.z0, hold.block.z1)]
+      : [0, 0, bz]));
+  const placed = { ...hold, block };
+  const key = JSON.stringify([placed, at]);
+  const parts = useMemo(() => machineModel(at, placed), [key]);
 
+  // Save coordinate.bed_z from the slow-probe [PRB:x,y,z:1] result after o<probe_z> finishes.
   useEffect(() => {
-    const ps = probeSync.current;
-    if (!ps || !known) return;
-    if (/^(Run|Home)/.test(st.state)) { ps.sawActive = true; return; }
-    if (/^Alarm/.test(st.state)) { probeSync.current = null; return; }
-    if (st.state === 'Idle' && ps.sawActive) {
-      probeSync.current = null;
-      const dz = offset[2] - ps.expectZ;
-      if (Math.abs(dz) >= 0.05 && Math.abs(dz) <= 25) {
-        const wantBed = bz + dz;
-        const sign = dz >= 0 ? '+' : '';
-        ask(`Adjust virtual bed level by ${sign}${dz.toFixed(2)} mm to match probed ${ps.what}?`,
-            () => setSetup({ bedZ: +wantBed.toFixed(2) }), 'Adjust bed');
+    const bp = bedProbe.current;
+    if (!bp || !known) return;
+    if (/^(Run|Home)/.test(st.state)) { bp.sawActive = true; return; }
+    if (/^Alarm/.test(st.state)) { bedProbe.current = null; return; }
+    if (st.state === 'Idle' && bp.sawActive) {
+      bedProbe.current = null;
+      if (s.lastProbe && s.lastProbe.seq > bp.seq) {
+        saveBedZ(s.lastProbe.z - probeLength(at));
       }
     }
-  }, [st.state, offset[2], bz, known]);
+  }, [st.state, s.lastProbe, known]);
 
   useEffect(() => {
     gl.current = renderer(canvas.current);
@@ -601,24 +610,25 @@ export function View3d() {
     // o<z_probe> switches to G21 internally, so its args are always mm
     const probe = `o<z_probe> call [${wxMm.toFixed(3)}] [${wyMm.toFixed(3)}]`;
     const clearZ = inch ? 'G53 G0 Z[#<_clearance_z> / 25.4]' : 'G53 G0 Z#<_clearance_z>';
-    const onStock = stockTopZ != null && Math.abs(hit[2] - stockTopZ) < 0.25;
     const onBed = Math.abs(hit[2] - bz) < 0.25;
-    const armSync = () => {
-      if (onStock || onBed) {
-        probeSync.current = { expectZ: hit[2], what: onStock ? 'stock' : 'bed', sawActive: false };
-      }
+    const probeBed = () => {
+      ask(`Probe bare bed Z at MX${(hit[0] / uScale).toFixed(2)} MY${(hit[1] / uScale).toFixed(2)} and save to coordinate.bed_z?`, () => {
+        bedProbe.current = { sawActive: false, seq: s.lastProbe ? s.lastProbe.seq : 0 };
+        send(`o<probe_z> call [${hit[0].toFixed(3)}] [${hit[1].toFixed(3)}]`);
+      }, 'Probe bed Z');
     };
     const doProbe = () => {
-      const run = () => { armSync(); send(probe); };
-      if (tool.n === 0) run();
-      else ask('Probe Z with current tool?', run, 'Probe');
+      if (tool.n === 0) send(probe);
+      else ask('Probe Z with current tool?', () => send(probe), 'Probe');
     };
-    openMenu(e, [
+    const items = [
       ['Go here', true, () => { send(clearZ); send('G53 G0 ' + here); }],
       ['Set XY0 here', true, () => send('G10 L2 P0 ' + here)],
-      ['Fetch T0 & Probe Z', known, () => { armSync(); send(`M495 X${wxMm.toFixed(3)} Y${wyMm.toFixed(3)} O0 F0`); }],
+      ['Fetch T0 & Probe Z', known, () => send(`M495 X${wxMm.toFixed(3)} Y${wyMm.toFixed(3)} O0 F0`)],
       ['Probe Z here', known, doProbe],
-    ], {
+    ];
+    if (onBed) items.push(['Probe bed Z here', known, probeBed]);
+    openMenu(e, items, {
       hit,
       title: known ? `X ${(wxMm / uScale).toFixed(inch ? 3 : 2)}  Y ${(wyMm / uScale).toFixed(inch ? 3 : 2)}`
                    : `MX ${(hit[0] / uScale).toFixed(inch ? 3 : 2)}  MY ${(hit[1] / uScale).toFixed(inch ? 3 : 2)}`,
@@ -734,10 +744,12 @@ export function View3d() {
       toolList.map(t => {
         const cur = t === tool.n;
         const vis = followTool && tool.n >= 0 && toolList.includes(tool.n) ? cur : !hiddenTools[t];
+        const td = slotTool(s.tools, t);
+        const tName = td ? ` — ${toolLabel(td)}` : '';
         return h('button', {
           key: t,
           class: (vis ? 'on' : '') + (cur ? ' cur' : ''),
-          title: followTool ? `Show T${t} (exits Auto)` : `${vis ? 'Hide' : 'Show'} T${t} toolpath`,
+          title: followTool ? `Show T${t}${tName} (exits Auto)` : `${vis ? 'Hide' : 'Show'} T${t}${tName}`,
           onClick: () => {
             if (followTool) {
               setFollowTool(false);
