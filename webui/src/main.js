@@ -3,7 +3,7 @@
 import { h, render } from 'preact';
 import { useStore, update } from './store.js';
 import { connect, whenUp, send } from './api.js';
-import { askRack } from './setup.js';
+import { askRack, askTools, hasRack } from './setup.js';
 import { tick as fetchPrograms } from './programs.js';
 import { Hud } from './ui/hud.js';
 import { Jog } from './ui/jog.js';
@@ -39,11 +39,12 @@ function TabBar({ tab }) {
 function App() {
   const s = useStore();
   const tab = TABS.find(t => t.name === s.ui.tab) || TABS[0];
+  const ready = hasRack(s.rack);
   return h('div', { class: 'app' },
     h('main', { class: 'view' },
       h('div', { class: 'stage' },
-        h(View3d),
-        s.link !== 'up' && h('div', { class: 'away' },
+        ready && h(View3d),
+        (!ready || s.link !== 'up') && h('div', { class: 'away' },
           s.link === 'down' ? 'Disconnected' : 'Connecting…')),
       h(Console)),
     h('aside', { class: 'side' },
@@ -61,6 +62,7 @@ document.body.append(root);
 render(h(App), root);
 whenUp(() => {
   askRack();
+  askTools();
   send('diagnose', true);
 });
 connect();
