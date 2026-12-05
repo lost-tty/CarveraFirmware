@@ -2,7 +2,7 @@
 // archive the firmware links into flash (webserver.md): it finds `index.html.gz` for
 // `/index.html` and sends the bytes as they are, with Content-Encoding: gzip.
 import { build } from 'esbuild';
-import { mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { gzipSync } from 'zlib';
 
 const BUDGET = 64 * 1024;          // the flash the archive may take
@@ -17,8 +17,9 @@ await build({
 });
 const html = readFileSync('src/index.html', 'utf8').replace(/\n\s*/g, '');
 writeFileSync('dist/index.html', html);
+copyFileSync('src/scene/head.bin', 'dist/head.bin');
 
-const files = ['index.html', 'app.js', 'app.css'];
+const files = ['index.html', 'app.js', 'app.css', 'head.bin'];
 const entries = files.map(name => {
   const gz = gzipSync(readFileSync(`dist/${name}`), { level: 9 });
   writeFileSync(`dist/web/${name}.gz`, gz);
