@@ -373,6 +373,7 @@ void ATCHandler::register_params()
         {"_toolrack_offset_x", &config_param<&ATCConfigT::toolrack_offset_x>},
         {"_toolrack_offset_y", &config_param<&ATCConfigT::toolrack_offset_y>},
         {"_toolrack_z", &config_param<&ATCConfigT::toolrack_z>},
+        {"_bed_z", &config_param<&ATCConfigT::bed_z>},
         {"_rotation_offset_x", &config_param<&ATCConfigT::rotation_offset_x>},
         {"_rotation_offset_y", &config_param<&ATCConfigT::rotation_offset_y>},
         {"_rotation_offset_z", &config_param<&ATCConfigT::rotation_offset_z>},

@@ -37,6 +37,7 @@
     X(float, toolrack_offset_x,    "toolrack_offset_x",      356.0f) \
     X(float, toolrack_offset_y,    "toolrack_offset_y",      0.0f) \
     X(float, toolrack_z,           "toolrack_z",             -112.5f) \
+    X(float, bed_z,                "bed_z",                  -160.6f) \
     X(float, rotation_offset_x,    "rotation_offset_x",      -8.0f) \
     X(float, rotation_offset_y,    "rotation_offset_y",      37.5f) \
     X(float, rotation_offset_z,    "rotation_offset_z",      22.35f) \

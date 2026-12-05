@@ -367,6 +367,7 @@ coordinate.anchor2_offset_y 45.0		# Anchor2 Y Offset relative to anchor1
 coordinate.toolrack_offset_x 356		# Tool 6 X Offset relative to anchor1
 coordinate.toolrack_offset_y 0.0		# Tool 6 Y Offset relative to anchor1
 coordinate.toolrack_z -112.5			# ATC Z axis machine coordinates
+coordinate.bed_z -160.6				# Wasteboard surface Z machine coordinate
 
 coordinate.rotation_offset_x -8.0		# Rotation module X Offset relative to anchor1
 coordinate.rotation_offset_y 37.5		# Rotation module Y Offset relative to anchor1
