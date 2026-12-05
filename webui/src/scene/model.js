@@ -1,15 +1,12 @@
-// The machine as boxes and cylinders, in machine coordinates as the bare nose has them (a
-// point is where the nose stands when it touches it), from what the simulator measured in
-// the detailed model (sim/main/SimBoard.h): the model's origin is anchor1's inside corner,
-// 3.18 mm above the MDF bed's top, X right, Y back, Z up. Where the config puts anchor1 and
-// the rack moves them; without it, the simulator's defaults.
-
-export const RACK = { anchor1_x: -358.245, anchor1_y: -234.955, toolrack_offset_x: 355.06,
-                      toolrack_offset_y: -0.075, toolrack_z: -112.6, anchor2_offset_x: 90,
-                      anchor2_offset_y: 45 };
-
-const BED_TOP = -160.6;                 // the MDF's top as the nose's machine Z
-const ABOVE_BED = 3.18;                 // the model's Z 0 over it
+// Machine geometry in machine coordinates (bare spindle nose Z), from Carvera C1 CAD
+// (sim/main/SimBoard.h). Machine-specific coordinates (anchor1, rack, rotary, bed_z)
+// always come from the machine's config.
+const ABOVE_BED = 3.18;                 // the model's Z 0 over the bed
+const RACK_BELOW_SEAT = 44.82;          // model Z 0 below toolrack_z on the ATC frame
+const PROBE_LEN = 36.7;                 // Carvera wireless touch probe length below spindle nose
+export const hasRack = r => !!(r && Number.isFinite(r.anchor1_x) && Number.isFinite(r.anchor1_y) &&
+                               Number.isFinite(r.toolrack_z) && Number.isFinite(r.bed_z) &&
+                               Number.isFinite(r.rotation_offset_y));
 export const PLATE = { x: -15, y: -15, w: 357, d: 240, t: 18 };     // the MDF, from anchor1
 const HOLE_R = 2.75;
 const GRID = { x: 125, y: 30, n: 5, pitch: 45 };              // from the plate's corner
@@ -30,29 +27,31 @@ const RACK_PARTS = [
 // an anchor's L from its inside corner: the arm along Y, the arm along X
 const ANCHOR_ARMS = [{ x0: -15, x1: 0, y0: -15, y1: 85 }, { x0: -15, x1: 85, y0: -15, y1: 0 }];
 
-// The rotary module from the simulator's model: the chuck's axis along X, (y, z) from the
-// model's origin, and its face where a stock pushed in between the jaws starts; the body,
-// jaws, tailstock and base plate are drawn to the eye, not measured.
-const CHUCK_AXIS = [37.53, 51.82], CHUCK_SEAT = 27, CHUCK_R = 38, CHUCK_LEN = 42;
+// 4th-axis chuck & housings from fixtures.mesh (relative to anchor1_x, anchor1_y, bedZ).
+const CHUCK_Z = 51.82, CHUCK_SEAT = 27;
 
-export const bedZ = hold => (hold && Number.isFinite(hold.bedZ) ? hold.bedZ : BED_TOP);
+export const bedZ = (hold, rack) => (hold && Number.isFinite(hold.bedZ) ? hold.bedZ
+  : (rack && Number.isFinite(rack.bed_z) ? rack.bed_z : 0));
 
 // The rotary module's axis, fixed chuck face, and stock seat X in machine coordinates.
 // jawMode: 0 = normal, 1..3 = reversed jaw clamped on step 1 (deepest) .. step 3 (outer).
+// Real jaw step axial protrusions from faceX are 3.9 / 8.9 / 13.9 mm.
+const REV_STEP_X = [0, 0, 3.9, 8.9];
 export function chuck(rack, hold) {
+  if (!hasRack(rack)) return null;
   const jawMode = (hold && hold.round && hold.round.jawMode) || 0;
   const faceX = rack.anchor1_x + CHUCK_SEAT;
-  const stepX = jawMode >= 2 ? (jawMode - 1) * 5 : 0;
-  return { x: faceX + stepX, faceX, y: rack.anchor1_y + CHUCK_AXIS[0],
-           z: bedZ(hold) + ABOVE_BED + CHUCK_AXIS[1], jawMode };
+  return { x: faceX + (REV_STEP_X[jawMode] || 0), faceX, y: rack.anchor1_y + rack.rotation_offset_y,
+           z: bedZ(hold, rack) + ABOVE_BED + CHUCK_Z, jawMode };
 }
 
 // The parts: boxes {kind, min, max, colour}, cylinders standing up {kind: 'cyl', at (bottom
 // centre), r, h} or lying along X {kind: 'xcyl', at (the near end's centre), r, h}, and the
 // holes as discs on the bed. `hold` is the setup: the mount, the anchors' kinds, the block
 // and the round stock.
-export function machineModel(rack = RACK, hold = { mount: 'none' }) {
-  const bz = bedZ(hold);
+export function machineModel(rack, hold = { mount: 'none' }) {
+  if (!hasRack(rack)) return [];
+  const bz = bedZ(hold, rack);
   const ax = rack.anchor1_x, ay = rack.anchor1_y, z0 = bz + ABOVE_BED;
   const parts = [];
   const box = (x0, y0, zlo, x1, y1, zhi, colour) =>
@@ -84,25 +83,25 @@ export function machineModel(rack = RACK, hold = { mount: 'none' }) {
   if (hold.mount === 'rotary') {
     const c = chuck(rack, hold), len = hold.round ? hold.round.len : 90;
     const end = c.x + len;
-    // the base plate along the axis, the chuck's body behind its fixed face, the tailstock past
-    // the stock's end, its centre on the axis
-    box(c.faceX - CHUCK_LEN - 20, c.y - 45, bz, end + 60, c.y + 45, bz + 12, 'frame');
-    parts.push({ kind: 'xcyl', at: [c.faceX - CHUCK_LEN, c.y, c.z], r: CHUCK_R, h: CHUCK_LEN,
-                 colour: 'metal' });
-    box(c.faceX - CHUCK_LEN - 20, c.y - 30, bz + 12, c.faceX - CHUCK_LEN, c.y + 30,
-        c.z + CHUCK_R * 0.6, 'frame');
-    box(end + 15, c.y - 22, bz + 12, end + 55, c.y + 22, c.z + 18, 'frame');
-    parts.push({ kind: 'xcyl', at: [end + 5, c.y, c.z], r: 6, h: 10, colour: 'metal' });
+    // Exact CAD housing extents from CarveraC1 fixtures.mesh (base plate, harmonic drive,
+    // 48.4 mm chuck + 52 mm scroll ring, tailstock + live center).
+    box(ax - 59, ay - 15, bz, Math.max(ax + 332, end + 94), ay + 87.5, bz + 12, 'frame');
+    box(ax - 102, ay - 12.5, bz + 8.5, ax + 0.5, ay + 87.5, bz + 78.5, 'frame');
+    parts.push({ kind: 'xcyl', at: [ax - 6, c.y, c.z], r: 24.2, h: 33, colour: 'metal' });
+    parts.push({ kind: 'xcyl', at: [ax + 0.5, c.y, c.z], r: 26, h: 14, colour: 'metal' });
+    box(end + 18, ay - 12.5, bz + 8.5, end + 94, ay + 87.5, bz + 78.5, 'frame');
+    parts.push({ kind: 'xcyl', at: [end, c.y, c.z], r: 8, h: 18, colour: 'metal' });
     if (hold.round)
       parts.push({ kind: 'xcyl', at: [c.x, c.y, c.z], r: hold.round.dia / 2, h: hold.round.len,
                    colour: 'stock' });
   }
 
-  // the rack: at slot 6, from the config
+  // the rack: bolted to the frame (anchored to toolrack_z, independent of wasteboard bed_z)
   const sx = ax + rack.toolrack_offset_x, sy = ay + rack.toolrack_offset_y;
-  for (const p of RACK_PARTS) box(sx + p.x0, sy + p.y0, bz, sx + p.x1, sy + p.y1,
-                                  z0 + p.top, p.colour);
+  const rackZ0 = rack.toolrack_z - RACK_BELOW_SEAT;
+  for (const p of RACK_PARTS) box(sx + p.x0, sy + p.y0, rackZ0 - ABOVE_BED, sx + p.x1, sy + p.y1,
+                                  rackZ0 + p.top, p.colour);
   return parts;
 }
 
-export const BED_Z = BED_TOP;
+export const probeLength = () => PROBE_LEN;

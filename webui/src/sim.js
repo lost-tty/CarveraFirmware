@@ -328,7 +328,7 @@ function createRotaryField(c, round) {
 
 export function createSim(tp, hold, rackAt, offset, parts, toolsDb) {
   const rotary = hold.mount === 'rotary';
-  const bz = bedZ(hold);
+  const bz = bedZ(hold, rackAt);
   const c = rotary ? chuck(rackAt, hold) : null;
   const field = rotary ? createRotaryField(c, hold.round) : createBlockField(hold.block, bz);
   const anchors = rotary ? [] : parts.filter(p => p.kind === 'box' && p.colour === 'anchor');
