@@ -8,8 +8,10 @@ import { parseStatus, nums, activeWcs, parseDiag } from '../parse.js';
 import { send } from '../api.js';
 import { runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
+import { slotTool, toolShape } from '../tools.js';
 import { programLines } from '../programs.js';
 import { machineModel, chuck, bedZ, PLATE } from '../scene/model.js';
+import { loadHeadMesh } from '../scene/head.js';
 import { setup, setSetup, rack, blockPlaced, heldTool, angleA } from '../setup.js';
 import { renderer, solids, wireframe } from '../scene/gl.js';
 import { matrices, ray, screen, rotAroundX } from '../scene/math.js';
@@ -63,11 +65,78 @@ function crossLines(x, y, z, r, gap, c, dropFrom) {
   return new Float32Array(out);
 }
 
-// the head: spindle body over the nose and collet below it, built about the nose
-const HEAD = [
-  { kind: 'cyl', at: [0, 0, 18], r: 32, h: 120, colour: 'head' },
-  { kind: 'cyl', at: [0, 0, 0], r: 12, h: 18, colour: 'metal' },
-];
+// Revolved 3D spindle tool mesh (tip at z = -len, collet nose at z = 0) + ATC collar (Ø7.5 × 6.5 mm).
+function toolMesh(spec, len, hasCollar) {
+  if (!(len > 0)) return EMPTY;
+  const dia = (spec && spec.dia > 0) ? spec.dia : 3.175;
+  const r = Math.max(0.25, dia * 0.5);
+  const sr = Math.max(r, (spec && spec.shank > 0 ? spec.shank : dia) * 0.5);
+  const loc = Math.min(len, Math.max(0.5, (spec && spec.loc > 0) ? spec.loc : Math.max(6, dia * 3)));
+  const shape = toolShape(spec);
+  const out = [];
+  const N = 16;
+  const C_CUT = [0.78, 0.82, 0.88, 1], C_SHK = [0.46, 0.50, 0.56, 1], C_COL = [0.16, 0.72, 0.66, 1];
+
+  const revolve = (pts, col) => {
+    for (let s = 0; s < pts.length - 1; s++) {
+      const [r0, z0] = pts[s], [r1, z1] = pts[s + 1];
+      const dz = z1 - z0, dr = r1 - r0;
+      const nLen = Math.hypot(dz, dr) || 1;
+      const nr = dz / nLen, nz = -dr / nLen;
+      for (let i = 0; i < N; i++) {
+        const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2;
+        const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const p00 = [r0 * c0, r0 * s0, z0], p10 = [r0 * c1, r0 * s1, z0];
+        const p11 = [r1 * c1, r1 * s1, z1], p01 = [r1 * c0, r1 * s0, z1];
+        const n0 = [nr * c0, nr * s0, nz], n1 = [nr * c1, nr * s1, nz];
+        for (const [p, n] of [[p00, n0], [p10, n1], [p11, n1], [p00, n0], [p11, n1], [p01, n0]]) {
+          out.push(p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], col[3]);
+        }
+      }
+    }
+  };
+
+  // Cutting profile from tip (z = -len) upward to z = -len + loc
+  const cut = [[0, -len]];
+  if (shape === 'ball') {
+    const hb = Math.min(r, loc);
+    for (let k = 1; k <= 8; k++) {
+      const a = (k / 8) * Math.PI * 0.5;
+      const y = r - Math.cos(a) * r;
+      if (y <= loc) cut.push([Math.sin(a) * r, -len + y]);
+    }
+    if (loc > hb) cut.push([r, -len + loc]);
+  } else if (shape === 'cone') {
+    const tipR = Math.min(r, ((spec && spec.tip) || 0) * 0.5);
+    const half = (((spec && spec.angle) || 90) * 0.5) * Math.PI / 180;
+    const ch = (r - tipR) / Math.max(1e-3, Math.tan(half));
+    if (tipR > 0) cut.push([tipR, -len]);
+    if (ch >= loc) cut.push([tipR + loc * Math.tan(half), -len + loc]);
+    else cut.push([r, -len + ch], [r, -len + loc]);
+  } else if (shape === 'thread') {
+    const neckR = Math.min(r, ((spec && spec.neck) || dia * 0.7) * 0.5);
+    const half = (((spec && spec.angle) || 60) * 0.5) * Math.PI / 180;
+    const th = (r - neckR) * Math.tan(half), tip = (spec && spec.tip) || 0;
+    cut.push([neckR, -len], [r, -len + th], [r, -len + th + tip], [neckR, -len + 2 * th + tip]);
+    if (loc > 2 * th + tip) cut.push([neckR, -len + loc]);
+  } else {
+    cut.push([r, -len], [r, -len + loc]);
+  }
+  revolve(cut, C_CUT);
+
+  const endR = cut[cut.length - 1][0], zLoc = -len + loc;
+  if (zLoc < 0) {
+    const zSh = Math.min(0, zLoc + Math.abs(sr - endR));
+    revolve([[endR, zLoc], [sr, zSh], [sr, 0]], C_SHK);
+  }
+  if (hasCollar && len > 7) {
+    const cr = 3.75; // 7.5 mm diameter, 6.5 mm height seated at collet nose
+    revolve([[sr, -6.5], [cr, -6.5], [cr, 0], [sr, 0]], C_COL);
+  }
+  return new Float32Array(out);
+}
+
+// Carvera C1 head mesh (Spindle + Laser module) decoded from CarveraC1_Simplified.step.
 
 function defaultCamera() {
   const r = rack();
@@ -279,45 +348,77 @@ export function View3d() {
     b.scene = r.buffer(EMPTY, true);
     b.stock = r.buffer(EMPTY, true);
     b.wire = r.buffer(EMPTY, false);
-    b.head = r.buffer(solids(HEAD), true);
+    b.head = r.buffer(EMPTY, true);
+    loadHeadMesh(data => {
+      if (gl.current && bufs.current.head) {
+        gl.current.set(bufs.current.head, data);
+        setSize(v => ({ ...v }));
+      }
+    });
     for (const k of ['tool', 'turning', 'lvlMesh', 'bndMesh']) b[k] = r.buffer(EMPTY, true);
     for (const k of ['mark', 'rapids', 'cuts', 'done', 'sel', 'here', 'lvlLine', 'drop', 'hover', 'bndLine'])
       b[k] = r.buffer(EMPTY, false);
     setScene();
   }
   if (r && b.sceneKey !== key) setScene();
-  const toolKey = `${tool.len} ${tool.dia}`;
+  const activeSpec = tool.n > 0 ? slotTool(s.tools, tool.n) : null;
+  const hasCollar = tool.n > 0;
+  const toolKey = `${L.toFixed(2)} ${hasCollar ? 1 : 0} ` + (activeSpec
+    ? `${activeSpec.type} ${activeSpec.dia} ${activeSpec.loc} ${activeSpec.shank} ${activeSpec.angle || 0} ${activeSpec.tip || 0} ${activeSpec.neck || 0}`
+    : `${tool.dia}`);
   if (r && b.toolKey !== toolKey) {
-    r.set(b.tool, tool.len > 0 ? solids([{ kind: 'cyl', at: [0, 0, -tool.len],
-                                           r: Math.max(0.5, tool.dia / 2), h: tool.len,
-                                           colour: 'tool' }]) : new Float32Array(0));
+    r.set(b.tool, toolMesh(activeSpec || { dia: tool.dia, type: 'end_mill' }, L, hasCollar));
     b.toolKey = toolKey;
   }
   const turnKey = hold.mount === 'rotary' ? `${a} ${key}` : '';
   if (r && b.turnKey !== turnKey) {
-    const jaws = [], mark = [];
+    const jawFloats = [], mark = [];
     if (hold.mount === 'rotary') {
       const c = chuck(at, hold), sr = hold.round.dia / 2;
-      // 3-step jaws in front of the fixed chuck face (x >= c.faceX):
-      // Normal (0): tall nose inside [18, 12, 6]; Reversed (1..3): flipped [6, 12, 18]
-      // shifted radially so selected step clamps stock at radius sr.
+      // Exact Carvera 4-jaw stepped chuck geometry from fixtures.mesh (10.4 mm wide,
+      // radial tiers 10.2 / 7.7 / 7.5 mm, axial heights 13.9 / 8.9 / 3.9 mm from faceX).
       const rev = c.jawMode > 0;
-      const hs = rev ? [6, 12, 18] : [18, 12, 6];
-      const baseR = Math.max(3, sr - (c.jawMode >= 2 ? (c.jawMode - 1) * 5 : 0));
-      for (let k = 0; k < 3; k++) {
-        const ang = (90 + a + k * 120) * Math.PI / 180;
+      const hs = rev ? [3.9, 8.9, 13.9] : [13.9, 8.9, 3.9];
+      const stepW = rev ? [7.5, 7.7, 10.2] : [10.2, 7.7, 7.5];
+      const rOff = c.jawMode === 2 ? stepW[0] : c.jawMode === 3 ? stepW[0] + stepW[1] : 0;
+      const baseR = Math.max(2, sr - rOff);
+      const hw = 5.1, hwTip = 2.4; // 10.2 mm jaw width tapering to 4.8 mm wedge nose
+      const col = [0.62, 0.65, 0.70, 1];
+      const putTrap = (x0, x1, r0, r1, w0, w1, ca, sa) => {
+        // Local (x, radial r, tangential t) -> world (x, c.y + r*ca - t*sa, c.z + r*sa + t*ca)
+        const W = (x, rr, tt) => [x, c.y + rr * ca - tt * sa, c.z + rr * sa + tt * ca];
+        const quad = (p0, p1, p2, p3, nx, nr, nt) => {
+          const ny = nr * ca - nt * sa, nz = nr * sa + nt * ca;
+          for (const v of [p0, p1, p2, p0, p2, p3]) {
+            jawFloats.push(v[0], v[1], v[2], nx, ny, nz, col[0], col[1], col[2], col[3]);
+          }
+        };
+        const a0 = W(x0, r0, -w0), a1 = W(x0, r1, -w1), a2 = W(x0, r1, w1), a3 = W(x0, r0, w0);
+        const b0 = W(x1, r0, -w0), b1 = W(x1, r1, -w1), b2 = W(x1, r1, w1), b3 = W(x1, r0, w0);
+        const dr = r1 - r0, dw = w1 - w0, sl = Math.hypot(dr, dw) || 1;
+        quad(b0, b1, b2, b3, 1, 0, 0);               // +X front face
+        quad(a0, a3, a2, a1, -1, 0, 0);              // -X back face
+        quad(a1, a2, b2, b1, 0, 1, 0);               // +R outer face
+        quad(a0, b0, b3, a3, 0, -1, 0);              // -R inner gripping face
+        quad(a2, a3, b3, b2, 0, -dw / sl, dr / sl);  // +T tapered side
+        quad(a0, a1, b1, b0, 0, -dw / sl, -dr / sl); // -T tapered side
+      };
+      for (let k = 0; k < 4; k++) {
+        const ang = (a + k * 90) * Math.PI / 180;
         const ca = Math.cos(ang), sa = Math.sin(ang);
+        let rr = baseR;
         for (let s = 0; s < 3; s++) {
-          const rr = baseR + 3 + s * 5;
-          jaws.push({ kind: 'xcyl', at: [c.faceX, c.y + rr * ca, c.z + rr * sa],
-                      r: 3, h: hs[s], colour: 'anchor' });
+          const w0 = !rev && s === 0 ? hwTip : hw;
+          const w1 = rev && s === 2 ? hwTip : hw;
+          putTrap(c.faceX, c.faceX + hs[s], rr, rr + stepW[s], w0, w1, ca, sa);
+          rr += stepW[s];
         }
       }
       const ang = (90 + a) * Math.PI / 180;
       const y = c.y + sr * 1.01 * Math.cos(ang), z = c.z + sr * 1.01 * Math.sin(ang);
       mark.push(c.x, y, z, 0.9, 0.43, 0.36, 1, c.x + hold.round.len, y, z, 0.9, 0.43, 0.36, 1);
     }
-    r.set(b.turning, solids(jaws));
+    r.set(b.turning, new Float32Array(jawFloats));
     r.set(b.mark, new Float32Array(mark));
     b.turnKey = turnKey;
   }
