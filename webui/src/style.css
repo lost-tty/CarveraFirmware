@@ -432,7 +432,7 @@ input.fname { background: #15161a; border: 1px solid var(--orange); border-radiu
 .view-bar > * { pointer-events: auto; }
 .view-aux { margin-left: auto; }
 .tool-bar { position: absolute; left: 8px; top: 44px; z-index: 2; display: flex;
-  flex-direction: column; gap: 3px; }
+  flex-direction: column; align-items: flex-start; gap: 3px; }
 .tool-bar button { padding: 2px 6px; min-width: 34px; font: var(--fs-xs) var(--mono);
   background: rgba(31, 34, 41, .84); color: var(--dim); border: 1px solid #30343e; }
 .tool-bar button.on { color: var(--text); background: rgba(45, 52, 66, .92); border-color: #465066; }
@@ -442,14 +442,14 @@ input.fname { background: #15161a; border: 1px solid var(--orange); border-radiu
 .view-seg button { padding: 2px 9px; font-size: var(--fs-sm); background: none; }
 .view-seg button.on { background: rgba(242, 189, 77, .4); }
 .view-bar > button { background: rgba(46, 48, 56, .85); font-size: var(--fs-sm); padding: 3px 9px; }
-.view-bar .bounds-pill { font: var(--fs-sm) var(--mono); color: var(--blue);
+.bounds-pill { font: var(--fs-sm) var(--mono); color: var(--blue);
   background: rgba(26, 28, 33, .82); border: 1px solid var(--grid); border-radius: 4px;
   padding: 2px 7px; }
-.view-bar .bounds-pill:hover { border-color: var(--blue); background: rgba(92, 148, 230, .14); }
-.view-bar .bounds-pill.on { border-color: var(--blue); background: rgba(92, 148, 230, .24); }
-.view-bar .bounds-pill.warn { color: var(--red); border-color: var(--red);
+.bounds-pill:hover { border-color: var(--blue); background: rgba(92, 148, 230, .14); }
+.bounds-pill.on { border-color: var(--blue); background: rgba(92, 148, 230, .24); }
+.bounds-pill.warn { color: var(--red); border-color: var(--red);
   background: rgba(230, 110, 92, .18); font-weight: 600; }
-.view-bar .bounds-pill.warn.on { background: rgba(230, 110, 92, .30); }
+.bounds-pill.warn.on { background: rgba(230, 110, 92, .30); }
 .view-bar > button.on { background: rgba(242, 189, 77, .35); color: var(--text); }
 .sim-bar { position: absolute; left: 10px; right: 48px; bottom: 12px; z-index: 3;
   display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px;

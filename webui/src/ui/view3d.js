@@ -813,13 +813,13 @@ export function View3d() {
                                onClick: () => toggleAux(onCmd, offCmd, on) }, lab);
         }))),
 
-    multiTool && h('div', { class: 'tool-bar' },
-      h('button', {
+    (multiTool || (simOn && simState && (simState.counts.rapid + simState.counts.bed + simState.counts.anchor) > 0)) && h('div', { class: 'tool-bar' },
+      multiTool && h('button', {
         class: followTool ? 'on' : '',
         title: 'Auto-follow active tool (show only current tool path)',
         onClick: () => setFollowTool(v => !v),
       }, 'Auto'),
-      toolList.map(t => {
+      multiTool && toolList.map(t => {
         const cur = t === tool.n;
         const vis = followTool && tool.n >= 0 && toolList.includes(tool.n) ? cur : !hiddenTools[t];
         const td = slotTool(s.tools, t);
@@ -841,7 +841,16 @@ export function View3d() {
             }
           },
         }, `T${t}`);
-      })),
+      }),
+      simOn && simState && simState.counts.rapid > 0 && h('span', {
+        class: 'bounds-pill warn', title: `${simState.counts.rapid} rapid moves intersect stock`,
+      }, 'Rapid in stock'),
+      simOn && simState && simState.counts.bed > 0 && h('span', {
+        class: 'bounds-pill warn', title: `${simState.counts.bed} moves below bed Z`,
+      }, 'Bed gouge'),
+      simOn && simState && simState.counts.anchor > 0 && h('span', {
+        class: 'bounds-pill warn', title: `${simState.counts.anchor} moves intersect anchor`,
+      }, 'Anchor hit')),
 
     wcsAt && h('div', { class: 'wcs-pin', style: `left:${wcsAt[0].toFixed(1)}px;top:${wcsAt[1].toFixed(1)}px` },
       h('span', { class: 'wcs-cross', style: wcsTf }),
@@ -874,12 +883,6 @@ export function View3d() {
           setSimPlay(p => !p);
         },
       }, simPlay ? 'Pause' : 'Play'),
-      h('button', {
-        onClick: () => { setSimPlay(false); if (simRef.current) setSimState(simRef.current.advanceTo(0)); },
-      }, '0%'),
-      h('button', {
-        onClick: () => { setSimPlay(false); if (simRef.current) setSimState(simRef.current.advanceTo(simState.total)); },
-      }, '100%'),
       h('input', {
         type: 'range', min: 0, max: Math.max(0.01, simState.totalSec), step: 'any', value: simState.time,
         onInput: e => {
@@ -899,19 +902,12 @@ export function View3d() {
         value: simSpeed,
         onChange: e => setSimSpeed(+e.target.value),
       }, [0.5, 1, 2, 5, 10, 25, 50, 100].map(v => h('option', { key: v, value: v }, `${v}×`))),
-      h('output', { class: 'dim' },
-        (simState.totalSec > 0
-          ? `${fmtDur(simState.time)}/${fmtDur(simState.totalSec)}`
-          : `${Math.round((simState.seg / Math.max(1, simState.total)) * 100)}%`) +
-        (simState.line ? ` L${simState.line}` : '') +
-        (simState.tool > 0 ? ` T${simState.tool}` : '')),
-      (simState.counts.rapid + simState.counts.bed + simState.counts.anchor) > 0
-        ? h('output', { class: 'red' }, [
-            simState.counts.rapid ? `${simState.counts.rapid} rapid` : '',
-            simState.counts.bed ? `${simState.counts.bed} bed` : '',
-            simState.counts.anchor ? `${simState.counts.anchor} anchor` : '',
-          ].filter(Boolean).join(' · '))
-        : h('output', { class: 'green' }, 'Clear')),
+      h('output', {
+        class: 'dim',
+        title: [simState.line && `Line ${simState.line}`, simState.tool > 0 && `T${simState.tool}`].filter(Boolean).join(', '),
+      }, simState.totalSec > 0
+        ? `${fmtDur(simState.time)} / ${fmtDur(simState.totalSec)}`
+        : `${Math.round((simState.seg / Math.max(1, simState.total)) * 100)}%`)),
 
     !r && h('p', { class: 'dim nogl' }, 'WebGL unavailable.'));
 }
