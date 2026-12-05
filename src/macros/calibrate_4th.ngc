@@ -34,13 +34,14 @@ o<calibrate_4th> sub
 
   #<y_clr> = [[#<dia> + #<tip>] / 2.0 + #<clr>]
   #<z_clr> = [#<dia> / 2.0 + #<clr>]
-  #<z_ctr> = [[-#<tip> + 0.131] / 2.0]
 
   G21 G90 G91.1 G17
   M497.5
 
   (initial Z touch on top of reference cylinder)
-  G91 G38.2 Z[-2.0 * #<clr>] F#<_atc_probe_slow_rate>
+  G91 G38.2 Z-30.0 F#<_atc_probe_fast_rate>
+  G91 G0 Z#<_atc_probe_retract>
+  G91 G38.2 Z[-1.0 - #<_atc_probe_retract>] F#<_atc_probe_slow_rate>
   #<z_cor> = [#<_probe_z> - #<dia> / 2.0]
   G91 G0 Z1.0
   G90
@@ -50,28 +51,23 @@ o<calibrate_4th> sub
 
   (two convergence passes: Y front @ A+90, Y back @ A-90, Z top @ A0)
   o100 repeat [2]
-    #<y_front> = [#<y_cor> - #<y_clr>]
-    #<y_back> = [#<y_cor> + #<y_clr>]
-    #<z_probe_y> = [#<z_cor> + #<z_ctr>]
-    #<z_safe> = [#<z_cor> + #<z_clr>]
-
-    G53 G90 G0 Z#<z_safe>
-    G53 G90 G0 Y#<y_front> A[#<start_a> + 90.0]
-    G53 G90 G0 Z#<z_probe_y>
+    G53 G90 G0 Z[#<z_cor> + #<z_clr>]
+    G53 G90 G0 Y[#<y_cor> - #<y_clr>] A[#<start_a> + 90.0]
+    G53 G90 G0 Z[#<z_cor> + [-#<tip> + 0.131] / 2.0]
     G91 G38.2 Y[2.0 * #<clr>] F#<_atc_probe_slow_rate>
     #<y1> = [#<_probe_y> + #<tip> / 2.0]
     G91 G0 Y[-#<clr>]
 
-    G53 G90 G0 Z#<z_safe>
-    G53 G90 G0 Y#<y_back> A[#<start_a> - 90.0]
-    G53 G90 G0 Z#<z_probe_y>
+    G53 G90 G0 Z[#<z_cor> + #<z_clr>]
+    G53 G90 G0 Y[#<y_cor> + #<y_clr>] A[#<start_a> - 90.0]
+    G53 G90 G0 Z[#<z_cor> + [-#<tip> + 0.131] / 2.0]
     G91 G38.2 Y[-2.0 * #<clr>] F#<_atc_probe_slow_rate>
     #<y2> = [#<_probe_y> - #<tip> / 2.0]
     G91 G0 Y#<clr>
 
     #<y_cor> = [[#<y1> + #<y2>] / 2.0]
 
-    G53 G90 G0 Z#<z_safe>
+    G53 G90 G0 Z[#<z_cor> + #<z_clr>]
     G53 G90 G0 Y#<y_cor> A#<start_a>
     G91 G38.2 Z[-2.0 * #<clr>] F#<_atc_probe_slow_rate>
     #<z_cor> = [#<_probe_z> - [#<y2> - #<y1>] / 2.0]
@@ -80,12 +76,11 @@ o<calibrate_4th> sub
 
   (probe 4th-axis module reference surface so probe TLO cancels out)
   o<probe_z> call [#<_anchor1_x> + #<_rotation_offset_x> - 3.0] [#<y_cor>]
-  #<z_ref> = #<_probe_z>
   G53 G90 G0 Z#<_clearance_z>
 
   #<rot_y> = [#<y_cor> - #<_anchor1_y>]
-  #<rot_z> = [#<z_ref> - #<z_cor>]
-  (DEBUG, 4th CoR MCS Y=#<y_cor> Z=#<z_cor> refZ=#<z_ref>)
-  (DEBUG, config-set sd coordinate.rotation_offset_y #<rot_y>)
-  (DEBUG, config-set sd coordinate.rotation_offset_z #<rot_z>)
+  #<rot_z> = [#<_probe_z> - #<z_cor>]
+  (DEBUG, 4th CoR MCS Y=#<y_cor> Z=#<z_cor> refZ=#<_probe_z>)
+  (DEBUG, config set coordinate.rotation_offset_y #<rot_y>)
+  (DEBUG, config set coordinate.rotation_offset_z #<rot_z>)
 o<calibrate_4th> endsub
