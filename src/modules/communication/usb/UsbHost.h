@@ -22,7 +22,7 @@ class UsbHost : public Module {
         static void run(void *self);
 
         static const uint32_t k_poll_ms = 50;
-        static const uint16_t k_stack_words = 512;
+        static const uint16_t k_stack_words = 288;
         StackType_t stack[k_stack_words];
         StaticTask_t task;
         TaskHandle_t handle{nullptr};

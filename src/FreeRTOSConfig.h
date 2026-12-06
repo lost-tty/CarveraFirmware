@@ -12,7 +12,7 @@
 #define configUSE_COUNTING_SEMAPHORES   1
 #define configTASK_NOTIFICATION_ARRAY_ENTRIES 3   // 0: the second tick, 1: a block finished,
                                                   // 2: SD DMA
-#define configTIMER_TASK_STACK_DEPTH    192
+#define configTIMER_TASK_STACK_DEPTH    128
 #define configTIMER_QUEUE_LENGTH        16
 #define configCPU_CLOCK_HZ              ( ( unsigned long ) SystemCoreClock )
 #define configTICK_RATE_HZ              ( ( portTickType ) 1000 )
