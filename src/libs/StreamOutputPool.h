@@ -8,21 +8,23 @@
 #ifndef STREAMOUTPUTPOOL_H
 #define STREAMOUTPUTPOOL_H
 
-#include <set>
+#include <cstdint>
 
 #include "libs/StreamOutput.h"
 
 class StreamOutputPool : public StreamOutput {
 
 public:
+    static const uint8_t MAX_STREAMS = 8;
+
     int puts(const char* s, int size)
     {
         int r = 0;
         StreamOutput::console_lock();
         StreamOutput::lock_broadcast();
-        for(std::set<StreamOutput*>::iterator i = this->streams.begin(); i != this->streams.end(); i++)
+        for (uint8_t i = 0; i < count; i++)
         {
-            int k = (*i)->puts(s, size);
+            int k = streams[i]->puts(s, size);
             if (k > r)
                 r = k;
         }
@@ -35,9 +37,9 @@ public:
     {
         StreamOutput::console_lock();
         StreamOutput::lock_broadcast();
-        for(std::set<StreamOutput*>::iterator i = this->streams.begin(); i != this->streams.end(); i++)
+        for (uint8_t i = 0; i < count; i++)
         {
-            (*i)->send(type, payload, len);
+            streams[i]->send(type, payload, len);
         }
         StreamOutput::unlock_broadcast();
         StreamOutput::console_unlock();
@@ -47,19 +49,32 @@ public:
     void append_stream(StreamOutput* stream)
     {
         StreamOutput::lock_broadcast();
-        this->streams.insert(stream);
+        for (uint8_t i = 0; i < count; i++) {
+            if (streams[i] == stream) {
+                StreamOutput::unlock_broadcast();
+                return;
+            }
+        }
+        if (count < MAX_STREAMS)
+            streams[count++] = stream;
         StreamOutput::unlock_broadcast();
     }
 
     void remove_stream(StreamOutput* stream)
     {
         StreamOutput::lock_broadcast();
-        this->streams.erase(stream);
+        for (uint8_t i = 0; i < count; i++) {
+            if (streams[i] == stream) {
+                streams[i] = streams[--count];
+                break;
+            }
+        }
         StreamOutput::unlock_broadcast();
     }
 
 private:
-    std::set<StreamOutput*> streams;
+    StreamOutput* streams[MAX_STREAMS]{};
+    uint8_t count = 0;
 };
 
 #endif
