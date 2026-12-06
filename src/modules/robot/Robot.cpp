@@ -1962,7 +1962,7 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
 // Used to plan a single move used by things like endstops when homing, zprobe, extruder firmware retracts etc.
 bool Robot::delta_move(const float *delta, float rate_mm_s, uint8_t naxis)
 {
-    if(machine_task.is_halted()) return false;
+    if(machine_task.interrupted()) return false;
     flush_smoothing();
 
     // catch negative or zero feed rates
@@ -2004,20 +2004,20 @@ bool Robot::delta_move(const float *delta, float rate_mm_s, uint8_t naxis)
 // plan the move and return once the machine stands still, so the caller can read or switch hardware
 bool Robot::delta_move_watch(const float *delta, float rate_mm_s, uint8_t naxis, Watch &w)
 {
-    THECONVEYOR.wait_for_idle();   // the watch must not see a block queued before it
+    if(!THECONVEYOR.wait_for_idle()) return false;   // the watch must not see a block queued before it
     w.arm();
     THEKERNEL->step_ticker.set_watch(&w);
     bool ok= delta_move(delta, rate_mm_s, naxis);
     if(ok) THECONVEYOR.wait_for_idle();
     THEKERNEL->step_ticker.set_watch(nullptr);
-    return ok && !machine_task.is_halted();
+    return ok && !machine_task.interrupted();
 }
 
 bool Robot::delta_move_sync(const float *delta, float rate_mm_s, uint8_t naxis)
 {
     if(!delta_move(delta, rate_mm_s, naxis)) return false;
     THECONVEYOR.wait_for_idle();
-    return !machine_task.is_halted();
+    return !machine_task.interrupted();
 }
 
 // refuse a target outside the soft limits of a homed axis
@@ -2260,7 +2260,7 @@ bool Robot::append_line(Gcode *gcode, const float target[], float rate_mm_s, boo
         // segment 0 is already done - it's the end point of the previous move so we start at segment 1
         // We always add another point after this loop so we stop at segments-1, ie i < segments
         for (int i = 1; i < segments; i++) {
-            if(machine_task.is_halted()) return false; // don't queue any more segments
+            if(machine_task.interrupted()) return false; // don't queue any more segments
             for (int j = 0; j < n_motors; j++)
                 segment_end[j] += segment_delta[j];
 
@@ -2404,7 +2404,7 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
         memcpy(from, machine_position, sizeof(from));
         cut.start(theta0, angular_travel, phi, eps);
         while(cut.next(a, b, axis, final)) {
-            if(machine_task.is_halted())
+            if(machine_task.interrupted())
                 return false;
 
             span_of(a, b, axis, final, from, to, end, span);
@@ -2480,7 +2480,7 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
         arc_target[this->plane_axis_2] = this->machine_position[this->plane_axis_2];
 
         for (i = 1; i < segments; i++) { // Increment (segments-1)
-            if(machine_task.is_halted()) return false; // don't queue any more segments
+            if(machine_task.interrupted()) return false; // don't queue any more segments
 
             if (count < cfg.arc_correction ) {
                 // Apply vector rotation matrix

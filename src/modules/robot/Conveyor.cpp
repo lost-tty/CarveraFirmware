@@ -796,7 +796,7 @@ void Conveyor::executed_unless_overtaken(uint32_t block, uint32_t mark)
 
 bool Conveyor::is_idle() const
 {
-    if(THEROBOT.smoothing_pending() || THEROBOT.smoothing_busy())
+    if(flush || THEROBOT.smoothing_pending() || THEROBOT.smoothing_busy())
         return false;
 
     if(queue.is_empty()) {
@@ -809,8 +809,9 @@ bool Conveyor::is_idle() const
 // Wait for the queue to be empty and for all the jobs to finish in step ticker
 bool Conveyor::wait_for_idle(bool wait_for_motors)
 {
+    if(machine_task.interrupted()) return false;
     // draining from inside an action would undo its place in the path
-    if(in_actions == xTaskGetCurrentTaskHandle()) return !machine_task.is_halted();
+    if(in_actions == xTaskGetCurrentTaskHandle()) return true;
 
     THEROBOT.flush_smoothing();
     bool halted= false;

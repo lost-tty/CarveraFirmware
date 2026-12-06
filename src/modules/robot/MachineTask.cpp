@@ -435,7 +435,7 @@ void MachineTask::stop_motion()
     THECONVEYOR.flush_queue();
     THEROBOT.reset_feed_mode();
     ticker.release(false);
-    THECONVEYOR.wait_for_idle();
+    while(!halted && THECONVEYOR.flushing()) tick();
     if(THEKERNEL->get_feed_hold())
         set_hold(false);
 }

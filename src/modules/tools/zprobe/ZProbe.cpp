@@ -161,6 +161,7 @@ bool ZProbe::run_probe_return(float& mm, float feedrate, float max_dist, bool re
     float save_z_pos= THEROBOT.get_axis_position(Z_AXIS);
 
     bool ok= run_probe(mm, feedrate, max_dist, reverse);
+    if(machine_task.interrupted()) return false;
 
     // move probe back to where it was
     float fr;
@@ -207,7 +208,7 @@ void ZProbe::on_gcode_received(Gcode *argument)
         }
 
         // first wait for all moves to finish
-        THECONVEYOR.wait_for_idle();
+        if(!THECONVEYOR.wait_for_idle()) return;
 
         if(this->probe_pin.get()) {
             printk("ZProbe triggered before move, aborting command.\n");
@@ -231,7 +232,7 @@ void ZProbe::on_gcode_received(Gcode *argument)
 
                 if(set_z) THEROBOT.set_wcs_position(Z_AXIS, THEROBOT.to_millimeters(gcode->get_value('Z')));
 
-            } else {
+            } else if(!machine_task.interrupted()) {
                 printk("ZProbe not triggered\n");
             }
 
@@ -329,7 +330,7 @@ void ZProbe::probe_XYZ(Gcode *gcode)
     float rate = (gcode->has_letter('F')) ? gcode->get_value('F')/60 : this->slow_feedrate;
 
     // first wait for all moves to finish
-    THECONVEYOR.wait_for_idle();
+    if(!THECONVEYOR.wait_for_idle()) return;
 
     if(this->probe_pin.get() != invert_probe) {
         printk("Error:ZProbe triggered before move, aborting command.\n");
@@ -345,7 +346,7 @@ void ZProbe::probe_XYZ(Gcode *gcode)
 
     float delta[3]= {x, y, z};
     if(!THEROBOT.delta_move_watch(delta, rate, 3, probe_watch)) {
-        if(!machine_task.is_halted()) {
+        if(!machine_task.interrupted()) {
             printk("ERROR: Move too small,  %1.3f, %1.3f, %1.3f\n", x, y, z);
             machine_task.halt(PROBE_FAIL, "probe failed");
         }
@@ -388,7 +389,7 @@ void ZProbe::calibrate_Z(Gcode *gcode)
     float rate = (gcode->has_letter('F')) ? gcode->get_value('F') / 60 : this->slow_feedrate;
 
     // first wait for all moves to finish
-    THECONVEYOR.wait_for_idle();
+    if(!THECONVEYOR.wait_for_idle()) return;
 
     if (this->calibrate_pin.get()) {
         printk("error: ZCalibrate triggered before move, aborting command.\n");
@@ -409,7 +410,7 @@ void ZProbe::calibrate_Z(Gcode *gcode)
 
     float delta[3]= {0, 0, z};
     if(!THEROBOT.delta_move_watch(delta, rate, 3, probe_watch)) {
-        if(!machine_task.is_halted()) {
+        if(!machine_task.interrupted()) {
             printk("ERROR: Move too small,  %1.3f\n", z);
             machine_task.halt(PROBE_FAIL, "probe failed");
         }

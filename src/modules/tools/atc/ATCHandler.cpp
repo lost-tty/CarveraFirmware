@@ -95,7 +95,7 @@ void ATCHandler::countdown_probe_laser()
 
 bool ATCHandler::laser_detect() {
     // First wait for the queue to be empty
-    THECONVEYOR.wait_for_idle();
+    if (!THECONVEYOR.wait_for_idle()) return false;
 
     // switch on detector
     bool switch_state = true;
@@ -117,23 +117,26 @@ bool ATCHandler::laser_detect() {
 	float half = atc_config.detect_travel_mm / 2;
 
 	bool detected = false;
+	bool moved = true;
 	delta[Y_AXIS] = half;
-	if(!THEROBOT.delta_move_watch(delta, atc_config.detect_rate_mm_s, Y_AXIS + 1, atc_watch)) return false;
+	if(!(moved = THEROBOT.delta_move_watch(delta, atc_config.detect_rate_mm_s, Y_AXIS + 1, atc_watch))) goto done;
 	detected |= atc_watch.hit;
 	delta[Y_AXIS] = -atc_config.detect_travel_mm;
-	if(!THEROBOT.delta_move_watch(delta, atc_config.detect_rate_mm_s, Y_AXIS + 1, atc_watch)) return false;
+	if(!(moved = THEROBOT.delta_move_watch(delta, atc_config.detect_rate_mm_s, Y_AXIS + 1, atc_watch))) goto done;
 	detected |= atc_watch.hit;
 	delta[Y_AXIS] = half;
-	if(!THEROBOT.delta_move_watch(delta, atc_config.detect_rate_mm_s, Y_AXIS + 1, atc_watch)) return false;
+	if(!(moved = THEROBOT.delta_move_watch(delta, atc_config.detect_rate_mm_s, Y_AXIS + 1, atc_watch))) goto done;
 	detected |= atc_watch.hit;
 
-	// switch off detector
+done:
+	// switch off detector on every exit path
 	switch_state = false;
     ok = SwitchPool::set_state(detector_switch_checksum, switch_state);
     if (!ok) {
         printk("ERROR: Failed switch off detector switch.\r\n");
         return false;
     }
+    if (!moved) return false;
 
     // reset position
     THEROBOT.reset_position_from_current_actuator_position();
@@ -152,7 +155,7 @@ void ATCHandler::home_clamp()
 {
 	printk("Homing atc...\n");
     // First wait for the queue to be empty
-    THECONVEYOR.wait_for_idle();
+    if (!THECONVEYOR.wait_for_idle()) return;
 
     atc_home_info.triggered = false;
     atc_home_info.clamp_status = UNHOMED;
@@ -220,9 +223,10 @@ void ATCHandler::loose_tool()
 	}
 	if (atc_home_info.clamp_status == UNHOMED) {
 		home_clamp();
+		if (atc_home_info.clamp_status != CLAMPED) return;
 	}
 
-	THECONVEYOR.wait_for_idle(); // the spindle must have stopped moving before the clamp acts
+	if (!THECONVEYOR.wait_for_idle()) return; // the spindle must have stopped moving before the clamp acts
 
 	float delta[ATC_AXIS + 1] = {0};
 	delta[ATC_AXIS] = -atc_config.action_mm;
@@ -266,14 +270,17 @@ void ATCHandler::detect_gcode(Gcode *gcode)
     switch (gcode->subcode()) {
         case 0: case 1:
             tool_detected = laser_detect();
-            if (!tool_detected) halt(ATC_NO_TOOL, "Tool confliction occured, please check tool rack!");
+            if (!tool_detected && !machine_task.interrupted())
+                halt(ATC_NO_TOOL, "Tool confliction occured, please check tool rack!");
             break;
         case 2:
             tool_detected = laser_detect();
-            if (tool_detected) halt(ATC_HAS_TOOL, "Tool confliction occured, please check tool rack!");
+            if (tool_detected && !machine_task.interrupted())
+                halt(ATC_HAS_TOOL, "Tool confliction occured, please check tool rack!");
             break;
         case 3:
-            if (!probe_detect()) halt(PROBE_INVALID, "Wireless probe dead or not set, please charge or set first!");
+            if (!probe_detect() && !machine_task.interrupted())
+                halt(PROBE_INVALID, "Wireless probe dead or not set, please charge or set first!");
             break;
         case 4:
             tool_detected = laser_detect(); // a script decides what a wrong result means

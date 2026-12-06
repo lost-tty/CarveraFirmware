@@ -342,9 +342,11 @@ void Endstops::home(axis_bitmap_t a)
 
     for (uint8_t i = 0; i < n; ++i) {
         if(!home_axis(order[i])) {
-            THEROBOT.reset_position_from_current_actuator_position();
             this->status = NOT_HOMING;
-            if(!machine_task.is_halted()) machine_task.halt(HOME_FAIL, "homing failed");
+            if(!machine_task.interrupted()) {
+                THEROBOT.reset_position_from_current_actuator_position();
+                machine_task.halt(HOME_FAIL, "homing failed");
+            }
             return;
         }
     }
@@ -386,7 +388,7 @@ void Endstops::home_axes(axis_bitmap_t haxis)
         return;
     }
 
-    THECONVEYOR.wait_for_idle();
+    if(!THECONVEYOR.wait_for_idle()) return;
 
     // turn off any compensation transform so Z does not move as XY home
     auto savect= THEROBOT.take_compensation();
@@ -403,8 +405,8 @@ void Endstops::home_axes(axis_bitmap_t haxis)
                 bs.set(a);
                 home(bs);
             }
-            // check if on_halt (eg kill)
-            if(machine_task.is_halted()) break;
+            // check if halted or stopped
+            if(machine_task.interrupted()) break;
         }
 
     } else {
@@ -414,8 +416,10 @@ void Endstops::home_axes(axis_bitmap_t haxis)
 
     THEROBOT.put_compensation(savect);
 
-    if(machine_task.is_halted()) {
-        for (auto &p : homing_axis) p.homed= false;
+    if(machine_task.interrupted()) {
+        for (auto &p : homing_axis) {
+            if(machine_task.is_halted() || haxis[p.axis_index]) p.homed= false;
+        }
         return;
     }
 
