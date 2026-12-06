@@ -10,14 +10,61 @@
 uint16_t FrameConsole::feed(const uint8_t *p, uint16_t len)
 {
     for (uint16_t i = 0; i < len; i++) {
-        if (!decoder.feed(p[i])) continue;
-        on_frame();
-        // A FILE_START starts an upload once its line runs, and the client sends the first of
-        // its frames with it (the MD5 frame): the rest waits for the upload to take it.
-        if (decoder.type() == Frame::FILE_START)
-            return i + 1;
+        uint8_t c = p[i];
+        if (mode == FRAMED) {
+            if (decoder.feed(c)) {
+                on_frame();
+                if (decoder.type() == Frame::FILE_START) return i + 1;
+            }
+            continue;
+        }
+        if (skip == 0 && raw_len == 0 && (decoder.in_frame() || c == (Frame::HEADER >> 8))) {
+            if (decoder.feed(c)) {
+                mode = FRAMED;
+                on_frame();
+                if (decoder.type() == Frame::FILE_START) return i + 1;
+                continue;
+            }
+            if (decoder.in_frame() || c == (Frame::HEADER >> 8))
+                continue;
+        }
+        if (skip != 0 || c == 0xFF || c < 0x80) {
+            mode = RAW;
+            feed_raw(c);
+        }
     }
     return len;
+}
+
+void FrameConsole::feed_raw(uint8_t c)
+{
+    if (skip != 0) { skip--; return; }
+    switch (c) {
+        case 0xFF: skip = 2; break;
+        case '\0': break;
+        case '\r':
+        case '\n':
+            if (raw_len > 0 && raw_len <= RX_LINE_BUF - 2)
+                queue_frame(Frame::CTRL_MULTI, rx_frame, raw_len);
+            raw_len = 0;
+            break;
+        case '\b':
+        case 0x7F:
+            if (raw_len > 0 && raw_len <= RX_LINE_BUF - 2) raw_len--;
+            break;
+        case '?':
+        case '!':
+        case '~':
+            if (raw_len == 0) { handle_key(c); break; }
+            if (raw_len < RX_LINE_BUF - 2) rx_frame[raw_len++] = c;
+            else raw_len = RX_LINE_BUF;
+            break;
+        default:
+            if (c < 0x20 && c != '\t') handle_key(c);
+            else if (raw_len < RX_LINE_BUF - 2) rx_frame[raw_len++] = c;
+            else raw_len = RX_LINE_BUF;
+            break;
+    }
 }
 
 void FrameConsole::on_frame()

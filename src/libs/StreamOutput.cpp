@@ -46,9 +46,14 @@ static void send_gathered()
     if (gathered == 0)
         return;
 
-    size_t total = Frame::encode(Frame::INFO, gather_buf, gathered, frame_buf);
+    size_t n = gathered;
     gathered = 0;
-    gather_to->puts(reinterpret_cast<const char *>(frame_buf), total);
+    if (gather_to->raw()) {
+        gather_to->puts(reinterpret_cast<const char *>(gather_buf), n);
+    } else {
+        size_t total = Frame::encode(Frame::INFO, gather_buf, n, frame_buf);
+        gather_to->puts(reinterpret_cast<const char *>(frame_buf), total);
+    }
 }
 
 void StreamOutput::puts_source(TxSource *s)
@@ -93,6 +98,12 @@ void StreamOutput::send(uint8_t type, const void *payload, size_t len)
 {
     lock_output();
 
+    bool is_raw = raw();
+    if (is_raw && (len == 0 || type < Frame::STATUS || type > Frame::INFO || type == Frame::LOAD_FINISH)) {
+        unlock_output();
+        return;
+    }
+
     const uint8_t *p = static_cast<const uint8_t *>(payload);
     if (type == Frame::INFO && gather_to == this && len <= MAX_FRAME_PAYLOAD) {
         if (gathered + len > MAX_FRAME_PAYLOAD)
@@ -108,8 +119,12 @@ void StreamOutput::send(uint8_t type, const void *payload, size_t len)
     send_gathered();
     do {
         size_t n = len > MAX_FRAME_PAYLOAD ? MAX_FRAME_PAYLOAD : len;
-        size_t total = Frame::encode(type, p, n, frame_buf);
-        puts(reinterpret_cast<const char *>(frame_buf), total);
+        if (is_raw) {
+            puts(reinterpret_cast<const char *>(p), n);
+        } else {
+            size_t total = Frame::encode(type, p, n, frame_buf);
+            puts(reinterpret_cast<const char *>(frame_buf), total);
+        }
         p += n;
         len -= n;
     } while (len > 0);

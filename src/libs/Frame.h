@@ -66,6 +66,7 @@ public:
     uint8_t        type()    const { return type_; }
     const uint8_t *payload() const { return buf; }
     uint16_t       length()  const { return len_; }
+    bool           in_frame() const { return state != HDR0; }
 
 private:
     enum State : uint8_t { HDR0, HDR1, LEN0, LEN1, TYPE, PAYLOAD, CRC0, CRC1, FTR0, FTR1 };
