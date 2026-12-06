@@ -90,9 +90,8 @@ void ZProbe::config_load()
         if(!this->strategies.empty()) {
             printk("WARNING: leveling strategy already loaded, ignoring the rest\n");
         } else {
-            LevelingStrategy *ls = new CartGridStrategy(this);
-            if(ls->handleConfig()) this->strategies.push_back(ls);
-            else delete ls;
+            static CartGridStrategy cart_grid(this);
+            if(cart_grid.handleConfig()) this->strategies.push_back(&cart_grid);
         }
     }
 
