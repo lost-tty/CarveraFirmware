@@ -429,6 +429,7 @@ atc.margin_rate_mm_m 1000.0 			# X and Y speed when scaning margin
 atc.probe.fast_rate_mm_m 500			# Z axis fast speed when doing calibrate
 atc.probe.slow_rate_mm_m 100			# Z axis slow speed when doing calibrate
 atc.probe.retract_mm 2					# Retract distance when hitting probe
+atc.probe.tip_diameter_mm 2.0			# Wireless 3D probe stylus ball diameter
 
 # Laser
 laser_module_test_power 0.01            # Laser power when doing test(0 - 1)

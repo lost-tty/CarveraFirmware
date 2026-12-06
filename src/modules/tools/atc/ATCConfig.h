@@ -27,7 +27,8 @@
     X(float, probe_fast_rate_mm_m, "fast_rate_mm_m",         500.0f) \
     X(float, probe_slow_rate_mm_m, "slow_rate_mm_m",         100.0f) \
     X(float, probe_retract_mm,     "retract_mm",             2.0f) \
-    X(float, probe_height_mm,      "probe_height_mm",        0.0f)
+    X(float, probe_height_mm,      "probe_height_mm",        0.0f) \
+    X(float, probe_tip_diameter_mm,"tip_diameter_mm",        2.0f)
 
 #define ATC_COORDINATE_CONFIG(X) \
     X(float, anchor1_x,            "anchor1_x",              -360.158f) \

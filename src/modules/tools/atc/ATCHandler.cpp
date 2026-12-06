@@ -390,6 +390,7 @@ void ATCHandler::register_params()
         {"_atc_probe_slow_rate", &config_param<&ATCConfigT::probe_slow_rate_mm_m>},
         {"_atc_probe_retract", &config_param<&ATCConfigT::probe_retract_mm>},
         {"_atc_probe_height", &config_param<&ATCConfigT::probe_height_mm>},
+        {"_atc_probe_tip_diameter", &config_param<&ATCConfigT::probe_tip_diameter_mm>},
         {"_probe_mx", &derived_param<&ATCHandler::probe_mx>},
         {"_probe_my", &derived_param<&ATCHandler::probe_my>},
         {"_probe_mz", &derived_param<&ATCHandler::probe_mz>},
