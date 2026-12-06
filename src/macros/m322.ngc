@@ -1,5 +1,4 @@
 (M322: back to CNC mode)
 o<m322> sub
   M322.2
-  G92.1
 o<m322> endsub

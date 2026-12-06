@@ -674,13 +674,18 @@ void Robot::format_position(position_source src, const char *tag, char *buf, siz
     }
 }
 
+float Robot::head_offset(uint8_t axis) const
+{
+    return (THEKERNEL->get_laser_mode() && axis <= Z_AXIS) ? cfg.laser_offset[axis] : 0.0F;
+}
+
 // converts current last milestone (machine position without compensation transform) to work coordinate system (inverse transform)
 Robot::wcs_t Robot::mcs2wcs(const Robot::wcs_t& pos) const
 {
     return std::make_tuple(
-        std::get<X_AXIS>(pos) - std::get<X_AXIS>(wcs_offsets[current_wcs]) + std::get<X_AXIS>(g92_offset) - std::get<X_AXIS>(tool_offset),
-        std::get<Y_AXIS>(pos) - std::get<Y_AXIS>(wcs_offsets[current_wcs]) + std::get<Y_AXIS>(g92_offset) - std::get<Y_AXIS>(tool_offset),
-        std::get<Z_AXIS>(pos) - std::get<Z_AXIS>(wcs_offsets[current_wcs]) + std::get<Z_AXIS>(g92_offset) - std::get<Z_AXIS>(tool_offset)
+        std::get<X_AXIS>(pos) + head_offset(X_AXIS) - std::get<X_AXIS>(wcs_offsets[current_wcs]) + std::get<X_AXIS>(g92_offset) - std::get<X_AXIS>(tool_offset),
+        std::get<Y_AXIS>(pos) + head_offset(Y_AXIS) - std::get<Y_AXIS>(wcs_offsets[current_wcs]) + std::get<Y_AXIS>(g92_offset) - std::get<Y_AXIS>(tool_offset),
+        std::get<Z_AXIS>(pos) + head_offset(Z_AXIS) - std::get<Z_AXIS>(wcs_offsets[current_wcs]) + std::get<Z_AXIS>(g92_offset) - std::get<Z_AXIS>(tool_offset)
     );
 }
 
@@ -688,9 +693,9 @@ Robot::wcs_t Robot::mcs2wcs(const Robot::wcs_t& pos) const
 Robot::wcs_t Robot::wcs2mcs(const Robot::wcs_t& pos) const
 {
     return std::make_tuple(
-        std::get<X_AXIS>(pos) + std::get<X_AXIS>(wcs_offsets[current_wcs]) - std::get<X_AXIS>(g92_offset) + std::get<X_AXIS>(tool_offset),
-        std::get<Y_AXIS>(pos) + std::get<Y_AXIS>(wcs_offsets[current_wcs]) - std::get<Y_AXIS>(g92_offset) + std::get<Y_AXIS>(tool_offset),
-        std::get<Z_AXIS>(pos) + std::get<Z_AXIS>(wcs_offsets[current_wcs]) - std::get<Z_AXIS>(g92_offset) + std::get<Z_AXIS>(tool_offset)
+        std::get<X_AXIS>(pos) + std::get<X_AXIS>(wcs_offsets[current_wcs]) - std::get<X_AXIS>(g92_offset) + std::get<X_AXIS>(tool_offset) - head_offset(X_AXIS),
+        std::get<Y_AXIS>(pos) + std::get<Y_AXIS>(wcs_offsets[current_wcs]) - std::get<Y_AXIS>(g92_offset) + std::get<Y_AXIS>(tool_offset) - head_offset(Y_AXIS),
+        std::get<Z_AXIS>(pos) + std::get<Z_AXIS>(wcs_offsets[current_wcs]) - std::get<Z_AXIS>(g92_offset) + std::get<Z_AXIS>(tool_offset) - head_offset(Z_AXIS)
     );
 }
 
@@ -822,9 +827,9 @@ void Robot::on_gcode_received(Gcode *argument)
                         if(gcode->get_int('L') == 20) {
                             // the offset is measured in the WCS being written, which is not always the active one
                             wcs_t pos= std::make_tuple(
-                                machine_position[X_AXIS] - x + std::get<X_AXIS>(g92_offset) - std::get<X_AXIS>(tool_offset),
-                                machine_position[Y_AXIS] - y + std::get<Y_AXIS>(g92_offset) - std::get<Y_AXIS>(tool_offset),
-                                machine_position[Z_AXIS] - z + std::get<Z_AXIS>(g92_offset) - std::get<Z_AXIS>(tool_offset));
+                                machine_position[X_AXIS] + head_offset(X_AXIS) - x + std::get<X_AXIS>(g92_offset) - std::get<X_AXIS>(tool_offset),
+                                machine_position[Y_AXIS] + head_offset(Y_AXIS) - y + std::get<Y_AXIS>(g92_offset) - std::get<Y_AXIS>(tool_offset),
+                                machine_position[Z_AXIS] + head_offset(Z_AXIS) - z + std::get<Z_AXIS>(g92_offset) - std::get<Z_AXIS>(tool_offset));
 
                             if(gcode->has_letter('X')){
                                 x -= to_millimeters(gcode->get_value('X')) - std::get<X_AXIS>(pos);
@@ -964,8 +969,7 @@ void Robot::on_gcode_received(Gcode *argument)
                     g92_offset = wcs_t(x, y, z);
 
                 } else if (gcode->subcode() == 5) {
-                    // set laser mode offset
-                	setLaserOffset();
+                    // legacy laser offset command; laser head offset is now applied automatically in laser mode
                 } else {
                     for (int i = 0; i <= Z_AXIS; ++i) {
                         char axis= 'X' + i;
@@ -1300,17 +1304,17 @@ void Robot::process_move(Gcode *gcode, enum MOTION_MODE_T motion_mode)
                 return;
             }
 
-            // apply wcs offsets and g92 offset and tool offset
+            // apply wcs offsets, g92 offset, tool offset, and active head offset (laser)
             if(!isnan(param[X_AXIS])) {
-                target[X_AXIS]= param[X_AXIS] + std::get<X_AXIS>(wcs_offsets[current_wcs]) - std::get<X_AXIS>(g92_offset) + std::get<X_AXIS>(tool_offset);
+                target[X_AXIS]= param[X_AXIS] + std::get<X_AXIS>(wcs_offsets[current_wcs]) - std::get<X_AXIS>(g92_offset) + std::get<X_AXIS>(tool_offset) - head_offset(X_AXIS);
             }
 
             if(!isnan(param[Y_AXIS])) {
-                target[Y_AXIS]= param[Y_AXIS] + std::get<Y_AXIS>(wcs_offsets[current_wcs]) - std::get<Y_AXIS>(g92_offset) + std::get<Y_AXIS>(tool_offset);
+                target[Y_AXIS]= param[Y_AXIS] + std::get<Y_AXIS>(wcs_offsets[current_wcs]) - std::get<Y_AXIS>(g92_offset) + std::get<Y_AXIS>(tool_offset) - head_offset(Y_AXIS);
             }
 
             if(!isnan(param[Z_AXIS])) {
-                target[Z_AXIS]= param[Z_AXIS] + std::get<Z_AXIS>(wcs_offsets[current_wcs]) - std::get<Z_AXIS>(g92_offset) + std::get<Z_AXIS>(tool_offset);
+                target[Z_AXIS]= param[Z_AXIS] + std::get<Z_AXIS>(wcs_offsets[current_wcs]) - std::get<Z_AXIS>(g92_offset) + std::get<Z_AXIS>(tool_offset) - head_offset(Z_AXIS);
             }
 
         } else {
@@ -2568,8 +2572,6 @@ void Robot::clearToolOffset()
 
 void Robot::loadToolOffset(const float offset[N_PRIMARY_AXIS]) {
 	this->tool_offset = wcs_t(offset[0], offset[1], offset[2]);
-    // update laser offset
-    setLaserOffset();
 }
 
 void Robot::saveToolOffset(const float offset[N_PRIMARY_AXIS], const float cur_tool_mz) {
@@ -2577,19 +2579,6 @@ void Robot::saveToolOffset(const float offset[N_PRIMARY_AXIS], const float cur_t
     // save data to eeprom
     persist.set_tool_length(offset[2]);
     persist.set_tool_z(cur_tool_mz);
-}
-
-void Robot::setLaserOffset()
-{
-	if (THEKERNEL->get_laser_mode()) {
-		const float *o= cfg.laser_offset;
-		g92_offset = wcs_t(o[0], o[1], o[2]);
-		printk("Laser offset set to: %1.3f, %1.3f, %1.3f\n", o[0], o[1], o[2]);
-	}
-}
-
-void Robot::clearLaserOffset() {
-	this->g92_offset = wcs_t(0.0F, 0.0F, 0.0F);
 }
 
 bool Robot::is_homed(uint8_t i) const

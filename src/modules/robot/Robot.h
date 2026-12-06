@@ -147,7 +147,6 @@ class Robot : public Module {
         uint32_t accel_stamp{0};
         void     stop_motor(uint8_t i);
         void     stop_motors();
-        void clearLaserOffset();
 
         BaseSolution* arm_solution;                           // Selected Arm solution ( millimeters to step calculation )
 
@@ -239,7 +238,7 @@ class Robot : public Module {
         float theta(float x, float y);
         void select_plane(uint8_t axis_0, uint8_t axis_1, uint8_t axis_2);
         void clearToolOffset();
-        void setLaserOffset();
+        float head_offset(uint8_t axis) const;
 
         std::array<wcs_t, MAX_WCS> wcs_offsets; // these are persistent once saved with M500
         uint8_t current_wcs{0}; // 0 means G54 is enabled this is persistent once saved with M500

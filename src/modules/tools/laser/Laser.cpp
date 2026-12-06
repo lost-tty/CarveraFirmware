@@ -349,5 +349,4 @@ void Laser::cleanup()
     this->laser_on = false;
     this->testing = false;
     THEKERNEL->set_laser_mode(false);
-    THEROBOT.clearLaserOffset();
 }

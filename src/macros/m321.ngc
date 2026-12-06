@@ -5,5 +5,4 @@ o<m321> sub
   o1 endif
   M321.2
   o<atc_change> call [-1]
-  G92.5 Z0
 o<m321> endsub
