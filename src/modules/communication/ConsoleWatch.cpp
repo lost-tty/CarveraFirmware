@@ -5,10 +5,26 @@
 #include "ATCHandler.h"
 #include "libs/Kernel.h"
 #include "libs/Frame.h"
-#include "libs/StringStream.h"
 #include "task.h"
 
 #include <algorithm>
+#include <cstring>
+
+namespace {
+    struct FixedStream : StreamOutput {
+        char buf[256];
+        size_t len = 0;
+        int puts(const char *s, int size = 0) override
+        {
+            size_t n = size == 0 ? strlen(s) : (size_t)size;
+            size_t take = n < sizeof(buf) - len ? n : sizeof(buf) - len;
+            memcpy(buf + len, s, take);
+            len += take;
+            return (int)n;
+        }
+        void send(uint8_t, const void *p, size_t n) override { puts((const char *)p, (int)n); }
+    };
+}
 
 static_assert(ConsoleWatch::WATCHERS == MAX_SESSIONS + 2,
               "the USB console, every session and the web console");
@@ -66,23 +82,21 @@ void ConsoleWatch::service()
 
     due = false;
     TickType_t now = xTaskGetTickCount();
-    // main loop only; kept, so its string keeps its room from push to push
-    static StringStream text;
-    text.clear();
+    FixedStream text;
     player.job_status("", &text);
-    push(Frame::JOB, job, text.getOutput().data(), text.getOutput().size(), now);
+    push(Frame::JOB, job, text.buf, text.len, now);
 
     size_t n;
     const char *s = THEKERNEL->get_query_string(n);
     push(Frame::STATUS, status, s, n, now);
 
-    text.clear();
+    text.len = 0;
     simpleshell.print_state(&text);
-    push(Frame::MODAL, modal, text.getOutput().data(), text.getOutput().size(), now);
+    push(Frame::MODAL, modal, text.buf, text.len, now);
 
-    text.clear();
+    text.len = 0;
     atc_handler.print_state(&text);
-    push(Frame::ATC, atc, text.getOutput().data(), text.getOutput().size(), now);
+    push(Frame::ATC, atc, text.buf, text.len, now);
 }
 
 void ConsoleWatch::push(uint8_t type, Pushed &last, const char *text, size_t len, TickType_t now)
