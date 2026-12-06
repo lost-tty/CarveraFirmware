@@ -24,9 +24,9 @@ class TemperatureControl : public Module {
         void get_status(struct pad_temperature *t);
         TemperatureControl(uint16_t name, int index)
         : read_timer("SpindleTemp", 1000, true, this, &TemperatureControl::read_tick),
-        name_checksum(name),
         pool_index(index),
-        sensor(nullptr)
+        sensor(nullptr),
+        name_checksum(name)
         {}
 
         ~TemperatureControl();
@@ -37,33 +37,39 @@ class TemperatureControl : public Module {
 
         void configure();
         float get_temperature();
+        void dump_history(StreamOutput *stream) const;
 
     private:
         void load_config();
         void read_tick();
         void drive_fan(float temp);
+        float warn_temp() const { return cfg.max_temp * 0.85F; }
 
         SoftTimer read_timer;
 
-        int pool_index;
+        uint8_t pool_index;
 
         TempSensor *sensor;
         float last_reading;
         bool has_reading;
 
         static const uint8_t k_settle_ticks= 4;   // ticks a missing reading is tolerated at startup
+        static const uint8_t k_hist_period_s= 15; // 15 s per sample -> 20 samples = 5 min
+        static const uint8_t k_hist_len= 20;
         uint8_t bad_readings;
+        uint8_t hist[k_hist_len]{};               // 0.5 C steps (0..127.5 C)
+        uint8_t hist_head{0}, hist_count{0}, hist_div{0};
+        bool warn_sent{false};
 
         uint16_t cooling_since;
         struct {
-            float min_temp, max_temp;
-            float threshold_temp, power_init, power_step, power_laser;
+            int16_t min_temp, max_temp, threshold_temp;
+            uint8_t power_init, power_step, power_laser;
             uint16_t cooldown_delay;
             uint16_t report_mcode;
             char designator[4];
         } cfg;
         uint16_t fan_switch_cs;
-
         uint16_t name_checksum;
 };
 

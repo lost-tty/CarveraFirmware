@@ -38,6 +38,7 @@
 #include "Block.h"
 #include "TemperatureControlPublicAccess.h"
 #include "TemperatureControlPool.h"
+#include "TemperatureControl.h"
 #include "Endstops.h"
 #include "WirelessProbe.h"
 // #include "NetworkPublicAccess.h"
@@ -1114,7 +1115,12 @@ void SimpleShell::get_command( string parameters, StreamOutput *stream)
     if (what == "temp") {
         struct pad_temperature temp;
         string type = shift_parameter( parameters );
-        if(type.empty()) {
+        if(type == "history") {
+            string dev = shift_parameter( parameters );
+            TemperatureControl *tc = TemperatureControlPool::find(get_checksum(dev.empty() ? "spindle" : dev));
+            if(tc != nullptr) tc->dump_history(stream);
+            else stream->printf("error:unknown temperature device\n");
+        }else if(type.empty()) {
             // scan all temperature controls
             std::vector<struct pad_temperature> controllers;
             TemperatureControlPool::poll(controllers);

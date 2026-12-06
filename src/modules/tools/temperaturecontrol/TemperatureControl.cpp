@@ -33,14 +33,14 @@ void TemperatureControl::configure()
 {
     const SpindleTempConfigT &t = spindle_temp_cfg();
     const TempSwitchConfigT &s = temp_switch_cfg();
-    cfg.min_temp = t.min_temp;
-    cfg.max_temp = t.max_temp;
+    cfg.min_temp = (int16_t)t.min_temp;
+    cfg.max_temp = (int16_t)t.max_temp;
     strncpy(cfg.designator, t.designator, sizeof(cfg.designator));
-    cfg.threshold_temp = s.threshold_temp;
-    cfg.power_init = s.cooldown_power_init;
-    cfg.power_step = s.cooldown_power_step;
-    cfg.power_laser = s.cooldown_power_laser;
-    cfg.cooldown_delay = s.cooldown_delay;
+    cfg.threshold_temp = (int16_t)s.threshold_temp;
+    cfg.power_init = (uint8_t)s.cooldown_power_init;
+    cfg.power_step = (uint8_t)s.cooldown_power_step;
+    cfg.power_laser = (uint8_t)s.cooldown_power_laser;
+    cfg.cooldown_delay = (uint16_t)s.cooldown_delay;
     uint8_t fan= s.fan_switch;
     fan_switch_cs= fan == ConfigTable::ENUM_INVALID ? 0 : get_checksum(switch_names[fan]);
 }
@@ -132,6 +132,14 @@ void TemperatureControl::read_tick()
     last_reading= t;
     has_reading= true;
 
+    if(hist_count == 0 || ++hist_div >= k_hist_period_s) {
+        hist_div= 0;
+        float clamped= t < 0.0F ? 0.0F : (t > 127.5F ? 127.5F : t);
+        hist[hist_head]= (uint8_t)(clamped * 2.0F + 0.5F);
+        hist_head= (uint8_t)((hist_head + 1) % k_hist_len);
+        if(hist_count < k_hist_len) hist_count++;
+    }
+
     if(!machine_task.is_halted() && (t < cfg.min_temp || t > cfg.max_temp)) {
         char msg[32];
         snprintf(msg, sizeof(msg), "%s at %dC, max %d", cfg.designator, (int)t, (int)cfg.max_temp);
@@ -139,7 +147,35 @@ void TemperatureControl::read_tick()
         return;
     }
 
+    const float wt= warn_temp();
+    if(!machine_task.is_halted() && t >= wt) {
+        if(!warn_sent) {
+            warn_sent= true;
+            printk("WARNING: %s at %dC (max %dC)\n", cfg.designator, (int)t, (int)cfg.max_temp);
+        }
+    } else if(t < wt - 2.0F) {
+        warn_sent= false;
+    }
+
     drive_fan(t);
+}
+
+void TemperatureControl::dump_history(StreamOutput *stream) const
+{
+    uint8_t snap[k_hist_len], head, count;
+    taskENTER_CRITICAL();
+    memcpy(snap, hist, k_hist_len);
+    head= hist_head;
+    count= hist_count;
+    taskEXIT_CRITICAL();
+
+    stream->printf("%u %1.1f %d ", (unsigned)k_hist_period_s, warn_temp(), (int)cfg.max_temp);
+    uint8_t start= count < k_hist_len ? 0 : head;
+    for(uint8_t i= 0; i < count; i++) {
+        uint8_t v= snap[(start + i) % k_hist_len];
+        stream->printf(i ? ",%1.1f" : "%1.1f", v * 0.5F);
+    }
+    stream->printf("\n");
 }
 
 // The fan is a limiter, not a controller: off below the threshold, rising with the temperature
