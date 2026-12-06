@@ -19,6 +19,7 @@
 #include <mri.h>
 #include <cmsis.h>
 #include <malloc.h>
+#include <new>
 #include "mpu.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -198,5 +199,15 @@ extern "C" void* __wrap__malloc_r(struct _reent *r, size_t size)
 extern "C" void __wrap__free_r(struct _reent *r, void *ptr)
 {
     vPortFree(ptr);
+}
+
+void* operator new(size_t size, const std::nothrow_t&) noexcept
+{
+    return pvPortMalloc(size ? size : 1);
+}
+
+void* operator new[](size_t size, const std::nothrow_t&) noexcept
+{
+    return pvPortMalloc(size ? size : 1);
 }
 
