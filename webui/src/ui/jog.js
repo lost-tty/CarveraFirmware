@@ -9,6 +9,7 @@ import { runOf, active } from '../run.js';
 import { heldTool, setup, rack, anchorCorner } from '../setup.js';
 import { slotTool, toolLabel } from '../tools.js';
 import { ask } from './dialog.js';
+import { openWcsRot } from './wcsrot.js';
 import { NumInput } from './num.js';
 
 const STEPS = [0.01, 0.1, 1, 10, 50];
@@ -71,6 +72,7 @@ export function Jog() {
     : ask('Re-home all axes ($H)?', () => send('$H'), 'Home All'));
   const rotary = (s.setup.mount || '') === 'rotary' || (m.length > 3 && Math.abs(m[3]) > 0.001);
   const wcs = activeWcs(s.modal);
+  const wcsRot = parseFloat(st.fields.R) || 0;
   const tool = heldTool();
   const inch = /\bG20\b/.test(s.modal || '');
 
@@ -93,24 +95,22 @@ export function Jog() {
     const sc = inch ? 25.4 : 1;
     const fx = (anchor[0] / sc).toFixed(inch ? 4 : 3);
     const fy = (anchor[1] / sc).toFixed(inch ? 4 : 3);
-    ask(`Set ${wcs || 'work'} X0 Y0 to ${anchorName} corner?`,
-        () => send(`G10 L2 P0 X${fx} Y${fy}`), 'Set XY0');
+    ask(`Zero ${wcs || 'WCS'} XY at ${anchorName}?`, () => send(`G10 L2 P0 X${fx} Y${fy}`), 'Set XY0');
   };
 
   return h('div', { class: 'jog' },
     h('div', { class: 'qbar' },
       h('button', { class: needsHome ? 'need-home' : '', disabled: homeDisabled,
-                    title: 'Run limit-switch homing cycle ($H)', onClick: doHome }, 'Home'),
-      h('button', { disabled: busy, title: 'Clearance position (G28)',
+                    title: 'Home ($H)', onClick: doHome }, 'Home'),
+      h('button', { disabled: busy, title: 'Clearance (G28)',
                     onClick: () => send('G28') }, 'Safety'),
-      h('button', { disabled: busy, title: 'Work X0 Y0 (M496.2)',
+      h('button', { disabled: busy, title: 'Work XY0 (M496.2)',
                     onClick: () => send('M496.2') }, 'Go XY0'),
-      h('button', { disabled: busy, title: 'Zero work X and Y',
-                    onClick: () => ask('Zero work X and Y here?',
-                                       () => send('G10 L20 P0 X0 Y0'), 'Zero XY') }, 'Zero XY'),
-      anchor && h('button', { disabled: busy, title: `Set work X0 Y0 to ${anchorName} inside corner`,
+      h('button', { disabled: busy, title: 'Zero XY',
+                    onClick: () => ask('Zero XY here?', () => send('G10 L20 P0 X0 Y0'), 'Zero XY') }, 'Zero XY'),
+      anchor && h('button', { disabled: busy, title: `Zero XY at ${anchorName}`,
                               onClick: xy0Anchor }, `XY0 ${anchorName}`),
-      h('button', { disabled: busy || !known, title: 'Probe Z at current XY',
+      h('button', { disabled: busy || !known, title: 'Probe Z',
                     onClick: probeZ }, 'Probe Z')),
 
     h('section', { class: 'csec' },
@@ -142,7 +142,17 @@ export function Jog() {
           h(Key, { label: 'A-', axis: 'A', dir: -1, cls: 'tall', disabled: busy })))),
 
     h('section', { class: 'csec' },
-      h('h4', null, 'Work Offset (WCS)'),
+      h('div', { class: 'sec-hdr' },
+        h('h4', null, 'Work Offset (WCS)'),
+        h('div', { class: 'row' },
+          h('button', {
+            class: st.fields.G52 ? 'on' : '', disabled: busy,
+            onClick: () => openWcsRot('g52'),
+          }, 'G52'),
+          h('button', {
+            class: Math.abs(wcsRot) > 0.001 ? 'on' : '', disabled: busy,
+            onClick: () => openWcsRot('rot'),
+          }, Math.abs(wcsRot) > 0.001 ? `R ${wcsRot > 0 ? '+' : ''}${wcsRot.toFixed(2)}°` : 'Rotate'))),
       h('div', { class: 'seg6' },
         WCS_LIST.map(g => h('button', {
           class: wcs === g ? 'on' : '', disabled: busy,
@@ -156,12 +166,11 @@ export function Jog() {
             class: 'al-badge' + (clamp === 'clamped' ? ' on' : clamp === 'loosed' ? ' warn' : ''),
           }, clamp === 'clamped' ? 'Clamped' : clamp === 'loosed' ? 'Unclamped' : 'Unhomed')),
         h('div', { class: 'row' },
-          h('button', { disabled: busy || tool.n < 0, title: 'Drop active tool (M6 T-1)',
+          h('button', { disabled: busy || tool.n < 0, title: 'Drop (M6 T-1)',
                         onClick: () => send('M6 T-1') }, 'Drop'),
-          h('button', { disabled: busy, title: 'Calibrate tool length (M491)',
+          h('button', { disabled: busy, title: 'Calibrate TLO (M491)',
                         onClick: () => (tool.n < 0
-                          ? ask('No active tool is known. Confirm the correct tool is clamped before calibrating (M491)?',
-                                () => send('M491'), 'Calibrate')
+                          ? ask('Tool unknown. Calibrate (M491)?', () => send('M491'), 'Calibrate')
                           : send('M491')) }, 'Calibrate'))),
       h('div', { class: 'atc-grid' },
         [0, 1, 2, 3, 4, 5, 6].map(n => {
@@ -184,8 +193,7 @@ export function Jog() {
           class: clamp === 'loosed' ? 'warn' : '',
           disabled: busy || spindleOn,
           title: 'Unclamp spindle collet (M490.2)',
-          onClick: () => ask('Unclamp spindle collet (M490.2)? Hold the tool!',
-                             () => send('M490.2'), 'Unclamp'),
+          onClick: () => ask('Unclamp collet (M490.2)? Hold tool!', () => send('M490.2'), 'Unclamp'),
         }, 'Unclamp'))),
 
     h('section', { class: 'csec' },

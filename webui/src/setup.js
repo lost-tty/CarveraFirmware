@@ -16,7 +16,7 @@ const DEF_BLOCK = { x0: 0, x1: 100, y0: 0, y1: 80, z0: -12, z1: 0 };
 const DEF_ROUND = { dia: 24, x0: 0, x1: 90, len: 90, jawMode: 0 };
 
 const DEFAULTS = {
-  mount: 'none', tall: [false, false], blockOn: true,
+  mount: 'none', tall: [false, false], blockOn: true, scrap: 0,
   block: DEF_BLOCK,
   round: DEF_ROUND,
 };
@@ -130,7 +130,8 @@ export function blockPlaced(h, r, offset = null, known = false) {
   }
   if (!hasRack(r)) return null;
   const c = anchorCorner(h, r);
-  return { x: c ? c[0] : r.anchor1_x + 20, y: c ? c[1] : r.anchor1_y + 20, z: 0, w, d, h: hgt };
+  const scrap = Math.max(0, h.scrap || 0);
+  return { x: c ? c[0] : r.anchor1_x + 20, y: c ? c[1] : r.anchor1_y + 20, z: scrap, w, d, h: hgt };
 }
 
 // Active tool from status T:n,tlo; length derived from probe length + firmware TLO.

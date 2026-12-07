@@ -12,10 +12,11 @@ import { parseStatus, nums } from '../parse.js';
 import { runOf, active } from '../run.js';
 import { MOUNTS, setup, setSetup, rack, anchorCorner, saveTools, heldTool } from '../setup.js';
 import { chuck, bedZ } from '../scene/model.js';
+import { rotXY } from '../scene/math.js';
 import { TOOL_TYPES, toolShape, toolLabel, nextToolId, normalizeTools } from '../tools.js';
 import { programLines } from '../programs.js';
 import { toolpath } from '../toolpath.js';
-import { ask } from './dialog.js';
+import { ask, Modal } from './dialog.js';
 import { NumInput } from './num.js';
 import { LevelGrid, refreshLevel } from './levelgrid.js';
 
@@ -31,9 +32,10 @@ function wcsOriginMm(s) {
   if (mRaw.length < 3 || wRaw.length < 3) return null;
   const sc = /\bG20\b/.test(s.modal || '') ? 25.4 : 1;
   const L = heldTool().len;
+  const [rx, ry] = rotXY(wRaw[0], wRaw[1], parseFloat(st.fields.R) || 0);
   return [
-    (mRaw[0] - wRaw[0]) * sc,
-    (mRaw[1] - wRaw[1]) * sc,
+    (mRaw[0] - rx) * sc,
+    (mRaw[1] - ry) * sc,
     (mRaw[2] - wRaw[2]) * sc - L,
   ];
 }
@@ -56,19 +58,19 @@ function Block({ hold, s }) {
     if (!corner) return;
     const inch = /\bG20\b/.test(s.modal || '');
     const sc = inch ? 25.4 : 1, dp = inch ? 4 : 3;
+    const rot = parseFloat(parseStatus(s.status || '').fields.R) || 0;
     const x0 = Math.min(b.x0, b.x1), y0 = Math.min(b.y0, b.y1);
-    const cmd = `G10 L2 P0 X${((corner[0] - x0) / sc).toFixed(dp)} Y${((corner[1] - y0) / sc).toFixed(dp)}`;
-    ask(`Zero active WCS XY so stock min corner sits at ${hold.mount}?\n${cmd}`, () => send(cmd), 'Zero XY');
+    const cmd = `G10 L2 P0 X${((corner[0] - x0) / sc).toFixed(dp)} Y${((corner[1] - y0) / sc).toFixed(dp)}` +
+      (Math.abs(rot) > 0.001 ? ' R0' : '');
+    ask(`Zero WCS XY at ${hold.mount}${Math.abs(rot) > 0.001 ? ' (resets R0)' : ''}?\n${cmd}`,
+        () => send(cmd), 'Zero XY');
   };
   return h('section', null,
     h('div', { class: 'sec-hdr' },
       h('h4', null, 'Stock (WCS)'),
       h('div', { class: 'row' },
-        s.job.known && h('button', { title: 'Set stock WCS bounds from loaded job toolpath',
-                                     onClick: fromJob }, 'From job'),
-        corner && h('button', { disabled: offline,
-                                title: 'Zero active WCS XY so stock min corner rests against anchor (Z untouched)',
-                                onClick: zeroAnchorXY }, 'Zero XY'))),
+        s.job.known && h('button', { title: 'From loaded job', onClick: fromJob }, 'From job'),
+        corner && h('button', { disabled: offline, title: 'Zero WCS XY at anchor', onClick: zeroAnchorXY }, 'Zero XY'))),
     h('label', null, h('input', { type: 'checkbox', checked: hold.blockOn,
                                   onChange: e => setSetup({ blockOn: e.target.checked }) }),
       'Show stock'),
@@ -84,7 +86,11 @@ function Block({ hold, s }) {
       h('span', null, 'Z min, max'),
       h(Num, { value: b.z0, onChange: z0 => set({ z0 }) }),
       h(Num, { value: b.z1, onChange: z1 => set({ z1 }) }),
-      h('span', { class: 'dim' }, `${hgt.toFixed(1)} mm`)));
+      h('span', { class: 'dim' }, `${hgt.toFixed(1)} mm`),
+      h('span', null, 'Scrap board'),
+      h(Num, { value: hold.scrap || 0, onChange: v => setSetup({ scrap: Math.max(0, v) }) }),
+      h('span', { class: 'dim' }, 'mm'),
+      h('span', { class: 'dim' }, 'below stock')));
 }
 
 const JAW_MODES = ['Normal', 'Rev 1', 'Rev 2', 'Rev 3'];
@@ -109,7 +115,7 @@ function Round({ hold, s }) {
     const L = heldTool().len;
     const x0 = Math.min(r.x0, r.x1);
     const cmd = `G10 L2 P0 X${((c.x - x0) / sc).toFixed(dp)} Y${(c.y / sc).toFixed(dp)} Z${((c.z + L) / sc).toFixed(dp)}`;
-    ask(`Zero active WCS to 4th-axis chuck (X min at chuck face, YZ on axis)?\n${cmd}`, () => send(cmd), 'Zero WCS');
+    ask(`Zero WCS at 4th-axis chuck?\n${cmd}`, () => send(cmd), 'Zero WCS');
   };
   const snapToWcs = () => {
     if (!wcs) return;
@@ -119,11 +125,8 @@ function Round({ hold, s }) {
     h('div', { class: 'sec-hdr' },
       h('h4', null, 'Rotary stock (WCS)'),
       h('div', { class: 'row' },
-        s.job.known && h('button', { title: 'Set X bounds and diameter from loaded job toolpath',
-                                     onClick: fromJob }, 'From job'),
-        h('button', { disabled: offline,
-                      title: 'Zero active WCS to calibrated 4th-axis chuck & rotary axis',
-                      onClick: zeroAtChuck }, 'Zero chuck'))),
+        s.job.known && h('button', { title: 'From loaded job', onClick: fromJob }, 'From job'),
+        h('button', { disabled: offline, title: 'Zero WCS at chuck', onClick: zeroAtChuck }, 'Zero chuck'))),
     h('div', { class: 'row' },
       JAW_MODES.map((lab, m) => h('label', { key: m },
         h('input', { type: 'radio', checked: jawMode === m,
@@ -135,8 +138,7 @@ function Round({ hold, s }) {
       h('span', { class: 'dim' }, `${r.len.toFixed(1)} mm`),
       h('span', null, 'Diameter'),
       h(Num, { value: r.dia, onChange: dia => set({ dia: Math.max(1, dia) }) }),
-      h('button', { disabled: !wcs, title: 'Snap virtual bedZ so rotary axis Z matches current WCS (machine unchanged)',
-                    onClick: snapToWcs }, 'Snap Z'),
+      h('button', { disabled: !wcs, title: 'Match rotary axis Z to WCS', onClick: snapToWcs }, 'Snap Z'),
       h('span')));
 }
 
@@ -173,7 +175,7 @@ function AutoLevel({ s }) {
         h('button', {
           class: s.alPreview && !alOn ? 'on' : '',
           disabled: !known || alOn,
-          title: 'Preview probe points on 2D/3D view before leveling',
+          title: 'Preview grid',
           onClick: () => update(st => { st.alPreview = !st.alPreview; }),
         }, 'Preview'),
         s.job.known && h('button', {
@@ -198,7 +200,7 @@ function AutoLevel({ s }) {
             onChange: e => send(e.target.checked ? 'M373 S1' : 'M373 S0'),
           }), 'Apply compensation'),
         h('button', {
-          disabled: busy, title: 'Clear and erase leveling grid (M370)',
+          disabled: busy, title: 'Clear grid (M370)',
           onClick: clearGrid,
         }, 'Clear')),
       h(LevelGrid, { grid })),
@@ -214,7 +216,7 @@ function AutoLevel({ s }) {
       h('button', {
         class: 'al-go',
         disabled: busy || !(al.w > 0 && al.d > 0 && al.h > 0 && al.nx >= 2 && al.ny >= 2 && al.nx <= 15 && al.ny <= 15),
-        title: 'Fetch T0, probe Z at (X, Y), and probe leveling grid (M495)',
+        title: 'Probe Z and leveling grid (M495)',
         onClick: () => {
           const cmd = `M495 X${al.x} Y${al.y} O0 F0 A${al.w} B${al.d} I${Math.round(al.nx)} J${Math.round(al.ny)} H${al.h}`;
           ask(`Run auto-level (${Math.round(al.nx)}x${Math.round(al.ny)} over ${al.w}x${al.d} mm)?`,
@@ -390,7 +392,7 @@ function ToolDrawing({ t }) {
                   fill: '#9aa4b5', 'font-size': 10, 'font-family': 'var(--mono)' }, fmtMm(oal))),
     h('figcaption', null,
       h('span', null, `Ø${fmtMm(dia)}${shape === 'cone' && t.angle ? ` · ${t.angle}°` : ''}`),
-      stick > 0 && h('span', { class: 'orange', title: 'Stickout below ATC collar (12 mm shank + 6.5 mm collar)' },
+      stick > 0 && h('span', { class: 'orange', title: 'Stickout below collar' },
         `S ${stick}`)));
 }
 
@@ -402,12 +404,6 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
   const [fType, setFType] = useState('all');
   const [fShank, setFShank] = useState('all');
   const [sort, setSort] = useState({ col: 'dia', dir: 1 });
-
-  useEffect(() => {
-    const onKey = e => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
 
   const slotOf = id => {
     for (let n = 1; n <= 6; n++) if (db.rack[n] === id) return n;
@@ -500,8 +496,7 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
       onClick: () => toggleSort(col),
     }, label, sort.col === col && h('i', null, sort.dir > 0 ? '↑' : '↓')));
 
-  return h('div', { class: 'veil', onClick: onClose },
-    h('div', { class: 'dialog tl', onClick: e => e.stopPropagation() },
+  return h(Modal, { cls: 'tl', onClose },
       h('header', null,
         h('b', null, 'Tool Table'),
         h('small', null, `${db.library.length} tools · /sd/tools.json`),
@@ -632,7 +627,7 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
               : h('button', { class: 'end', onClick: onClose }, 'Close')))
           : h('aside', null,
               h('p', { class: 'dim' },
-                'Select a tool, click + New, or Import a tools.json file.')))));
+                'Select a tool, click + New, or Import a tools.json file.'))));
 }
 
 function ToolRack({ db }) {

@@ -11,7 +11,7 @@ import { pieces } from '../gcode.js';
 import { programLines, refusedTimes, again } from '../programs.js';
 import { toolpath } from '../toolpath.js';
 import { slotTool, toolLabel } from '../tools.js';
-import { ask } from './dialog.js';
+import { ask, Modal } from './dialog.js';
 import { openMenu } from './menu.js';
 
 const ROW = 18;
@@ -34,12 +34,6 @@ function parseRange(r) {
 }
 
 function JobInfoModal({ path, size, info, toolsDb, onClose }) {
-  useEffect(() => {
-    const onKey = e => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const flagList = info.flags ? info.flags.split(',').filter(Boolean) : [];
   const wcsList = info.wcs ? info.wcs.split(',').filter(Boolean) : [];
   const axes = [
@@ -49,9 +43,8 @@ function JobInfoModal({ path, size, info, toolsDb, onClose }) {
     ['A', parseRange(info.a), '°'],
   ].filter(([, r]) => r);
 
-  return h('div', { class: 'veil', onClick: onClose },
-    h('div', { class: 'dialog info-dlg', onClick: e => e.stopPropagation() },
-      h('div', { class: 'info-hdr' },
+  return h(Modal, { cls: 'info-dlg', onClose },
+    h('div', { class: 'info-hdr' },
         h('span', { class: 'info-title', title: path }, baseName(path)),
         h('button', { class: 'pill-x', title: 'Close (Esc)', onClick: onClose }, '×')),
       h('div', { class: 'info-path' }, path),
@@ -95,7 +88,7 @@ function JobInfoModal({ path, size, info, toolsDb, onClose }) {
               h('td', { class: 'dim' }, spanTxt));
           })))),
       h('div', { class: 'row' },
-        h('button', { onClick: onClose }, 'Close'))));
+        h('button', { onClick: onClose }, 'Close')));
 }
 
 function JobMetaBar({ info, onOpen }) {

@@ -15,7 +15,7 @@ import { machineModel, chuck, bedZ, hasRack, PLATE } from '../scene/model.js';
 import { loadHeadMesh } from '../scene/head.js';
 import { setup, rack, blockPlaced, heldTool, angleA, saveBedZ, probeLength } from '../setup.js';
 import { renderer, solids, wireframe } from '../scene/gl.js';
-import { matrices, ray, screen, rotAroundX } from '../scene/math.js';
+import { matrices, ray, screen, rotAroundX, rotAroundZ, rotXY } from '../scene/math.js';
 import { openMenu } from './menu.js';
 import { ask } from './dialog.js';
 import { levelBuffers, previewGrid, refreshLevel } from './levelgrid.js';
@@ -311,11 +311,19 @@ export function View3d() {
     setTimeout(() => send('diagnose', true), 150);
   };
   const wcs = activeWcs(s.modal);
+  const wcsRot = parseFloat(st.fields.R) || 0;
+  const rotXYDeg = hold.mount === 'rotary' ? 0 : wcsRot;
   const L = tool.len;
   const nose = known ? [m[0], m[1], m[2]] : null;
   const tip = known ? [m[0], m[1], m[2] - L] : null;
-  const rawOff = known ? [m[0] - w[0], m[1] - w[1], m[2] - w[2] - probeLength(at) - tool.tlo] : null;
-  const block = blockPlaced(hold, at, rawOff, known);
+  const [rwx, rwy] = known ? rotXY(w[0], w[1], wcsRot) : [0, 0];
+  const rawOff = known ? [m[0] - rwx, m[1] - rwy, m[2] - w[2] - probeLength(at) - tool.tlo] : null;
+  const g52Raw = nums(st.fields.G52);
+  const g52 = g52Raw.length >= 3 ? g52Raw.slice(0, 3).map(v => v * uScale) : [0, 0, 0];
+  const g52On = !!(g52[0] || g52[1] || g52[2]);
+  const [rgx, rgy] = g52On ? rotXY(g52[0], g52[1], wcsRot) : [0, 0];
+  const wcsOff = rawOff ? [rawOff[0] - rgx, rawOff[1] - rgy, rawOff[2] - g52[2]] : null;
+  const block = blockPlaced(hold, at, wcsOff, known);
   const offset = rawOff || (hold.mount === 'rotary'
     ? (() => {
       const c = chuck(at, hold);
@@ -330,7 +338,9 @@ export function View3d() {
   const key = JSON.stringify([placed, at]);
   const parts = useMemo(() => machineModel(at, placed), [key]);
 
-  const offKey = `${offset[0].toFixed(2)},${offset[1].toFixed(2)},${offset[2].toFixed(2)}`;
+  const simOff = wcsOff ? [wcsOff[0] + g52[0], wcsOff[1] + g52[1], wcsOff[2] + g52[2]] : offset;
+  const simPiv = wcsOff || offset;
+  const offKey = `${offset[0].toFixed(2)},${offset[1].toFixed(2)},${offset[2].toFixed(2)},${rotXYDeg.toFixed(3)},${g52[0].toFixed(2)},${g52[1].toFixed(2)}`;
   useEffect(() => {
     if (!simOn || !tp || !tp.cuts.length) {
       simRef.current = null;
@@ -338,7 +348,7 @@ export function View3d() {
       setSimPlay(false);
       return;
     }
-    const eng = createSim(tp, placed, at, offset, parts, s.tools);
+    const eng = createSim(tp, placed, at, simOff, parts, s.tools, rotXYDeg, simPiv);
     simRef.current = eng;
     setSimState(eng.advanceTo(eng.total));
     setSimPlay(false);
@@ -552,8 +562,18 @@ export function View3d() {
 
   const showBounds = !!s.ui.bounds;
   const hasBounds = tp && isFinite(tp.lo[0]);
-  const bx0 = hasBounds ? tp.lo[0] + offset[0] : 0, bx1 = hasBounds ? tp.hi[0] + offset[0] : 0;
-  const by0 = hasBounds ? tp.lo[1] + offset[1] : 0, by1 = hasBounds ? tp.hi[1] + offset[1] : 0;
+  let bx0 = 0, bx1 = 0, by0 = 0, by1 = 0;
+  if (hasBounds) {
+    bx0 = by0 = Infinity; bx1 = by1 = -Infinity;
+    for (const cx of [tp.lo[0], tp.hi[0]]) {
+      for (const cy of [tp.lo[1], tp.hi[1]]) {
+        const [rx, ry] = rotXY(cx, cy, rotXYDeg);
+        const mx0 = offset[0] + rx, my0 = offset[1] + ry;
+        if (mx0 < bx0) bx0 = mx0; if (mx0 > bx1) bx1 = mx0;
+        if (my0 < by0) by0 = my0; if (my0 > by1) by1 = my0;
+      }
+    }
+  }
   const px0 = at.anchor1_x + PLATE.x, py0 = at.anchor1_y + PLATE.y;
   const outOfBed = known && hasBounds && (bx0 < px0 || bx1 > px0 + PLATE.w ||
                                           by0 < py0 || by1 > py0 + PLATE.d);
@@ -591,7 +611,9 @@ export function View3d() {
       cv.height = ph;
     }
     const pathDepth = mode === '3d';
-    const pathMvp = wrapA ? rotAroundX(mx.mvp, offset[1], offset[2], a) : mx.mvp;
+    const rotMvp = rotXYDeg ? rotAroundZ(mx.mvp, offset[0], offset[1], rotXYDeg) : mx.mvp;
+    const stockMvp = rotXYDeg && wcsOff ? rotAroundZ(mx.mvp, wcsOff[0], wcsOff[1], rotXYDeg) : rotMvp;
+    const pathMvp = wrapA ? rotAroundX(mx.mvp, offset[1], offset[2], a) : rotMvp;
     const draws = [
       ...(mode === '3d' ? [{ b: b.scene }, { b: b.turning }, { b: b.mark }]
                         : [{ b: b.wire, depth: false }]),
@@ -604,17 +626,17 @@ export function View3d() {
       { b: b.here, off: offset, depth: false, mvp: pathMvp },
     ];
     if (showBounds && hasBounds) {
-      if (mode === '3d') draws.push({ b: b.bndMesh, off: offset, depth: true, depthWrite: false });
-      draws.push({ b: b.bndLine, off: offset, depth: pathDepth });
+      if (mode === '3d') draws.push({ b: b.bndMesh, off: offset, depth: true, depthWrite: false, mvp: rotMvp });
+      draws.push({ b: b.bndLine, off: offset, depth: pathDepth, mvp: rotMvp });
     }
     if (mode === '3d') {
       if (simOn && simState) {
         const simMvp = simState.rotaryAxis
-          ? rotAroundX(mx.mvp, simState.rotaryAxis[0], simState.rotaryAxis[1], simState.a) : mx.mvp;
+          ? rotAroundX(mx.mvp, simState.rotaryAxis[0], simState.rotaryAxis[1], simState.a) : stockMvp;
         draws.push({ b: b.simMesh, depth: true, mvp: simMvp });
         draws.push({ b: b.simWarn, depth: false });
       } else {
-        draws.push({ b: b.stock, depth: true, depthWrite: false });
+        draws.push({ b: b.stock, depth: true, depthWrite: false, mvp: stockMvp });
       }
       if (!simOn && tip) draws.push({ b: b.drop, depth: true });
       if (b.hoverOn) draws.push({ b: b.hover, depth: true });
@@ -676,13 +698,13 @@ export function View3d() {
     const hit = pick(ray(matrices(viewCam, size.w, size.h), px, py, size.w, size.h), parts);
     if (!hit) return;
     const here = `X${fmtU(hit[0])} Y${fmtU(hit[1])}`;
-    const wxMm = hit[0] - offset[0], wyMm = hit[1] - offset[1];
+    const [wxMm, wyMm] = rotXY(hit[0] - offset[0], hit[1] - offset[1], -rotXYDeg);
     // o<z_probe> switches to G21 internally, so its args are always mm
     const probe = `o<z_probe> call [${wxMm.toFixed(3)}] [${wyMm.toFixed(3)}]`;
     const clearZ = inch ? 'G53 G0 Z[#<_clearance_z> / 25.4]' : 'G53 G0 Z#<_clearance_z>';
     const onBed = Math.abs(hit[2] - bz) < 0.25;
     const probeBed = () => {
-      ask(`Probe bare bed Z at MX${(hit[0] / uScale).toFixed(2)} MY${(hit[1] / uScale).toFixed(2)} and save to coordinate.bed_z?`, () => {
+      ask(`Probe bed Z at MX${(hit[0] / uScale).toFixed(2)} MY${(hit[1] / uScale).toFixed(2)}?`, () => {
         bedProbe.current = { sawActive: false, seq: s.lastProbe ? s.lastProbe.seq : 0 };
         send(`o<probe_z> call [${hit[0].toFixed(3)}] [${hit[1].toFixed(3)}]`);
       }, 'Probe bed Z');
@@ -691,12 +713,15 @@ export function View3d() {
       if (tool.n === 0) send(probe);
       else ask('Probe Z with current tool?', () => send(probe), 'Probe');
     };
+    const [gxMm, gyMm] = wcsOff ? rotXY(hit[0] - wcsOff[0], hit[1] - wcsOff[1], -rotXYDeg) : [wxMm, wyMm];
     const items = [
       ['Go here', true, () => { send(clearZ); send('G53 G0 ' + here); }],
+      ['Place job here', known, () => send(`G52 X${fmtU(gxMm)} Y${fmtU(gyMm)}`)],
       ['Set XY0 here', true, () => send('G10 L2 P0 ' + here)],
       ['Fetch T0 & Probe Z', known, () => send(`M495 X${wxMm.toFixed(3)} Y${wyMm.toFixed(3)} O0 F0`)],
       ['Probe Z here', known, doProbe],
     ];
+    if (g52On) items.push(['Clear G52', true, () => send('G52 X0 Y0 Z0')]);
     if (onBed) items.push(['Probe bed Z here', known, probeBed]);
     openMenu(e, items, {
       hit,
@@ -723,9 +748,8 @@ export function View3d() {
     at.anchor1_x + PLATE.x + PLATE.w + 45, at.anchor1_y + PLATE.y + PLATE.d + 10, bz, 1.08,
   );
   const fitSmart = () => {
-    if (tp && isFinite(tp.lo[0])) {
-      const lo = tp.lo.map((v, k) => v + offset[k]), hi = tp.hi.map((v, k) => v + offset[k]);
-      return fitBox(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], 1.35);
+    if (hasBounds) {
+      return fitBox(bx0, by0, tp.lo[2] + offset[2], bx1, by1, tp.hi[2] + offset[2], 1.35);
     }
     if (hold.mount === 'rotary') {
       const c = chuck(at, hold), sr = hold.round.dia / 2;
@@ -737,11 +761,14 @@ export function View3d() {
     return fitBed();
   };
 
-  const wcsAt = known ? screen(mx, [offset[0], offset[1], offset[2]], size.w, size.h) : null;
+  const wcsAt = wcsOff ? screen(mx, wcsOff, size.w, size.h) : null;
+  const g52At = known && g52On ? screen(mx, offset, size.w, size.h) : null;
   let wcsTf = '';
-  if (wcsAt && mode === '3d') {
-    const px = screen(mx, [offset[0] + 10, offset[1], offset[2]], size.w, size.h);
-    const py = screen(mx, [offset[0], offset[1] + 10, offset[2]], size.w, size.h);
+  if (wcsAt && (mode === '3d' || rotXYDeg)) {
+    const [xx, xy] = rotXY(10, 0, rotXYDeg);
+    const [yx, yy] = rotXY(0, 10, rotXYDeg);
+    const px = screen(mx, [wcsOff[0] + xx, wcsOff[1] + xy, wcsOff[2]], size.w, size.h);
+    const py = screen(mx, [wcsOff[0] + yx, wcsOff[1] + yy, wcsOff[2]], size.w, size.h);
     const k = Math.max(1e-6, Math.hypot(px[0] - wcsAt[0], px[1] - wcsAt[1]),
                              Math.hypot(py[0] - wcsAt[0], py[1] - wcsAt[1])) / 1.35;
     const a = (px[0] - wcsAt[0]) / k, b1 = (px[1] - wcsAt[1]) / k;
@@ -790,11 +817,11 @@ export function View3d() {
         h('button', { class: mode === '2d' ? 'on' : '', onClick: () => setMode('2d') }, '2D'),
         h('button', { class: mode === '3d' ? 'on' : '', onClick: () => setMode('3d') }, '3D')),
       mode === '3d' && h('button', { onClick: () => setCam({ ...cam, ...ISO }) }, 'Iso'),
-      h('button', { onClick: fitSmart, title: 'Fit job or stock' }, 'Fit'),
-      h('button', { onClick: fitBed, title: 'Fit machine bed' }, 'Bed'),
+      h('button', { onClick: fitSmart, title: 'Fit job' }, 'Fit'),
+      h('button', { onClick: fitBed, title: 'Fit bed' }, 'Bed'),
       tp && tp.cuts.length > 0 && h('button', {
         class: simOn ? 'on' : '',
-        title: 'Simulate 3D stock removal & check rapid/bed/anchor collisions',
+        title: '3D stock simulation',
         onClick: () => {
           if (!simOn && mode !== '3d') setMode('3d');
           setSimOn(v => !v);
@@ -802,9 +829,9 @@ export function View3d() {
       }, 'Sim'),
       hasBounds && h('button', {
         class: 'bounds-pill' + (showBounds ? ' on' : '') + (outOfBed ? ' warn' : ''),
-        title: `Toggle bounds box — X ${tp.lo[0].toFixed(1)}..${tp.hi[0].toFixed(1)}  Y ${tp.lo[1].toFixed(1)}..${tp.hi[1].toFixed(1)}  Z ${tp.lo[2].toFixed(1)}..${tp.hi[2].toFixed(1)} mm`,
+        title: `X ${tp.lo[0].toFixed(1)}..${tp.hi[0].toFixed(1)} Y ${tp.lo[1].toFixed(1)}..${tp.hi[1].toFixed(1)} Z ${tp.lo[2].toFixed(1)}..${tp.hi[2].toFixed(1)}`,
         onClick: () => update(st => { st.ui.bounds = !st.ui.bounds; }, 'ui'),
-      }, `${(bx1 - bx0).toFixed(1)}×${(by1 - by0).toFixed(1)}×${(tp.hi[2] - tp.lo[2]).toFixed(1)} mm` +
+      }, `${(tp.hi[0] - tp.lo[0]).toFixed(1)}×${(tp.hi[1] - tp.lo[1]).toFixed(1)}×${(tp.hi[2] - tp.lo[2]).toFixed(1)} mm` +
          (outOfBed ? ' Out of bed' : '')),
       h('div', { class: 'view-seg view-aux' },
         AUX.map(([lab, key, onCmd, offCmd, tip]) => {
@@ -816,7 +843,7 @@ export function View3d() {
     (multiTool || (simOn && simState && (simState.counts.rapid + simState.counts.bed + simState.counts.anchor) > 0)) && h('div', { class: 'tool-bar' },
       multiTool && h('button', {
         class: followTool ? 'on' : '',
-        title: 'Auto-follow active tool (show only current tool path)',
+        title: 'Follow active tool',
         onClick: () => setFollowTool(v => !v),
       }, 'Auto'),
       multiTool && toolList.map(t => {
@@ -843,18 +870,21 @@ export function View3d() {
         }, `T${t}`);
       }),
       simOn && simState && simState.counts.rapid > 0 && h('span', {
-        class: 'bounds-pill warn', title: `${simState.counts.rapid} rapid moves intersect stock`,
+        class: 'bounds-pill warn', title: `${simState.counts.rapid} rapid hits`,
       }, 'Rapid in stock'),
       simOn && simState && simState.counts.bed > 0 && h('span', {
-        class: 'bounds-pill warn', title: `${simState.counts.bed} moves below bed Z`,
+        class: 'bounds-pill warn', title: `${simState.counts.bed} bed gouges`,
       }, 'Bed gouge'),
       simOn && simState && simState.counts.anchor > 0 && h('span', {
-        class: 'bounds-pill warn', title: `${simState.counts.anchor} moves intersect anchor`,
+        class: 'bounds-pill warn', title: `${simState.counts.anchor} anchor hits`,
       }, 'Anchor hit')),
 
     wcsAt && h('div', { class: 'wcs-pin', style: `left:${wcsAt[0].toFixed(1)}px;top:${wcsAt[1].toFixed(1)}px` },
       h('span', { class: 'wcs-cross', style: wcsTf }),
       h('span', { class: 'wcs-lbl' }, wcs || 'W0')),
+    g52At && h('div', { class: 'wcs-pin', style: `left:${g52At[0].toFixed(1)}px;top:${g52At[1].toFixed(1)}px` },
+      h('span', { class: 'wcs-cross', style: `color:var(--orange);${wcsTf}` }),
+      h('span', { class: 'wcs-lbl', style: 'color:var(--orange)' }, 'G52')),
     headAt && h('div', { class: 'head-pin ' + headCls,
                          style: `left:${headAt[0].toFixed(1)}px;top:${headAt[1].toFixed(1)}px` },
       mode === '2d' && h('span', { class: 'head-ret' }),
@@ -863,7 +893,7 @@ export function View3d() {
                          style: `left:${pickAt[0].toFixed(1)}px;top:${pickAt[1].toFixed(1)}px` },
       h('span', { class: 'pick-cross' })),
 
-    h('div', { class: 'zgauge', title: 'Click Z bar to set Z0 or move Z (teal = work Z0)' },
+    h('div', { class: 'zgauge', title: 'Click Z bar to set Z0 or move Z' },
       h('span', { class: 'z-cap' }, 'Z0'),
       h('div', { class: 'z-track' + (!busy && known ? ' click' : ''), onPointerDown: onZClick },
         stockTopZ != null && h('div', { class: 'z-stock', style: `top:${zPct(stockTopZ)}%;bottom:${100 - zPct(bz)}%` }),
@@ -898,7 +928,7 @@ export function View3d() {
         },
       }),
       h('select', {
-        title: 'Playback speed (1× = real-time feedrate)',
+        title: 'Playback speed',
         value: simSpeed,
         onChange: e => setSimSpeed(+e.target.value),
       }, [0.5, 1, 2, 5, 10, 25, 50, 100].map(v => h('option', { key: v, value: v }, `${v}×`))),

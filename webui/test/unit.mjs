@@ -9,7 +9,7 @@ import { parseStatus, parseJob, promptWords, parseListing,
          haltInfo, activeWcs, parseDiag, evalDro, fmtTime, fmtDur } from '../src/parse.js';
 import { pieces } from '../src/gcode.js';
 import { toolpath } from '../src/toolpath.js';
-import { matrices, ray, screen, rotAroundX, apply } from '../src/scene/math.js';
+import { matrices, ray, screen, rotAroundX, rotAroundZ, rotXY, apply } from '../src/scene/math.js';
 import { machineModel, chuck, bedZ } from '../src/scene/model.js';
 const RACK = { anchor1_x: -358.245, anchor1_y: -234.955, toolrack_offset_x: 355.06,
                toolrack_offset_y: -0.075, toolrack_z: -112.6, anchor2_offset_x: 90,
@@ -238,6 +238,23 @@ const rotHold = { mount: 'rotary', tall: [false, false], blockOn: false,
 const rotC = chuck(RACK, rotHold);
 const rotRes = createSim(rotTp, rotHold, RACK, [rotC.x, rotC.y, rotC.z], [], simDb).advanceTo(rotTp.cuts.length);
 check(rotRes.mesh.length > 0 && near(rotRes.a, 90), '4-axis rotary voxel sim carves and tracks A');
+
+// WCS XY rotation math and rotated 3-axis sim tip + anchor collision
+const [rx90, ry90] = rotXY(10, 0, 90);
+check(near(rx90, 0) && near(ry90, 10), 'rotXY rotates +X by +90° CCW to +Y');
+const rz90 = apply(rotAroundZ(id4, 100, 50, 90), [110, 50, -5]);
+check(near(rz90[0], 100) && near(rz90[1], 60) && near(rz90[2], -5), 'rotAroundZ pivots around (ox, oy)');
+const rotAnchor = [{ kind: 'box', colour: 'anchor', min: [95, 65, -165], max: [105, 80, -145] }];
+const rotSimTp = toolpath(['G90', 'T1 M6', 'G0 X20 Y0 Z12', 'G1 Z5 F300']);
+const rotSim0 = createSim(rotSimTp, simHold, RACK, [100, 50, -160.6], rotAnchor, simDb, 0).advanceTo(rotSimTp.cuts.length);
+const rotSim90 = createSim(rotSimTp, simHold, RACK, [100, 50, -160.6], rotAnchor, simDb, 90).advanceTo(rotSimTp.cuts.length);
+check(near(rotSim90.tip[0], 100) && near(rotSim90.tip[1], 70) &&
+      rotSim0.counts.anchor === 0 && rotSim90.counts.anchor >= 1,
+      'rotated 3-axis sim transforms tip and anchor checks into MCS');
+const g52Tp = toolpath(['G90', 'G52 X30 Y20', 'G0 X5 Y0 Z12', 'G1 Z5 F300']);
+check(g52Tp.cuts.length === 2 && near(g52Tp.hi[0], 5), 'toolpath skips non-motion G52');
+const g52Sim = createSim(g52Tp, simHold, RACK, [130, 70, -160.6], [], simDb, 90, [100, 50, -160.6]).advanceTo(g52Tp.cuts.length);
+check(near(g52Sim.tip[0], 80) && near(g52Sim.tip[1], 85), 'sim rotates G52-shifted tip around G54 pivot');
 
 // the archive: each entry gunzips to the built file
 const cpio = readFileSync('dist/web.cpio');

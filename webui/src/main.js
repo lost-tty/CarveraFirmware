@@ -2,7 +2,7 @@
 // operator HUD + labeled 4-tab bar + active tab on the right.
 import { h, render } from 'preact';
 import { useStore, update } from './store.js';
-import { connect, whenUp, send } from './api.js';
+import { connect, whenUp, send, askTemp } from './api.js';
 import { askRack, askTools, hasRack } from './setup.js';
 import { tick as fetchPrograms } from './programs.js';
 import { Hud } from './ui/hud.js';
@@ -13,6 +13,7 @@ import { Setup } from './ui/setup.js';
 import { Console } from './ui/console.js';
 import { View3d } from './ui/view3d.js';
 import { Dialog } from './ui/dialog.js';
+import { WcsRotModal } from './ui/wcsrot.js';
 import { Menu } from './ui/menu.js';
 import { DropUpload } from './ui/drop.js';
 
@@ -52,6 +53,7 @@ function App() {
       h(TabBar, { tab: tab.name }),
       h('div', { class: 'tab' }, h(tab.draw))),
     h(Dialog),
+    h(WcsRotModal),
     h(Menu),
     h(DropUpload));
 }
@@ -63,6 +65,7 @@ render(h(App), root);
 whenUp(() => {
   askRack();
   askTools();
+  askTemp();
   send('diagnose', true);
 });
 connect();

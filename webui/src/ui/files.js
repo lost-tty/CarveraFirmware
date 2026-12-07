@@ -14,7 +14,7 @@ import { parseListing } from '../parse.js';
 import { runOf, active } from '../run.js';
 import { pieces } from '../gcode.js';
 import { toolpath } from '../toolpath.js';
-import { ask } from './dialog.js';
+import { ask, Modal } from './dialog.js';
 import { openMenu } from './menu.js';
 
 const join = (dir, name) => (dir === '/' ? '' : dir) + '/' + name;
@@ -116,19 +116,16 @@ const MAX_PREVIEW = 2 * 1024 * 1024;
 function Preview({ f, path, dirShown, offline, busy, loaded, onClose, onJob, onDownload, onRename, onRemove }) {
   const [state, setState] = useState({ loading: true, lines: null, error: '' });
   const [view, setView] = useState({ top: 0, h: 420 });
-  const box = useRef(null), closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  const box = useRef(null);
   const isCode = PROGRAM.test(f.name);
   const blocked = offline ? 'Machine offline'
                 : BINARY.test(f.name) ? 'Binary file (use Download to inspect)'
                 : f.size > MAX_PREVIEW ? `File too large to preview (${size(f.size)})` : '';
 
   useEffect(() => {
-    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); closeRef.current(); } };
-    addEventListener('keydown', onKey, true);
     if (blocked) {
       setState({ loading: false, lines: null, error: blocked });
-      return () => removeEventListener('keydown', onKey, true);
+      return;
     }
     const ac = new AbortController();
     setState({ loading: true, lines: null, error: '' });
@@ -140,7 +137,7 @@ function Preview({ f, path, dirShown, offline, busy, loaded, onClose, onJob, onD
       },
       err => { if (!ac.signal.aborted) setState({ loading: false, lines: null, error: err.message }); },
     );
-    return () => { ac.abort(); removeEventListener('keydown', onKey, true); };
+    return () => ac.abort();
   }, [path, blocked]);
 
   useEffect(() => {
@@ -170,9 +167,8 @@ function Preview({ f, path, dirShown, offline, busy, loaded, onClose, onJob, onD
     }
   }
 
-  return h('div', { class: 'veil', onPointerDown: onClose },
-    h('div', { class: 'dialog preview', onPointerDown: e => e.stopPropagation() },
-      h('div', { class: 'pv-hdr' },
+  return h(Modal, { cls: 'preview', onClose },
+    h('div', { class: 'pv-hdr' },
         h('span', { class: 'pname', title: path }, f.name),
         h('span', { class: 'dim pv-meta' },
           [size(f.size), lines && `${lines.length} lines`, dims].filter(Boolean).join(', ')),
@@ -187,7 +183,7 @@ function Preview({ f, path, dirShown, offline, busy, loaded, onClose, onJob, onD
           onScroll: e => setView({ top: e.currentTarget.scrollTop, h: e.currentTarget.clientHeight }),
         }, h('div', { style: `height:${lines.length * ROW}px;position:relative` }, rows))),
       h('div', { class: 'pv-foot' },
-        h(FileActions, { f, offline, busy, loaded, dirShown, onJob, onDownload, onRename, onRemove, onClose }))));
+        h(FileActions, { f, offline, busy, loaded, dirShown, onJob, onDownload, onRename, onRemove, onClose })));
 }
 
 export function Files() {

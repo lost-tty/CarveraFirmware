@@ -2,6 +2,7 @@
 // radial cylinder). Produces lit WebGL triangle buffers matching scene/gl.js (10 floats/vert)
 // and red warning line segments for rapid-in-stock, bed gouge, and anchor collisions.
 import { chuck, bedZ } from './scene/model.js';
+import { rotXY } from './scene/math.js';
 import { slotTool, cutterSpan, toolShape } from './tools.js';
 
 const FALLBACK_TOOL = { type: 'end_mill', dia: 3.175 };
@@ -326,9 +327,17 @@ function createRotaryField(c, round) {
   return { cell, reset, snap, restore, inStock, carveAt, buildMesh, version: () => ver };
 }
 
-export function createSim(tp, hold, rackAt, offset, parts, toolsDb) {
+export function createSim(tp, hold, rackAt, offset, parts, toolsDb, rotDeg = 0, pivot = offset) {
   const rotary = hold.mount === 'rotary';
+  const rDeg = rotary ? 0 : (rotDeg || 0);
+  const toMcs = (x, y) => {
+    if (!rDeg) return [x, y];
+    const [rx, ry] = rotXY(x - pivot[0], y - pivot[1], rDeg);
+    return [pivot[0] + rx, pivot[1] + ry];
+  };
   const bz = bedZ(hold, rackAt);
+  const scrap = Math.max(0, hold.scrap || 0);
+  const bedLimit = rotary ? bz : Math.min(bz, bz + hold.block.z - scrap);
   const c = rotary ? chuck(rackAt, hold) : null;
   const field = rotary ? createRotaryField(c, hold.round) : createBlockField(hold.block, bz);
   const anchors = rotary ? [] : parts.filter(p => p.kind === 'box' && p.colour === 'anchor');
@@ -359,7 +368,7 @@ export function createSim(tp, hold, rackAt, offset, parts, toolsDb) {
     }
   }
   const totalSec = segTimes[nSegs] || 0;
-  const startTip = [offset[0], offset[1], safeZ];
+  const startTip = [...toMcs(offset[0], offset[1]), safeZ];
   let curSeg = 0, curFrac = 0, curA = 0, curTool = -1, curLine = 0, tip = startTip;
   let rapidHits = 0, bedHits = 0, anchorHits = 0;
   const warn = [];
@@ -398,18 +407,22 @@ export function createSim(tp, hold, rackAt, offset, parts, toolsDb) {
       const f = s / steps;
       const x = sx0 + (sx1 - sx0) * f, y = sy0 + (sy1 - sy0) * f, z = sz0 + (sz1 - sz0) * f;
       const a = sa0 + (sa1 - sa0) * f;
-      if (!rotary && z < bz - 0.05) segBed = true;
-      if (!rotary && anchors.length && hitAnchor(x, y, z, r, anchors)) segAnchor = true;
+      if (!rotary && z < bedLimit - 0.05) segBed = true;
+      if (!rotary && anchors.length) {
+        const [mx, my] = toMcs(x, y);
+        if (hitAnchor(mx, my, z, r, anchors)) segAnchor = true;
+      }
       if (!isCut) {
         if (field.inStock(x, y, z, a)) segRapid = true;
       } else {
         field.carveAt(x, y, z, a, spec, r, shape);
       }
     }
-    if (segRapid) { rapidHits++; pushWarn(warn, sx0, sy0, sz0, sx1, sy1, sz1, WARN_RAPID); warnDirty = true; }
-    if (segBed) { bedHits++; pushWarn(warn, sx0, sy0, sz0, sx1, sy1, sz1, WARN_GOUGE); warnDirty = true; }
-    if (segAnchor) { anchorHits++; pushWarn(warn, sx0, sy0, sz0, sx1, sy1, sz1, WARN_RAPID); warnDirty = true; }
-    tip = [sx1, sy1, sz1];
+    const m0 = toMcs(sx0, sy0), m1 = toMcs(sx1, sy1);
+    if (segRapid) { rapidHits++; pushWarn(warn, m0[0], m0[1], sz0, m1[0], m1[1], sz1, WARN_RAPID); warnDirty = true; }
+    if (segBed) { bedHits++; pushWarn(warn, m0[0], m0[1], sz0, m1[0], m1[1], sz1, WARN_GOUGE); warnDirty = true; }
+    if (segAnchor) { anchorHits++; pushWarn(warn, m0[0], m0[1], sz0, m1[0], m1[1], sz1, WARN_RAPID); warnDirty = true; }
+    tip = [m1[0], m1[1], sz1];
     curA = sa1; curTool = t; curLine = tp.lines[i];
   };
 

@@ -78,6 +78,10 @@ export function machineModel(rack, hold = { mount: 'none' }) {
   }
   if (hold.mount !== 'rotary' && hold.blockOn !== false && hold.block) {
     const b = hold.block, bottom = bz + b.z;
+    const scrap = Math.max(0, hold.scrap || 0);
+    if (scrap > 0 && bottom > bz + 0.05) {
+      box(b.x, b.y, Math.max(bz, bottom - scrap), b.x + b.w, b.y + b.d, bottom, 'mdf');
+    }
     box(b.x, b.y, bottom, b.x + b.w, b.y + b.d, bottom + b.h, 'stock');
   }
   if (hold.mount === 'rotary') {

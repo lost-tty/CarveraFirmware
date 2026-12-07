@@ -59,6 +59,24 @@ export function apply(m, p, w = 1) {
   return o;
 }
 
+export function rotXY(x, y, deg) {
+  if (!deg) return [x, y];
+  const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+  return [x * c - y * s, x * s + y * c];
+}
+
+export function rotAroundZ(mvp, ox, oy, deg) {
+  if (!deg) return mvp;
+  const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+  const m = new Float32Array([
+    c, s, 0, 0,
+    -s, c, 0, 0,
+    0, 0, 1, 0,
+    ox - ox * c + oy * s, oy - ox * s - oy * c, 0, 1,
+  ]);
+  return multiply(mvp, m);
+}
+
 export function rotAroundX(mvp, ay, az, deg) {
   if (!deg) return mvp;
   const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);

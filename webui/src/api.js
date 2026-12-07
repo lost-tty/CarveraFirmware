@@ -7,6 +7,7 @@ import { parseJob, parseStatus } from './parse.js';
 const STALE_MS = 3000;            // no word for this long while up: the machine is gone
 
 let heard = 0;
+let lastTempAt = 0;
 let ws = null;
 const ups = [];
 
@@ -50,11 +51,19 @@ function dispatchEvent(type, d) {
     const parsed = parseStatus(d);
     const p = parsed.fields.P;
     const pct = p ? +p.split(',')[1] : null;
+    const sv = (parsed.fields.S || '').split(',');
+    const temp = sv.length >= 5 ? parseFloat(sv[4]) : NaN;
+    const now = Date.now();
+    const pushTemp = Number.isFinite(temp) && (S.tempHist.length === 0 || now - lastTempAt >= 15000);
+    if (pushTemp) lastTempAt = now;
     const wasAlarm = /^Alarm/.test(parseStatus(S.status || '').state);
     const isAlarm = /^Alarm/.test(parsed.state);
     update(s => {
       s.status = d;
       if (pct != null && !isNaN(pct)) s.percent = pct;
+      if (pushTemp) {
+        s.tempHist = [...s.tempHist.slice(-19), temp];
+      }
       if (wasAlarm !== isAlarm) s.err = '';
     }, 'status');
   } else if (type === 'modal') {
@@ -109,6 +118,19 @@ export function connect() {
       if (ws && ws.readyState === WebSocket.OPEN) ws.close();
     }
   }, 1000);
+}
+
+export function askTemp() {
+  return fetch('/cmd/get?temp%20history').then(r => (r.ok ? r.text() : '')).then(t => {
+    const [, w, m, list] = t.trim().split(/\s+/);
+    if (!m) return;
+    lastTempAt = Date.now();
+    update(s => {
+      s.tempWarn = +w || 51;
+      s.tempMax = +m || 60;
+      if (list) s.tempHist = list.split(',').map(Number).filter(Number.isFinite).slice(-20);
+    });
+  }).catch(() => {});
 }
 
 function post(path, body) {

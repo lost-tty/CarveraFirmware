@@ -109,7 +109,7 @@ export function toolpath(lines) {
       } else if (g === 4) {
         isDwell = true;
         skip = true;
-      } else if (g === 53 || g === 28 || g === 30 || g === 10 || g === 92) {
+      } else if (g === 53 || g === 28 || g === 30 || g === 10 || g === 52 || g === 92) {
         skip = true;
       }
     }

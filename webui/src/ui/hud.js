@@ -10,6 +10,7 @@ import { RUN, runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
 import { programLines } from '../programs.js';
 import { slotTool, toolLabel } from '../tools.js';
+import { openWcsRot } from './wcsrot.js';
 
 export function stateClass(state) {
   if (/^(Run|Home)/.test(state)) return 'green';
@@ -72,9 +73,7 @@ function Dro({ st, locked, rotary, wcs, unit }) {
       h('span'), h('span', null, wcs || 'WCS'), h('span', null, 'MCS'), h('span')),
     axes.map((a, i) => {
       const editing = edit && edit.axis === a;
-      const tip = a === 'A'
-        ? 'Click to set A (deg, G92) — Enter to apply, Esc to cancel'
-        : `Click to set ${wcs || 'WCS'} ${a} (${unit}) — type /2 to center, Enter to apply`;
+      const tip = a === 'A' ? 'Click to set A (G92)' : `Click to set ${wcs || 'WCS'} ${a} (${unit}, /2 to center)`;
       return h('div', { key: a, class: 'dro-row' },
         h('span', { class: 'dro-ax' }, a),
         editing
@@ -106,7 +105,7 @@ function Dro({ st, locked, rotary, wcs, unit }) {
     }));
 }
 
-function OverrideRow({ label, val, unit, mcode, min = 10, max = 200, disabled, lamp }) {
+function OverrideRow({ label, val, unit, mcode, min = 10, max = 200, disabled, lamp, extra }) {
   const cur = val[0] || 0, target = val[1] || 0, pct = val.length > 2 ? Math.round(val[2]) : 100;
   const set = p => send(`${mcode} S${clampPct(p, min, max)}`);
   return h('div', { class: 'ov-card' },
@@ -115,10 +114,25 @@ function OverrideRow({ label, val, unit, mcode, min = 10, max = 200, disabled, l
       h('span', { class: 'ov-val', title: `${cur.toFixed(0)} / ${target.toFixed(0)} ${unit}` },
         `${cur.toFixed(0)}`, h('span', { class: 'dim' }, `/${target.toFixed(0)}`))),
     h('div', { class: 'ov-btns' },
-      h('button', { disabled, onClick: () => set(pct - 10), title: '-10%' }, '-'),
-      h('button', { disabled, class: pct !== 100 ? 'on' : '', onClick: () => set(100), title: 'Reset 100%' },
-        `${pct}%`),
-      h('button', { disabled, onClick: () => set(pct + 10), title: '+10%' }, '+')));
+      h('button', { disabled, onClick: () => set(pct - 10) }, '-'),
+      h('button', { disabled, class: pct !== 100 ? 'on' : '', onClick: () => set(100) }, `${pct}%`),
+      h('button', { disabled, onClick: () => set(pct + 10) }, '+')),
+    extra);
+}
+
+function TempSpark({ hist, warnT, maxT, cur }) {
+  const v = hist.length ? hist : (Number.isFinite(cur) ? [cur] : []);
+  if (!v.length) return null;
+  const now = Number.isFinite(cur) ? cur : v[v.length - 1];
+  const hi = Math.max(maxT + 4, ...v), lo = Math.min(20, ...v);
+  const y = t => (20 - ((t - lo) / Math.max(1, hi - lo)) * 18).toFixed(1);
+  const pts = v.map((t, i) => `${v.length > 1 ? (i * 100 / (v.length - 1)).toFixed(0) : 100},${y(t)}`).join(' ');
+  const col = now >= maxT ? 'var(--red)' : now >= warnT ? 'var(--orange)' : 'var(--teal)';
+  return h('div', { class: 'ov-top', title: `Spindle ${now.toFixed(1)} / ${maxT}°C`, style: 'gap:6px;margin-top:3px' },
+    h('svg', { viewBox: '0 0 100 22', preserveAspectRatio: 'none', style: 'flex:1;height:18px' },
+      h('line', { x1: 0, y1: y(maxT), x2: 100, y2: y(maxT), stroke: 'var(--red)', 'stroke-opacity': '.4', 'stroke-dasharray': '2 2' }),
+      v.length > 1 && h('polyline', { fill: 'none', stroke: col, 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke', points: pts })),
+    h('span', { class: 'ov-val', style: `color:${col}` }, `${now.toFixed(0)}°C`));
 }
 
 export function Hud() {
@@ -153,6 +167,7 @@ export function Hud() {
 
   const tParts = (st.fields.T || '').split(',');
   const wcs = activeWcs(s.modal);
+  const wcsRot = parseFloat(st.fields.R) || 0;
   const pathMode = (/\b(G64(?:\s+P[0-9.]+(?:e[+-]?[0-9]+)?)?|G61)\b/i.exec(s.modal || '') || [])[1] || '';
   const wp = st.fields.W;
   const al = st.fields.O;
@@ -219,8 +234,17 @@ export function Hud() {
       h('button', { class: 'pill-x', title: 'Dismiss',
                     onClick: () => update(st => { st.err = ''; }) }, '×')),
 
-    (wcs || pathMode || inch || g93 || tParts[0] || wp || al || held) && h('div', { class: 'hud-chips' },
+    (wcs || Math.abs(wcsRot) > 0.001 || st.fields.G52 || pathMode || inch || g93 || tParts[0] || wp || al || held) && h('div', { class: 'hud-chips' },
       wcs && h('span', { class: 'tag g' }, wcs),
+      st.fields.G52 && h('button', {
+        class: 'tag m', disabled: droLocked, title: `G52 ${st.fields.G52}`,
+        onClick: () => openWcsRot('g52'),
+      }, 'G52'),
+      Math.abs(wcsRot) > 0.001 && h('button', {
+        class: 'tag m', disabled: droLocked,
+        title: `WCS XY rotation ${wcsRot.toFixed(3)}°`,
+        onClick: () => openWcsRot('rot'),
+      }, `R ${wcsRot > 0 ? '+' : ''}${wcsRot.toFixed(2)}°`),
       pathMode && h('span', {
         class: pathMode.startsWith('G64') ? 'tag g' : 'tag',
         title: pathMode.startsWith('G64') ? 'Path blending (G64)' : 'Exact path (G61)',
@@ -231,9 +255,9 @@ export function Hud() {
         class: 'tag t',
         title: (() => { const td = slotTool(s.tools, +tParts[0]); return td ? toolLabel(td) : ''; })(),
       }, `T${tParts[0]}` + (tParts[1] ? ` TLO ${(+tParts[1]).toFixed(2)}` : '')),
-      wp && h('span', { class: 'tag', title: 'Wireless probe battery' }, `Probe ${wp}V`),
+      wp && h('span', { class: 'tag', title: 'Probe battery' }, `Probe ${wp}V`),
       al && h('span', {
-        class: 'tag g', style: 'cursor:pointer', title: 'Auto-leveling active — open Setup',
+        class: 'tag g', style: 'cursor:pointer', title: 'Auto-level active',
         onClick: () => update(st => { st.ui.tab = 'setup'; }, 'ui'),
       }, `AL ${al}`),
       held && h('span', { class: 'tag m' }, 'Held')),
@@ -243,28 +267,27 @@ export function Hud() {
       h('div', { class: 'ov-box' },
         st.fields.F && h(OverrideRow, { label: 'Feed', val: fv, unit: feedUnit, mcode: 'M220',
                                         min: 10, max: 500, disabled: offline }),
-        st.fields.S && h(OverrideRow, { label: 'Spindle', val: sv, unit: 'rpm', mcode: 'M223',
-                                        min: 50, disabled: offline, lamp: spindleLamp }))),
+        st.fields.S && h(OverrideRow, {
+          label: 'Spindle', val: sv, unit: 'rpm', mcode: 'M223',
+          min: 50, disabled: offline, lamp: spindleLamp,
+          extra: h(TempSpark, { hist: s.tempHist, warnT: s.tempWarn, maxT: s.tempMax, cur: sv.length >= 5 ? sv[4] : NaN }),
+        }))),
 
     h('div', { class: 'op-panel' },
       h('button', {
         class: 'op-start', disabled: !startOn, onClick: onStart,
-        title: suspended ? 'Resume suspended job (resume)'
-             : feedHeld ? 'Resume feed hold (~)' : 'Start program (play)',
+        title: suspended ? 'Resume' : feedHeld ? 'Resume (~)' : 'Start (play)',
       }, 'Cycle Start'),
       h('button', {
-        class: 'op-hold', disabled: !holdOn,
-        title: 'Instant feed hold (!)',
+        class: 'op-hold', disabled: !holdOn, title: 'Feed hold (!)',
         onClick: () => realtime('!', 'Feed hold'),
       }, 'Feed Hold'),
       h('button', {
-        class: 'op-susp', disabled: !suspOn,
-        title: 'Safe suspend: retract Z & spindle off (suspend)',
+        class: 'op-susp', disabled: !suspOn, title: 'Suspend',
         onClick: () => send('suspend'),
       }, 'Suspend'),
       h('button', {
-        class: 'op-stop', disabled: !stopOn,
-        title: 'Abort running program or motion (abort)',
+        class: 'op-stop', disabled: !stopOn, title: 'Abort',
         onClick: () => send('abort'),
       }, 'Stop')));
 }

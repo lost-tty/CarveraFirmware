@@ -152,7 +152,7 @@ input[type=radio], input[type=range] { accent-color: var(--orange); }
   border-bottom: 1px solid var(--grid); padding-bottom: 2px; }
 .sec-hdr { display: flex; align-items: center; justify-content: space-between;
   border-bottom: 1px solid var(--grid); padding-bottom: 2px; }
-.sec-hdr h4 { border: 0; padding: 0; }
+.sec-hdr h4 { margin: 0; border: 0; padding: 0; }
 .sec-hdr button { font-size: var(--fs-sm); padding: 1px 8px; }
 .jog label, .setup label { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
 .seg6 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
@@ -240,7 +240,14 @@ button:disabled { opacity: .4; cursor: default; }
 .dialog { background: #23262c; border: 1px solid var(--grid); border-radius: 6px;
   padding: 14px 18px; max-width: 460px; }
 .dialog p { margin: 0 0 8px; }
-.dialog .row button { min-width: 90px; white-space: nowrap; }
+.dialog .sec-hdr { padding-bottom: 6px; margin-bottom: 10px; }
+.dialog hr { border: 0; border-top: 1px solid var(--grid); margin: 12px 0; }
+.dialog input.num { width: 56px; }
+.edge-pick { display: grid; grid-template-columns: auto 1fr auto; gap: 6px; align-items: center; margin: 10px 0; }
+.edge-pick button { min-width: 78px; }
+.edge-pick button.on { background: rgba(242, 189, 77, .16); box-shadow: inset 0 0 0 1px var(--orange); }
+.edge-pick figure { margin: 0; display: flex; justify-content: center; }
+.dialog .row button { min-width: 52px; white-space: nowrap; }
 .dialog.preview { width: min(760px, 92vw); max-width: none; height: min(560px, 82vh);
   padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 .pv-hdr { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
@@ -414,8 +421,6 @@ input.fname { background: #15161a; border: 1px solid var(--orange); border-radiu
   background: rgba(92, 209, 138, .2); color: var(--green); }
 .fsize, .ftime { text-align: right; color: var(--dim); font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums; white-space: nowrap; }
-.dropnote { position: absolute; inset: auto 0 0 0; padding: 8px; text-align: center;
-  background: rgba(242, 189, 77, .2); color: var(--orange); }
 .act { background: rgba(242, 189, 77, .35); }
 
 /* unified 2D/3D orthographic view */
