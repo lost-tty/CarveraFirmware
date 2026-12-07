@@ -27,8 +27,8 @@ jobs:
         with:
           submodules: true
 
-      - name: Ensure cpio
-        run: command -v cpio >/dev/null || (sudo apt-get update && sudo apt-get install -y cpio)
+      - name: Ensure zopfli
+        run: command -v zopfli >/dev/null || (sudo apt-get update && sudo apt-get install -y zopfli)
 
       - uses: actions/setup-node@v4
         with:

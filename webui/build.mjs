@@ -4,7 +4,6 @@
 import { build } from 'esbuild';
 import { execFileSync } from 'child_process';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { gzipSync } from 'zlib';
 
 const BUDGET = 64 * 1024;          // the flash the archive may take
 
@@ -20,13 +19,9 @@ const html = readFileSync('src/index.html', 'utf8').replace(/\n\s*/g, '');
 writeFileSync('dist/index.html', html);
 copyFileSync('src/scene/head.bin', 'dist/head.bin');
 
-const gzip = path => {
-  try { return execFileSync('zopfli', ['--gzip', '-c', path]); }
-  catch { return gzipSync(readFileSync(path), { level: 9 }); }
-};
 const files = ['index.html', 'app.js', 'app.css', 'head.bin'];
 const entries = files.map(name => {
-  const gz = gzip(`dist/${name}`);
+  const gz = execFileSync('zopfli', ['--gzip', '-c', `dist/${name}`]);
   writeFileSync(`dist/web/${name}.gz`, gz);
   return { name: `${name}.gz`, data: gz };
 });
