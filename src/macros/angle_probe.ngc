@@ -1,8 +1,9 @@
-(probe two points along an edge and align current WCS XY rotation)
+(probe two points along an edge; sets #153=angle deg, and WCS XY rotation unless #5=0)
 (#1 edge axis: 0 = edge along X [probe Y], 1 = edge along Y [probe X])
 (#2 probe direction: 1 or -1)
 (#3 step distance along edge in mm, non-zero; sign sets step direction)
 (#4 1: any tool may be in the spindle, else only the probe, T0)
+(#5 optional: 1 [default] sets G10 L2 P0 R#153, 0 measures #153 only)
 o<angle_probe> sub
   o1 if [[#4 EQ 0] AND [#<_active_tool> NE 0]]
     (MSG, error:angle probe needs the probe, T0, in the spindle; with Shift any tool)
@@ -13,50 +14,38 @@ o<angle_probe> sub
     o<angle_probe> return
   o2 endif
   G21 G90 G91.1 G17
-  #<back> = [-#2 * #<_atc_probe_retract>]
-  #<clr> = [-#2 * [#<_atc_probe_retract> + 3]]
-  #<slow> = [#2 * [#<_atc_probe_retract> + 1]]
+  #<pa> = [1 - #1]
+  o<probe_tap> call [#<pa>] [#2 * 35] [#<_atc_probe_fast_rate>] [#<_atc_probe_retract>]
+  #<x1> = #<_probe_x>
+  #<y1> = #<_probe_y>
   G91
   o3 if [#1 EQ 0]
-    G38.2 Y[#2 * 35] F#<_atc_probe_fast_rate>
-    G0 Y#<back>
-    G38.2 Y#<slow> F#<_atc_probe_slow_rate>
-    #<x1> = #<_probe_x>
-    #<y1> = #<_probe_y>
-    G0 Y#<clr>
+    G0 Y[-#2 * 3]
     G0 X#3
-    G38.2 Y[#2 * 35] F#<_atc_probe_fast_rate>
-    G0 Y#<back>
-    G38.2 Y#<slow> F#<_atc_probe_slow_rate>
-    #<dx> = [#<_probe_x> - #<x1>]
-    #<dy> = [#<_probe_y> - #<y1>]
-    G0 Y#<back>
-    o4 if [#3 LT 0]
-      #<dx> = [-#<dx>]
-      #<dy> = [-#<dy>]
-    o4 endif
-    #<ang> = ATAN[#<dy>]/[#<dx>]
   o3 else
-    G38.2 X[#2 * 35] F#<_atc_probe_fast_rate>
-    G0 X#<back>
-    G38.2 X#<slow> F#<_atc_probe_slow_rate>
-    #<x1> = #<_probe_x>
-    #<y1> = #<_probe_y>
-    G0 X#<clr>
+    G0 X[-#2 * 3]
     G0 Y#3
-    G38.2 X[#2 * 35] F#<_atc_probe_fast_rate>
-    G0 X#<back>
-    G38.2 X#<slow> F#<_atc_probe_slow_rate>
-    #<dx> = [#<_probe_x> - #<x1>]
-    #<dy> = [#<_probe_y> - #<y1>]
-    G0 X#<back>
-    o5 if [#3 LT 0]
-      #<dx> = [-#<dx>]
-      #<dy> = [-#<dy>]
-    o5 endif
-    #<ang> = ATAN[-#<dx>]/[#<dy>]
   o3 endif
-  G90
-  G10 L2 P0 R#<ang>
-  (DEBUG, WCS rotation #<ang> deg)
+  o<probe_tap> call [#<pa>] [#2 * 35] [#<_atc_probe_fast_rate>] [#<_atc_probe_retract>]
+  #<dx> = [#<_probe_x> - #<x1>]
+  #<dy> = [#<_probe_y> - #<y1>]
+  o4 if [#3 LT 0]
+    #<dx> = [-#<dx>]
+    #<dy> = [-#<dy>]
+  o4 endif
+  o5 if [#1 EQ 0]
+    #153 = ATAN[#<dy>]/[#<dx>]
+  o5 else
+    #153 = ATAN[-#<dx>]/[#<dy>]
+  o5 endif
+  #<set> = 1
+  o6 if [EXISTS[#5]]
+    #<set> = [#5 NE 0]
+  o6 endif
+  o7 if [#<set> NE 0]
+    G10 L2 P0 R#153
+    (DEBUG, WCS rotation #153 deg)
+  o7 else
+    (DEBUG, Angle #153 deg)
+  o7 endif
 o<angle_probe> endsub

@@ -1,4 +1,4 @@
-(bore/pocket center probe; sets #101=X size, #102=Y size)
+(bore/pocket center probe; sets #151/#152=X/Y size, #154/#155=X/Y center, #156=Z)
 (#1 rx, #2 ry [0=skip], #3 d, #4 h, #5 c, #6 f, #7 l, #8 r, #9 s)
 o<probe_bore> sub
   G21 G90 G91.1 G17
@@ -7,6 +7,7 @@ o<probe_bore> sub
   o10 if [#4 NE 0]
     o<probe_tap> call [2] [-ABS[#4]] [#6] [#8]
     #<pz> = #<_probe_z>
+    #156 = #<pz>
     G53 G0 Z[#<pz> + #5]
   o10 endif
   #<cx> = #5021
@@ -18,9 +19,10 @@ o<probe_bore> sub
       G53 G0 X#<cx>
       o<probe_tap> call [0] [-#1] [#6] [#8]
       #<cx> = [[#<p1> + #<_probe_x>] / 2]
-      #101 = [ABS[#<p1> - #<_probe_x>] + #3]
+      #151 = [ABS[#<p1> - #<_probe_x>] + #3]
+      #154 = #<cx>
       G53 G0 X#<cx>
-      (DEBUG, Bore X center #<cx> size #101)
+      (DEBUG, Bore X center #<cx> size #151)
     o21 endif
     o22 if [#2 GT 0]
       o<probe_tap> call [1] [#2] [#6] [#8]
@@ -28,9 +30,10 @@ o<probe_bore> sub
       G53 G0 Y#<cy>
       o<probe_tap> call [1] [-#2] [#6] [#8]
       #<cy> = [[#<p1> + #<_probe_y>] / 2]
-      #102 = [ABS[#<p1> - #<_probe_y>] + #3]
+      #152 = [ABS[#<p1> - #<_probe_y>] + #3]
+      #155 = #<cy>
       G53 G0 Y#<cy>
-      (DEBUG, Bore Y center #<cy> size #102)
+      (DEBUG, Bore Y center #<cy> size #152)
     o22 endif
   o20 endrepeat
   o30 if [#9 GE 1]

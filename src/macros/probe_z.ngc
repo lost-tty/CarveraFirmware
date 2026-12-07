@@ -1,4 +1,4 @@
-(fast + slow Z probe at current XY or machine #1 #2; leaves result in #<_probe_z> and [PRB:x,y,z:1])
+(fast + slow Z probe at current XY or machine #1 #2; leaves result in #<_probe_z>, #156 and [PRB:x,y,z:1])
 o<probe_z> sub
   G21 G90 G91.1 G17
   o100 if [EXISTS[#1] AND EXISTS[#2]]
@@ -11,9 +11,6 @@ o<probe_z> sub
   o100 else
     M497.5
   o100 endif
-  G38.2 Z#<_probe_mz> F#<_atc_probe_fast_rate>
-  G91 G0 Z#<_atc_probe_retract>
-  G38.2 Z[-1 - #<_atc_probe_retract>] F#<_atc_probe_slow_rate>
-  G91 G0 Z#<_atc_probe_retract>
-  G90
+  o<probe_tap> call [2] [#<_probe_mz>] [#<_atc_probe_fast_rate>] [#<_atc_probe_retract>]
+  #156 = #<_probe_z>
 o<probe_z> endsub

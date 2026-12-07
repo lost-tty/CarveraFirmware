@@ -29,6 +29,7 @@ o<m464> sub
     o11 if [#<h> NE 0]
       o<probe_tap> call [2] [-ABS[#<h>]] [#<f>] [#<r>]
       #<zt> = #<_probe_z>
+      #156 = #<zt>
     o11 endif
   o10 endif
   #<zc> = [#<zt> + #<c>]
@@ -39,11 +40,13 @@ o<m464> sub
   G53 G0 Z[#<zt> - ABS[#<e>]]
   o<probe_tap> call [0] [#<x>] [#<f>] [#<r>]
   #<cx> = [#<_probe_x> + [1 - 2 * [#<x> LT 0]] * #<d> / 2]
+  #154 = #<cx>
   G53 G0 Z#<zc>
   G53 G0 X[#<sx> + #<x>] Y#<sy>
   G53 G0 Z[#<zt> - ABS[#<e>]]
   o<probe_tap> call [1] [#<y>] [#<f>] [#<r>]
   #<cy> = [#<_probe_y> + [1 - 2 * [#<y> LT 0]] * #<d> / 2]
+  #155 = #<cy>
   G53 G0 Z#<zc>
   G53 G0 X#<cx> Y#<cy>
   (DEBUG, Outside corner X#<cx> Y#<cy>)

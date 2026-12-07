@@ -33,11 +33,11 @@ o<m460.1> sub
   o9 endif
   o<probe_bore> call [[#<kx> GT 0] * [#<kx> / 2 + 5]] [[#<ky> GT 0] * [#<ky> / 2 + 5]] [0] [#<h>] [#<c>] [#<f>] [#<l>] [#<r>] [#<s>]
   o20 if [[#<kx> GT 0] AND [#<ky> GT 0]]
-    #<tip> = [[#<kx> - #101 + #<ky> - #102] / 2]
+    #<tip> = [[#<kx> - #151 + #<ky> - #152] / 2]
   o20 elseif [#<kx> GT 0]
-    #<tip> = [#<kx> - #101]
+    #<tip> = [#<kx> - #151]
   o20 else
-    #<tip> = [#<ky> - #102]
+    #<tip> = [#<ky> - #152]
   o20 endif
   (DEBUG, Probe tip diameter #<tip> mm)
   (DEBUG, config set atc.probe.tip_diameter_mm #<tip>)

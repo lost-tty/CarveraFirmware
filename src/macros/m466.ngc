@@ -21,7 +21,8 @@ o<m466> sub
   o10 if [EXISTS[#<z>]]
     o<probe_tap> call [2] [#<z>] [#<f>] [#<r>]
     #<dir> = [1 - 2 * [#<z> LT 0]]
-    (DEBUG, Z probe #<_probe_z>)
+    #156 = #<_probe_z>
+    (DEBUG, Z probe #156)
     o11 if [#<s> GE 2]
       G10 L20 P0 Z[-#<dir> * #<r>]
     o11 endif
@@ -29,8 +30,8 @@ o<m466> sub
   o20 if [EXISTS[#<x>]]
     o<probe_tap> call [0] [#<x>] [#<f>] [#<r>]
     #<dir> = [1 - 2 * [#<x> LT 0]]
-    #<p> = [#<_probe_x> + #<dir> * #<d> / 2]
-    (DEBUG, X probe #<p>)
+    #154 = [#<_probe_x> + #<dir> * #<d> / 2]
+    (DEBUG, X probe #154)
     o21 if [#<s> GE 1]
       G10 L20 P0 X[-#<dir> * [#<r> + #<d> / 2]]
     o21 endif
@@ -38,8 +39,8 @@ o<m466> sub
   o30 if [EXISTS[#<y>]]
     o<probe_tap> call [1] [#<y>] [#<f>] [#<r>]
     #<dir> = [1 - 2 * [#<y> LT 0]]
-    #<p> = [#<_probe_y> + #<dir> * #<d> / 2]
-    (DEBUG, Y probe #<p>)
+    #155 = [#<_probe_y> + #<dir> * #<d> / 2]
+    (DEBUG, Y probe #155)
     o31 if [#<s> GE 1]
       G10 L20 P0 Y[-#<dir> * [#<r> + #<d> / 2]]
     o31 endif

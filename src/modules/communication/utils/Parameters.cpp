@@ -30,6 +30,7 @@ static bool machine_state(int n)
 bool Parameters::has(int n) const
 {
     if (n >= 101 && n <= 120) return true;
+    if (n >= 151 && n <= 156) return true;
     if (n >= 501 && n <= 520) return !std::isnan(persist.user_var(n - 501));
     switch (n) {
         case 2000: case 3026: case 3027: case 3033:
@@ -47,6 +48,10 @@ bool Parameters::get(int n, float &v) const
 {
     if (n >= 101 && n <= 120) {
         v = local[n - 101];
+        return true;
+    }
+    if (n >= 151 && n <= 156) {
+        v = probe[n - 151];
         return true;
     }
     if (n >= 501 && n <= 520) {
@@ -227,6 +232,10 @@ bool Parameters::set(int n, float v)
 {
     if (n >= 101 && n <= 120) {
         local[n - 101] = v;
+        return true;
+    }
+    if (n >= 151 && n <= 156) {
+        probe[n - 151] = v;
         return true;
     }
     if (n >= 501 && n <= 520) {

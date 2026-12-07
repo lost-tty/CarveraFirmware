@@ -435,14 +435,32 @@ bool GcodeDispatch::run_line(const SerialMessage &msg)
 
     const gcode::ParamStore *store= msg.params != nullptr ? msg.params : &params;
 
-    // M118 carries free text
-    if(s.size() - j >= 4 && memcmp(s.data() + j, "M118", 4) == 0
-       && (j + 4 == s.size() || s[j + 4] == ' ' || s[j + 4] == '\t')) {
-        if(machine_task.is_halted()) {
-            printk("error:Alarm lock\n");
-            return false;
+    // M118 carries free text; M118.1 P#<n> prints "#<n> = <value>"
+    if(s.size() - j >= 4 && memcmp(s.data() + j, "M118", 4) == 0) {
+        bool sub1= s.size() - j >= 6 && s[j + 4] == '.' && s[j + 5] == '1'
+                   && (j + 6 == s.size() || s[j + 6] == ' ' || s[j + 6] == '\t');
+        bool sub0= j + 4 == s.size() || s[j + 4] == ' ' || s[j + 4] == '\t';
+        if(sub0 || sub1) {
+            if(machine_task.is_halted()) {
+                printk("error:Alarm lock\n");
+                return false;
+            }
+            if(sub1) {
+                const char *p= s.c_str() + j + 6;
+                while(*p == ' ' || *p == '\t') p++;
+                if((*p == 'P' || *p == 'p') && p[1] == '#') {
+                    char *end;
+                    int n= strtol(p + 2, &end, 10);
+                    if(end != p + 2) {
+                        char buf[32];
+                        snprintf(buf, sizeof(buf), "#%d = [#%d]", n, n);
+                        return announce(buf, 0, msg.mark, store);
+                    }
+                }
+                return fail("M118.1 needs P#<n>");
+            }
+            return announce(s, j + 4, msg.mark, store);
         }
-        return announce(s, j + 4, msg.mark, store);
     }
 
     gcode::Line parsed; // local: modules may dispatch console lines while a line executes

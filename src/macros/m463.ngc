@@ -26,15 +26,18 @@ o<m463> sub
     o11 if [#<h> NE 0]
       o<probe_tap> call [2] [-ABS[#<h>]] [#<f>] [#<r>]
       #<pz> = #<_probe_z>
+      #156 = #<pz>
       G53 G0 Z[#<pz> + #<c>]
     o11 endif
   o10 endif
   #<sx> = #5041
   #<sy> = #5042
   o<probe_tap> call [0] [#<x>] [#<f>] [#<r>]
+  #154 = [#<_probe_x> + [1 - 2 * [#<x> LT 0]] * #<d> / 2]
   #<cx> = [#5041 + [1 - 2 * [#<x> LT 0]] * [#<r> + #<d> / 2]]
   G0 X#<sx>
   o<probe_tap> call [1] [#<y>] [#<f>] [#<r>]
+  #155 = [#<_probe_y> + [1 - 2 * [#<y> LT 0]] * #<d> / 2]
   #<cy> = [#5042 + [1 - 2 * [#<y> LT 0]] * [#<r> + #<d> / 2]]
   G0 Y#<sy>
   (DEBUG, Inside corner WCS X#<cx> Y#<cy>)

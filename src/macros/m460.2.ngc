@@ -36,11 +36,11 @@ o<m460.2> sub
   o11 endif
   o<probe_boss> call [ABS[#<x>] / 2] [ABS[#<y>] / 2] [#<j>] [0] [#<e>] [#<h>] [#<c>] [#<f>] [#<l>] [#<r>] [#<s>]
   o20 if [[#<x> NE 0] AND [#<y> NE 0]]
-    #<tip> = [[#101 - ABS[#<x>] + #102 - ABS[#<y>]] / 2]
+    #<tip> = [[#151 - ABS[#<x>] + #152 - ABS[#<y>]] / 2]
   o20 elseif [#<x> NE 0]
-    #<tip> = [#101 - ABS[#<x>]]
+    #<tip> = [#151 - ABS[#<x>]]
   o20 else
-    #<tip> = [#102 - ABS[#<y>]]
+    #<tip> = [#152 - ABS[#<y>]]
   o20 endif
   (DEBUG, Probe tip diameter #<tip> mm)
   (DEBUG, config set atc.probe.tip_diameter_mm #<tip>)

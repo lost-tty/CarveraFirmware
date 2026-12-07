@@ -1,9 +1,9 @@
-(M465 [X dir | Y dir] [L span] [S 1] probes two points on an edge and sets WCS XY rotation)
+(M465 [X dir | Y dir] [L span] [S 0|1]: probe two points on an edge, store #153, and set WCS rotation if S!=0)
 o<m465> sub
   #<axis> = 0
   #<dir> = 1
   #<span_mm> = 20
-  #<any> = 0
+  #<set> = 1
   o1 if [EXISTS[#<x>]]
     #<axis> = 1
     #<dir> = [1 - 2 * [#<x> LT 0]]
@@ -15,7 +15,7 @@ o<m465> sub
     #<span_mm> = #<l>
   o2 endif
   o3 if [EXISTS[#<s>]]
-    #<any> = #<s>
+    #<set> = [#<s> NE 0]
   o3 endif
-  o<angle_probe> call [#<axis>] [#<dir>] [#<span_mm>] [#<any>]
+  o<angle_probe> call [#<axis>] [#<dir>] [#<span_mm>] [0] [#<set>]
 o<m465> endsub

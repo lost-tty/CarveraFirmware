@@ -4,7 +4,7 @@ class StreamOutput;
 
 #include "GcodeLine.h"
 
-// #101-#120 volatile, #501-#520 EEPROM, #2000/#3026/#3027/#3033/#5021-#5044 read-only machine state,
+// #101-#120 volatile, #151-#156 probe results, #501-#520 EEPROM, #2000/#3026/#3027/#3033/#5021-#5044 read-only machine state,
 class Parameters : public gcode::ParamStore {
 public:
     // Registers a module's constant parameter table. The caller owns the Table node.
@@ -35,5 +35,6 @@ private:
     bool caught_up() const;
     static Table *tables;
     float local[20] = {};
+    float probe[6] = {};
     mutable bool behind_ = false;
 };
