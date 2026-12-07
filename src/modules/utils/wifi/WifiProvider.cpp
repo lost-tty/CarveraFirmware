@@ -38,6 +38,9 @@ static_assert(WIFI_TX_PEERS >= MAX_SESSIONS + WEB_PEERS,
 #include "libs/DeferredWake.h"
 
 #include <math.h>
+#include <cerrno>
+#include <new>
+#include "ff.h"
 
 #define WIFI_CONFIG(X) \
     X(bool, enable, "enable", true) \
@@ -112,7 +115,7 @@ void WifiProvider::on_module_loaded()
         link.start(tcp_link_no, data_pin);
 
     SimpleShell::add_command(shell_slot, "wifi", &WifiProvider::shell, this,
-                             "wifi webserver|tcp|clients - the module's web page, TCP, clients");
+                             "wifi webserver|tcp|clients|flashread|flashwrite|ota");
 
     // Register for events
     ADD_MCODE(m482, 482, IMMEDIATE, WifiProvider::query_sta_param);
@@ -207,6 +210,9 @@ void WifiProvider::query_ap_param(Gcode *gcode)
 }
 
 const SimpleShell::Sub<WifiProvider> WifiProvider::SUBS[] = {
+    {"flashread", &WifiProvider::sub_flashread, "<address> <length> <sd-file> - dump module flash"},
+    {"flashwrite", &WifiProvider::sub_flashwrite, "<address> <sd-file> - program and verify module flash"},
+    {"ota", &WifiProvider::sub_ota, "- start the module's own OTA update"},
     {"webserver", &WifiProvider::sub_webserver, "on [port] | off - the module's own web server"},
     {"clients", &WifiProvider::sub_clients, "- the console sessions and the module's client list"},
     {"tcp", &WifiProvider::sub_tcp, "- the console server's TCP window"},
@@ -216,6 +222,195 @@ const SimpleShell::Sub<WifiProvider> WifiProvider::SUBS[] = {
 void WifiProvider::shell(void* self, const char* cmd, std::string args, StreamOutput* stream)
 {
     SimpleShell::dispatch(static_cast<WifiProvider*>(self), SUBS, cmd, args, stream);
+}
+
+struct WifiProvider::FlashTransfer {
+    FIL_t file;
+    std::string path, partial;
+    uint32_t base, length, done;
+    bool write;
+};
+
+static bool flash_number(const std::string& word, uint32_t& result)
+{
+    if (word.empty() || word[0] < '0' || word[0] > '9')
+        return false;
+    char* end;
+    errno = 0;
+    unsigned long n = strtoul(word.c_str(), &end, word.compare(0, 2, "0x") == 0 ||
+                               word.compare(0, 2, "0X") == 0 ? 16 : 10);
+    if (errno || *end || n > UINT32_MAX)
+        return false;
+    result = n;
+    return true;
+}
+
+void WifiProvider::sub_flashread(std::string args, StreamOutput* stream)
+{
+    start_flash(false, args, stream);
+}
+
+void WifiProvider::sub_flashwrite(std::string args, StreamOutput* stream)
+{
+    start_flash(true, args, stream);
+}
+
+void WifiProvider::start_flash(bool write, std::string args, StreamOutput* stream)
+{
+    if (!link.running()) {
+        stream->printf("error:wifi module initialization failed\r\n");
+        return;
+    }
+    if (flash_transfer) {
+        stream->printf("error:wifi flash transfer busy\r\n");
+        return;
+    }
+    uint32_t base, length = 0;
+    if (!flash_number(shift_parameter(args), base) ||
+        (!write && (!flash_number(shift_parameter(args), length) || !length)) || args.empty()) {
+        stream->printf("usage: wifi %s\r\n", write ? "flashwrite <address> <sd-file>" :
+                                                    "flashread <address> <length> <sd-file>");
+        return;
+    }
+    std::string path = absolute_from_relative(args, stream);
+    if (path.compare(0, 4, "/sd/") != 0) {
+        stream->printf("error:expected an SD card file\r\n");
+        return;
+    }
+    FlashTransfer* t = new (std::nothrow) FlashTransfer;
+    if (!t) {
+        stream->printf("error:out of memory\r\n");
+        return;
+    }
+    t->path = path.substr(3);
+    t->partial = t->path + ".part";
+    FRESULT fr;
+    if (write) {
+        fr = f_open(&t->file, t->path.c_str(), FA_READ);
+        if (fr == FR_OK)
+            length = f_size(&t->file);
+    } else {
+        fr = f_stat(t->path.c_str(), nullptr);
+        if (fr == FR_OK)
+            fr = FR_EXIST;
+        else if (fr == FR_NO_FILE)
+            fr = f_open(&t->file, t->partial.c_str(), FA_WRITE | FA_CREATE_NEW);
+    }
+    if (fr != FR_OK) {
+        stream->printf("error:cannot open flash transfer file (FatFs %u)\r\n", (unsigned)fr);
+        delete t;
+        return;
+    }
+    if (!length || length - 1 > UINT32_MAX - base) {
+        f_close(&t->file);
+        if (!write)
+            f_unlink(t->partial.c_str());
+        delete t;
+        stream->printf("error:empty or overflowing flash range\r\n");
+        return;
+    }
+    t->write = write;
+    t->base = base;
+    t->done = 0;
+    t->length = length;
+    flash_transfer = t;
+    stream->printf("wifi flash %s started: %lu bytes at 0x%08lx\r\n",
+                   write ? "write" : "read", (unsigned long)length, (unsigned long)base);
+    wake_main();
+}
+
+void WifiProvider::service_flash()
+{
+    FlashTransfer* t = flash_transfer;
+    if (!t)
+        return;
+    uint8_t data[M8266_FLASH_READ_MAX], verify[M8266_FLASH_WRITE_MAX];
+    uint32_t address = t->base + t->done;
+    uint32_t left = t->length - t->done;
+    // Keep each SPI transfer within one ESP8266 flash sector.
+    constexpr uint32_t sector_size = 4096;
+    uint32_t sector_left = sector_size - address % sector_size;
+    if (left > sector_left)
+        left = sector_left;
+    unsigned limit = t->write ? M8266_FLASH_WRITE_MAX : M8266_FLASH_READ_MAX;
+    uint8_t n = left < limit ? left : limit;
+    UINT count = 0;
+    u16 status = 0;
+    FRESULT fr = FR_OK;
+    M8266Refusal refusal{};
+    bool ok;
+    if (t->write) {
+        fr = f_read(&t->file, data, n, &count);
+        ok = fr == FR_OK && count == n && locked([&] {
+            // The vendor write flag's erase semantics are unknown. Use ordinary writes.
+            if (!M8266WIFI_SPI_Write_On_Module_Flash(address, data, n, 0, &status))
+                return false;
+            for (uint8_t at = 0; at < n;) {
+                uint8_t got = M8266WIFI_SPI_Read_Flash_Diagnostic(address + at, verify + at, n - at, &status, &refusal);
+                if (!got)
+                    return false;
+                at += got;
+            }
+            return memcmp(data, verify, n) == 0;
+        });
+    } else {
+        n = locked([&] { return M8266WIFI_SPI_Read_Flash_Diagnostic(address, data, n, &status, &refusal); });
+        if (n)
+            fr = f_write(&t->file, data, n, &count);
+        ok = n && fr == FR_OK && count == n;
+    }
+    if (ok) {
+        t->done += n;
+        if (t->done < t->length) {
+            wake_main();
+            return;
+        }
+    }
+    FRESULT closed = f_close(&t->file);
+    if (fr == FR_OK)
+        fr = closed;
+    if (!t->write) {
+        if (ok && fr == FR_OK)
+            fr = f_rename(t->partial.c_str(), t->path.c_str());
+        if (!ok || fr != FR_OK)
+            f_unlink(t->partial.c_str());
+    }
+    if (ok && fr == FR_OK)
+        THEKERNEL->streams.printf("wifi flash %s complete: %lu bytes\r\n",
+                                  t->write ? "write verified" : "read", (unsigned long)t->done);
+    else
+        THEKERNEL->streams.printf("error:wifi flash transfer after %lu bytes at 0x%08lx (module 0x%04x, FatFs %u)\r\n",
+                                  (unsigned long)t->done, (unsigned long)address, status, (unsigned)fr);
+    if (refusal.len) {
+        static const char hex[] = "0123456789abcdef";
+        char text[sizeof(refusal.payload) * 2 + 1];
+        for (unsigned i = 0; i < refusal.len; ++i) {
+            text[2 * i] = hex[refusal.payload[i] >> 4];
+            text[2 * i + 1] = hex[refusal.payload[i] & 15];
+        }
+        text[2 * refusal.len] = 0;
+        THEKERNEL->streams.printf("M8266 cmd 0x46 refusal payload (%u bytes): %s\r\n",
+                                  (unsigned)refusal.len, text);
+    }
+    delete t;
+    flash_transfer = nullptr;
+}
+
+void WifiProvider::sub_ota(std::string args, StreamOutput* stream)
+{
+    if (!link.running()) {
+        stream->printf("error:wifi module initialization failed\r\n");
+        return;
+    }
+    if (!args.empty() || flash_transfer) {
+        stream->printf("error:wifi ota takes no arguments and requires no active flash transfer\r\n");
+        return;
+    }
+    u16 status = 0;
+    if (locked([&] { return M8266WIFI_SPI_Start_Module_OTA(&status); }))
+        stream->printf("wifi module accepted OTA start\r\n");
+    else
+        module_error("OTA start", status, stream);
 }
 
 // the window can only be set at boot: a connection keeps the window its server had when it
@@ -423,6 +618,7 @@ void WifiProvider::service()
         }
         link.rx_release();
     }
+    service_flash();
     console.pump();
     if (web != nullptr)
         web->service();

@@ -75,6 +75,13 @@ private:
     void sub_webserver(std::string args, StreamOutput* stream);
     void sub_tcp(std::string args, StreamOutput* stream);
     void sub_clients(std::string args, StreamOutput* stream);
+    void sub_flashread(std::string args, StreamOutput* stream);
+    void sub_flashwrite(std::string args, StreamOutput* stream);
+    void sub_ota(std::string args, StreamOutput* stream);
+    void start_flash(bool write, std::string args, StreamOutput* stream);
+    void service_flash();
+    struct FlashTransfer;
+    FlashTransfer* flash_transfer = nullptr;
     static const SimpleShell::Sub<WifiProvider> SUBS[];
     SimpleShell::Registered shell_slot;
 

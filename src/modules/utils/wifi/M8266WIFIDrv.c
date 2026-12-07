@@ -520,6 +520,74 @@ static u8 send(uint8_t* f, uint16_t len, u16* status)
     return transact(f, len, 32, 0, 0, status);
 }
 
+static u8 module_command(uint8_t* frame, u8 error_code, u16* status)
+{
+    if (!send(frame, frame[1] + 3, status))
+        return 0;
+    if (frame[1] == 0 || frame[2] != 0) {
+        fail(status, frame[1] == 0 ? 0x30 : error_code);
+        return 0;
+    }
+    return 1;
+}
+
+u8 M8266WIFI_SPI_Read_On_Module_Flash(u32 addr, u8* data, u8 len, u16* status)
+{
+    return M8266WIFI_SPI_Read_Flash_Diagnostic(addr, data, len, status, NULL);
+}
+
+u8 M8266WIFI_SPI_Read_Flash_Diagnostic(u32 addr, u8* data, u8 len, u16* status, M8266Refusal* refusal)
+{
+    if (refusal)
+        refusal->len = 0;
+    if (!begin("1.1.8-X", status))
+        return 0;
+    if (len > M8266_FLASH_READ_MAX)
+        len = M8266_FLASH_READ_MAX;
+    uint8_t f[32] = {0x46, 5, addr >> 24, addr >> 16, addr >> 8, addr, len};
+    if (!module_command(f, 0x61, status)) {
+        // Only these errors follow checksum and command validation of an 'x' reply.
+        if (refusal && status && (u8)*status >= 0x45 && (u8)*status <= 0x48) {
+            refusal->len = f[1];
+            memcpy(refusal->payload, f + 2, refusal->len);
+        }
+        return 0;
+    }
+    if (f[1] <= 2) {
+        fail(status, 0x30);
+        return 0;
+    }
+    if (len > f[1] - 2)
+        len = f[1] - 2;
+    memcpy(data, f + 4, len);
+    return len;
+}
+
+u8 M8266WIFI_SPI_Write_On_Module_Flash(u32 addr, const u8* data, u8 len, u8 flag, u16* status)
+{
+    if (!begin("1.1.8-X", status))
+        return 0;
+    if (len > M8266_FLASH_WRITE_MAX)
+        len = M8266_FLASH_WRITE_MAX;
+    uint8_t f[32] = {0x47, len + 6, addr >> 24, addr >> 16, addr >> 8, addr, flag == 1, len};
+    memcpy(f + 8, data, len);
+    return module_command(f, 0x61, status);
+}
+
+u8 M8266WIFI_SPI_Start_Module_OTA(u16* status)
+{
+    if (!begin("1.1.6-1", status))
+        return 0;
+    uint8_t f[32] = {0x3a, 1, 0};
+    seal(f);
+    if (!transact(f, 4, 32, 1, 0, status))
+        return 0;
+    if (f[1] && f[2] == 0)
+        return 1;
+    fail(status, f[1] ? 0x43 : 0x30);
+    return 0;
+}
+
 static u8 query(uint8_t cmd, uint8_t* f, u16* status)
 {
     if (!begin(NULL, status))

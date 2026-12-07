@@ -88,6 +88,14 @@ u8 M8266HostIf_SPI_Select(uint32_t spi_base_addr, uint32_t spi_clock, u16* statu
 u8 M8266WIFI_SPI_Interface_Communication_OK(u8* byte);
 u32 M8266WIFI_SPI_Interface_Communication_Stress_Test(u32 max_times);
 u8 M8266WIFI_SPI_Get_Module_Info(u32* module_id, u8* flash_size, char* fw_ver, u16* status);
+// Flash reads return bytes copied; writes and OTA start return success.
+enum { M8266_FLASH_READ_MAX = 24, M8266_FLASH_WRITE_MAX = 20 };
+u8 M8266WIFI_SPI_Read_On_Module_Flash(u32 addr, u8* data, u8 len, u16* status);
+// A validated refusal frame can have up to 29 payload bytes in the 32-byte SPI buffer.
+typedef struct { u8 len, payload[29]; } M8266Refusal;
+u8 M8266WIFI_SPI_Read_Flash_Diagnostic(u32 addr, u8* data, u8 len, u16* status, M8266Refusal* refusal);
+u8 M8266WIFI_SPI_Write_On_Module_Flash(u32 addr, const u8* data, u8 len, u8 flag, u16* status);
+u8 M8266WIFI_SPI_Start_Module_OTA(u16* status);
 u8 M8266WIFI_SPI_Get_Opmode(u8* op_mode, u16* status);
 u8 M8266WIFI_SPI_Set_Opmode(u8 op_mode, u8 saved, u16* status);
 u8 M8266WIFI_SPI_Set_Tx_Max_Power(u8 tx_max_power, u16* status);
