@@ -303,9 +303,11 @@ void StepTicker::start_brake()
     brake_per_mm= path_per_mm(current_block);
     // the brake is the profile's leg to rest: its deceleration follows 16 t^2 (1 - t)^2 of the
     // peak over its time T = v / mean, so it starts and ends without a jerk step
-    // a stream already slowing keeps that deceleration as the floor, or the hold would let go first
+    // a stream already slowing keeps that deceleration as the floor, or the hold would let go first;
+    // a non-resumable stop (jog release) brakes immediately at peak without the S-curve lead-in
     float peak= (float)path_decel * brake_scale;
-    float d0= brake_v2 * (float)stream.slope() / ((float)(1 << StepStream::k_add_shift) * brake_c);
+    float d0= !resumable_ ? peak
+            : brake_v2 * (float)stream.slope() / ((float)(1 << StepStream::k_add_shift) * brake_c);
     if(d0 < 0.0F) d0= 0.0F;
     if(d0 > peak) d0= peak;
     brake_d0= 2.0F * d0;
