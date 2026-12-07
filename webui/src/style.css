@@ -11,9 +11,11 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   font: var(--fs-md)/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  overflow: hidden; }
+  overflow: hidden; touch-action: manipulation; }
 button { font-family: inherit; font-size: var(--fs-md); line-height: 1.35; color: var(--text);
-  background: var(--grid); border: 0; border-radius: 4px; padding: 2px 9px; cursor: pointer; }
+  background: var(--grid); border: 0; border-radius: 4px; padding: 2px 9px; cursor: pointer;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  touch-action: manipulation; }
 button:hover { background: #3d4049; }
 button.on { background: rgba(242, 189, 77, .4); }
 select, input[type=search], input.num { background: var(--s0); border: 1px solid var(--grid);
@@ -607,6 +609,11 @@ input.fname { background: #15161a; border: 1px solid var(--orange); border-radiu
 @media (max-width: 900px) {
   .app { flex-direction: column; }
   .view { flex: 1; min-height: 240px; }
-  .side { width: 100%; max-height: 56%; border-left: 0; border-top: 1px solid var(--grid); }
+  .side { width: 100%; max-height: 56%; border-left: 0; border-top: 1px solid var(--grid);
+    overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .tabbar { position: sticky; top: 0; z-index: 2; }
+  .tab { flex: none; overflow: visible; }
+  .files { height: auto; }
+  .flist { max-height: 50vh; }
   .halt { left: 50%; max-width: calc(100vw - 24px); }
 }
