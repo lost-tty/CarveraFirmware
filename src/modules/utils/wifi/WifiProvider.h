@@ -98,7 +98,8 @@ private:
     WebServer* web = nullptr;
     u8 web_link_no = 0xFF;
 
-    int connection_fail_count;
+    bool console_ready = false;
+    bool beacon_ready = false;
     char ap_address[16];
     char ap_netmask[16];
     char sta_address[16];

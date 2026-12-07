@@ -84,7 +84,6 @@ void WifiProvider::on_module_loaded()
     tcp_link_no = 1;
     next_available_link_no = 2;
     wifi_init_ok = false;
-    connection_fail_count = 0;
 
     const WifiConfig &wifi_config = ConfigTable::config<WifiConfig>(wifi_provider_config_groups);
     configure(&wifi_config);
@@ -109,7 +108,8 @@ void WifiProvider::on_module_loaded()
         printk("Error: WiFi interrupt pin must be on P0 or P2.\n");
     }
     console.attach(&link, tcp_link_no);
-    link.start(tcp_link_no, data_pin);
+    if (wifi_init_ok)
+        link.start(tcp_link_no, data_pin);
 
     SimpleShell::add_command(shell_slot, "wifi", &WifiProvider::shell, this,
                              "wifi webserver|tcp|clients - the module's web page, TCP, clients");
@@ -237,6 +237,10 @@ void WifiProvider::sub_tcp(std::string, StreamOutput* stream)
 
 void WifiProvider::sub_clients(std::string, StreamOutput* stream)
 {
+    if (!wifi_init_ok || !console_ready || !beacon_ready)
+        stream->printf("wifi startup: SPI %s, console %s, discovery %s\r\n",
+                       wifi_init_ok ? "ready" : "failed", console_ready ? "ready" : "down",
+                       beacon_ready ? "ready" : "down");
     console.list(stream);
     if (web != nullptr)
         web->list(stream);
@@ -342,8 +346,8 @@ void WifiProvider::on_second_tick()
     bool listed = false;
     {
         ModuleLock lock;
-        listed = M8266WIFI_SPI_List_Clients_On_A_TCP_Server(tcp_link_no, &client_num, clients,
-                                                            &status);
+        listed = console_ready && M8266WIFI_SPI_List_Clients_On_A_TCP_Server(
+            tcp_link_no, &client_num, clients, &status);
         list_status = listed ? 0 : status;
         list_count = client_num;
         M8266WIFI_SPI_Get_STA_Connection_Status(&connection_status, &status);
@@ -372,25 +376,12 @@ void WifiProvider::on_second_tick()
             M8266WIFI_SPI_Query_STA_Param(STA_PARAM_TYPE_NETMASK_ADDR, (u8*)sta_netmask,
                                           &param_len, &status);
         }
-        send_beacon(sta_address, sta_netmask, client_num);
-        connection_fail_count = 0;
-    } else if (connection_status == 2 || connection_status == 3 || connection_status == 4) {
-        // Connection failed
-        connection_fail_count++;
-        if (connection_fail_count > 10) {
-            // Disconnect WiFi
-            u8 dropped;
-            dropped = locked([&] { return M8266WIFI_SPI_STA_DisConnect_Ap(&status); });
-            if (dropped) {
-                printk("STA connection timeout, disconnected!\n");
-            }
-            connection_fail_count = 0;
-        }
-    } else {
-        connection_fail_count = 0;
+        if (beacon_ready)
+            send_beacon(sta_address, sta_netmask, client_num);
     }
 
-    send_beacon(ap_address, ap_netmask, client_num);
+    if (beacon_ready)
+        send_beacon(ap_address, ap_netmask, client_num);
 }
 
 // "name,ip,port,busy" to the network's broadcast address: how clients find the machine.
@@ -654,8 +645,16 @@ void WifiProvider::init_wifi_module()
     u8 param_len = 0;
 
     M8266HostIf_Init();
-    if (M8266WIFI_Module_Init_Via_SPI() == 0) {
-        printk("error:wifi module init failed\n");
+    M8266WIFI_Module_Hardware_Reset();
+    if (!M8266WIFI_Module_Init_Via_SPI()) {
+        // Retry before any link task or clients start. Reset also restores the module's
+        // SPI mode if the first handshake failed after switching clock phase.
+        M8266WIFI_Module_Hardware_Reset();
+        delay_ms(1000);
+        if (!M8266WIFI_Module_Init_Via_SPI()) {
+            printk("error:wifi module init failed after retry\n");
+            return;
+        }
     }
 
     // the router gets this name by DHCP, from the module's next lease on
@@ -663,10 +662,20 @@ void WifiProvider::init_wifi_module()
         module_error("set hostname", status);
     }
 
-    setup_tcp_server(tcp_link_no, tcp_port, MAX_SESSIONS);
-    if (M8266WIFI_SPI_Setup_Connection(0, udp_recv_port, const_cast<char*>("192.168.4.255"), 0,
-                                       udp_link_no, 3, &status) == 0) {
-        module_error("beacon link setup", status);
+    // Retry only links that failed. Opening a link again drops its existing clients.
+    for (unsigned attempt = 0; attempt < 3; ++attempt) {
+        if (!console_ready)
+            console_ready = setup_tcp_server(tcp_link_no, tcp_port, MAX_SESSIONS);
+        if (!beacon_ready) {
+            beacon_ready = M8266WIFI_SPI_Setup_Connection(0, udp_recv_port,
+                const_cast<char*>("192.168.4.255"), 0, udp_link_no, 3, &status);
+            if (!beacon_ready)
+                module_error("beacon link setup", status);
+        }
+        if (console_ready && beacon_ready)
+            break;
+        if (attempt < 2)
+            delay_ms(500);
     }
 
     // the beacon's broadcast address comes from these
@@ -705,7 +714,6 @@ u8 WifiProvider::M8266WIFI_Module_Init_Via_SPI()
     // stress test there gets / 4, about 24 MHz, as before
     // CPU / 4, 25 MHz: the Carvera's module fails at / 2
     const u32 prescaler = 4;
-    M8266WIFI_Module_Hardware_Reset();
     M8266HostIf_SPI_SetSpeed(prescaler);
     delay_ms(1);
     if (M8266HostIf_SPI_Select((uint32_t)M8266WIFI_INTERFACE_SPI, SystemCoreClock / prescaler,
@@ -784,8 +792,11 @@ bool WifiProvider::add_http(WebServer* w, uint16_t port, uint8_t max_clients)
         return false;
 
     uint8_t link_no = getNextLinkNo();
-    if (!setup_tcp_server(link_no, port, max_clients))
-        return false;
+    if (!setup_tcp_server(link_no, port, max_clients)) {
+        delay_ms(500);
+        if (!setup_tcp_server(link_no, port, max_clients))
+            return false;
+    }
 
     web_link_no = link_no;
     web = w;

@@ -370,13 +370,17 @@ static u8 transact(uint8_t* f, uint8_t tx_len, uint8_t rx_len, uint16_t pre_wait
         return 0;
     }
     // Newer modules refuse a request with 'x' and a reason code.
-    if (module_older("1.1.6-N", NULL) || f[2] != 'x')
+    if (!f[1] || module_older("1.1.6-N", NULL) || f[2] != 'x')
         return 1;
 
     if (!status)
         return 0;
 
     *status = (u16)(reg_read() << 8);
+    if (f[1] < 2) {
+        *status |= 0x48;  // A bare 'x' has no reason byte.
+        return 0;
+    }
     switch (f[3]) {
     case 0: return 1;
     case 1: *status |= 0x45; break;
