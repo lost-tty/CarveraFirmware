@@ -871,6 +871,20 @@ void Robot::on_gcode_received(Gcode *argument)
             case 20: this->inch_mode = true;   break;
             case 21: this->inch_mode = false;   break;
 
+            case 52: { // G52 [X] [Y] [Z]: local coordinate system shift inside active WCS (shares g92_offset)
+                if(!gcode->has_letter('X') && !gcode->has_letter('Y') && !gcode->has_letter('Z')) {
+                    g92_offset= wcs_t(0.0F, 0.0F, 0.0F);
+                } else {
+                    float x, y, z;
+                    std::tie(x, y, z) = g92_offset;
+                    if(gcode->has_letter('X')) x= -to_millimeters(gcode->get_value('X')) + 0.0F;
+                    if(gcode->has_letter('Y')) y= -to_millimeters(gcode->get_value('Y')) + 0.0F;
+                    if(gcode->has_letter('Z')) z= -to_millimeters(gcode->get_value('Z')) + 0.0F;
+                    g92_offset= wcs_t(x, y, z);
+                }
+                break;
+            }
+
             case 54: case 55: case 56: case 57: case 58: case 59:
                 // select WCS 0-8: G54..G59, G59.1, G59.2, G59.3
                 current_wcs = gcode->g() - 54;
