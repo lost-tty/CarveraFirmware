@@ -121,20 +121,27 @@ export function connect() {
 }
 
 export function askTemp() {
-  return fetch('/cmd/get?temp%20history').then(r => (r.ok ? r.text() : '')).then(t => {
-    const [, w, m, list] = t.trim().split(/\s+/);
-    if (!m) return;
-    lastTempAt = Date.now();
-    update(s => {
-      s.tempWarn = +w || 51;
-      s.tempMax = +m || 60;
-      if (list) s.tempHist = list.split(',').map(Number).filter(Number.isFinite).slice(-20);
-    });
-  }).catch(() => {});
+  return fetch('/cmd/get?temp%20history')
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+    .then(t => {
+      const [, w, m, list] = t.trim().split(/\s+/);
+      const warn = +w, max = +m;
+      if (!Number.isFinite(warn) || !Number.isFinite(max)) return;
+      lastTempAt = Date.now();
+      update(s => {
+        s.tempWarn = warn;
+        s.tempMax = max;
+        if (list) s.tempHist = list.split(',').map(Number).filter(Number.isFinite).slice(-20);
+      });
+    })
+    .catch(e => log('Temp history failed: ' + e.message));
 }
 
 function post(path, body) {
-  return fetch(path, { method: 'POST', body });
+  return fetch(path, { method: 'POST', body }).then(r => {
+    if (!r.ok) throw new Error(r.status);
+    return r;
+  });
 }
 
 // A console line, as typed: its output comes back on the stream. `shown` is what the log

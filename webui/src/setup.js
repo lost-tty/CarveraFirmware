@@ -3,7 +3,7 @@
 // module, whose round stock takes the block's place), the block, the round stock, the tools
 // T1..T6 with their bits and lengths; and where the machine's config puts the anchors, the
 // rack and the chuck, asked of it at each connection.
-import { S, update } from './store.js';
+import { S, update, log } from './store.js';
 import { getConfig, setConfig, fetchFile, putFile } from './api.js';
 import { parseStatus, nums } from './parse.js';
 import { hasRack, bedZ, probeLength } from './scene/model.js';
@@ -61,6 +61,12 @@ const KEYS = ['anchor1_x', 'anchor1_y', 'anchor2_offset_x', 'anchor2_offset_y',
               'toolrack_offset_x', 'toolrack_offset_y', 'toolrack_z',
               'rotation_offset_y', 'bed_z'];
 
+const reportErr = (what, e) => {
+  const msg = `${what}: ${e.message}`;
+  log('error:' + msg);
+  update(s => { s.err = msg; });
+};
+
 export function saveBedZ(z) {
   const v = +z.toFixed(2);
   update(s => {
@@ -71,16 +77,17 @@ export function saveBedZ(z) {
       s.setup = next;
     }
   }, 'setup');
-  if (S.link === 'up') setConfig('coordinate.bed_z', v).catch(() => {});
+  if (S.link === 'up') setConfig('coordinate.bed_z', v).catch(e => reportErr('Save bed_z failed', e));
 }
 
 export async function askRack() {
   const got = {};
   for (const k of KEYS) {
     try {
-      got[k] = parseFloat(await getConfig('coordinate.' + k));
+      const v = parseFloat(await getConfig('coordinate.' + k));
+      if (Number.isFinite(v)) got[k] = v;
     } catch (e) {
-      // not in this config: the default stands
+      if (e.message !== '404') log(`Config coordinate.${k} failed: ${e.message}`);
     }
   }
   update(s => { s.rack = got; }, 'rack');
@@ -94,7 +101,7 @@ export async function askTools() {
     const db = normalizeTools(JSON.parse(text));
     update(s => { s.tools = db; }, 'tools');
   } catch (e) {
-    // /sd/tools.json does not exist yet
+    if (e.message !== '404') reportErr('Load tools.json failed', e);
   }
 }
 
@@ -104,7 +111,8 @@ export function saveTools(db) {
   clearTimeout(toolSaveTimer);
   toolSaveTimer = setTimeout(() => {
     if (S.link !== 'up') return;
-    putFile(TOOLS_PATH, JSON.stringify(clean, null, 2)).catch(() => {});
+    putFile(TOOLS_PATH, JSON.stringify(clean, null, 2))
+      .catch(e => reportErr('Save tools.json failed', e));
   }, 400);
 }
 

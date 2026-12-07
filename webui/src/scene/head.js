@@ -35,7 +35,7 @@ function decodeHead(buf, col = [0.42, 0.45, 0.50, 1]) {
 export function loadHeadMesh(cb) {
   if (cached) { cb(cached); return; }
   fetch('/head.bin')
-    .then(r => (r.ok ? r.arrayBuffer() : null))
-    .then(buf => { if (buf) { cached = decodeHead(buf); cb(cached); } })
-    .catch(() => {});
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    .then(buf => { cached = decodeHead(buf); cb(cached); })
+    .catch(e => console.warn('head.bin load failed:', e));
 }
