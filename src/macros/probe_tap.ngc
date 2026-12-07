@@ -1,0 +1,23 @@
+(double-tap G38.2 probe along one axis; leaves MCS contact in #<_probe_x/_y/_z> and ends in G90)
+(#1 axis: 0=X 1=Y 2=Z; #2 signed travel mm; #3 fast feed; #4 retract mm)
+o<probe_tap> sub
+  #<dir> = [1 - 2 * [#2 LT 0]]
+  G91
+  o1 if [#1 EQ 0]
+    G38.2 X#2 F#3
+    G0 X[-#<dir> * #4]
+    G38.2 X[#<dir> * [#4 + 1]] F#<_atc_probe_slow_rate>
+    G0 X[-#<dir> * #4]
+  o1 elseif [#1 EQ 1]
+    G38.2 Y#2 F#3
+    G0 Y[-#<dir> * #4]
+    G38.2 Y[#<dir> * [#4 + 1]] F#<_atc_probe_slow_rate>
+    G0 Y[-#<dir> * #4]
+  o1 else
+    G38.2 Z#2 F#3
+    G0 Z[-#<dir> * #4]
+    G38.2 Z[#<dir> * [#4 + 1]] F#<_atc_probe_slow_rate>
+    G0 Z[-#<dir> * #4]
+  o1 endif
+  G90
+o<probe_tap> endsub

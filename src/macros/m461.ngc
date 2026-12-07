@@ -1,0 +1,35 @@
+(M461 [X] [Y] [D tip] [H z_depth] [C clr] [F feed] [L rep] [R ret] [S 0|1|2]: bore/pocket center)
+o<m461> sub
+  o1 if [[EXISTS[#<x>] OR EXISTS[#<y>]] EQ 0]
+    (MSG, error:M461 needs X and/or Y travel)
+    o<m461> return
+  o1 endif
+  o2 if [EXISTS[#<x>] EQ 0]
+    #<x> = 0
+  o2 endif
+  o3 if [EXISTS[#<y>] EQ 0]
+    #<y> = 0
+  o3 endif
+  o4 if [EXISTS[#<d>] EQ 0]
+    #<d> = #<_atc_probe_tip_diameter>
+  o4 endif
+  o5 if [EXISTS[#<h>] EQ 0]
+    #<h> = 0
+  o5 endif
+  o6 if [EXISTS[#<c>] EQ 0]
+    #<c> = 2
+  o6 endif
+  o7 if [EXISTS[#<f>] EQ 0]
+    #<f> = #<_atc_probe_fast_rate>
+  o7 endif
+  o8 if [EXISTS[#<l>] EQ 0]
+    #<l> = 1
+  o8 endif
+  o9 if [EXISTS[#<r>] EQ 0]
+    #<r> = #<_atc_probe_retract>
+  o9 endif
+  o10 if [EXISTS[#<s>] EQ 0]
+    #<s> = 0
+  o10 endif
+  o<probe_bore> call [ABS[#<x>]] [ABS[#<y>]] [#<d>] [#<h>] [#<c>] [#<f>] [#<l>] [#<r>] [#<s>]
+o<m461> endsub

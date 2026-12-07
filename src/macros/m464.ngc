@@ -1,0 +1,58 @@
+(M464 X<dx> Y<dy> [D tip] [E depth] [H z_probe] [C clr] [F feed] [R retract] [S 0|1|2]: outside corner)
+o<m464> sub
+  o1 if [[EXISTS[#<x>] AND EXISTS[#<y>]] EQ 0]
+    (MSG, error:M464 needs both X and Y travel)
+    o<m464> return
+  o1 endif
+  o2 if [EXISTS[#<d>] EQ 0]
+    #<d> = #<_atc_probe_tip_diameter>
+  o2 endif
+  o3 if [EXISTS[#<e>] EQ 0]
+    #<e> = 2
+  o3 endif
+  o4 if [EXISTS[#<c>] EQ 0]
+    #<c> = 2
+  o4 endif
+  o5 if [EXISTS[#<f>] EQ 0]
+    #<f> = #<_atc_probe_fast_rate>
+  o5 endif
+  o6 if [EXISTS[#<r>] EQ 0]
+    #<r> = #<_atc_probe_retract>
+  o6 endif
+  o7 if [EXISTS[#<s>] EQ 0]
+    #<s> = 0
+  o7 endif
+  G21 G90 G91.1 G17
+  M497.5
+  #<zt> = #5023
+  o10 if [EXISTS[#<h>]]
+    o11 if [#<h> NE 0]
+      o<probe_tap> call [2] [-ABS[#<h>]] [#<f>] [#<r>]
+      #<zt> = #<_probe_z>
+    o11 endif
+  o10 endif
+  #<zc> = [#<zt> + #<c>]
+  G53 G0 Z#<zc>
+  #<sx> = #5021
+  #<sy> = #5022
+  G53 G0 Y[#<sy> + #<y>]
+  G53 G0 Z[#<zt> - ABS[#<e>]]
+  o<probe_tap> call [0] [#<x>] [#<f>] [#<r>]
+  #<cx> = [#<_probe_x> + [1 - 2 * [#<x> LT 0]] * #<d> / 2]
+  G53 G0 Z#<zc>
+  G53 G0 X[#<sx> + #<x>] Y#<sy>
+  G53 G0 Z[#<zt> - ABS[#<e>]]
+  o<probe_tap> call [1] [#<y>] [#<f>] [#<r>]
+  #<cy> = [#<_probe_y> + [1 - 2 * [#<y> LT 0]] * #<d> / 2]
+  G53 G0 Z#<zc>
+  G53 G0 X#<cx> Y#<cy>
+  (DEBUG, Outside corner X#<cx> Y#<cy>)
+  o20 if [#<s> GE 1]
+    G10 L20 P0 X0 Y0
+  o20 endif
+  o21 if [[#<s> GE 2] AND EXISTS[#<h>]]
+    o22 if [#<h> NE 0]
+      G10 L20 P0 Z[#5023 - #<zt>]
+    o22 endif
+  o21 endif
+o<m464> endsub

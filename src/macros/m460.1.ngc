@@ -1,0 +1,44 @@
+(M460.1 X<dia> [Y<dia>] [H] [C] [F] [L] [R] [S]: calibrate probe tip diameter in known bore)
+o<m460.1> sub
+  o1 if [[EXISTS[#<x>] OR EXISTS[#<y>]] EQ 0]
+    (MSG, error:M460.1 needs known bore diameter X and/or Y)
+    o<m460.1> return
+  o1 endif
+  #<kx> = 0
+  #<ky> = 0
+  o2 if [EXISTS[#<x>]]
+    #<kx> = ABS[#<x>]
+    #<ky> = #<kx>
+  o2 endif
+  o3 if [EXISTS[#<y>]]
+    #<ky> = ABS[#<y>]
+  o3 endif
+  o4 if [EXISTS[#<h>] EQ 0]
+    #<h> = 0
+  o4 endif
+  o5 if [EXISTS[#<c>] EQ 0]
+    #<c> = 2
+  o5 endif
+  o6 if [EXISTS[#<f>] EQ 0]
+    #<f> = #<_atc_probe_fast_rate>
+  o6 endif
+  o7 if [EXISTS[#<l>] EQ 0]
+    #<l> = 1
+  o7 endif
+  o8 if [EXISTS[#<r>] EQ 0]
+    #<r> = #<_atc_probe_retract>
+  o8 endif
+  o9 if [EXISTS[#<s>] EQ 0]
+    #<s> = 0
+  o9 endif
+  o<probe_bore> call [[#<kx> GT 0] * [#<kx> / 2 + 5]] [[#<ky> GT 0] * [#<ky> / 2 + 5]] [0] [#<h>] [#<c>] [#<f>] [#<l>] [#<r>] [#<s>]
+  o20 if [[#<kx> GT 0] AND [#<ky> GT 0]]
+    #<tip> = [[#<kx> - #101 + #<ky> - #102] / 2]
+  o20 elseif [#<kx> GT 0]
+    #<tip> = [#<kx> - #101]
+  o20 else
+    #<tip> = [#<ky> - #102]
+  o20 endif
+  (DEBUG, Probe tip diameter #<tip> mm)
+  (DEBUG, config set atc.probe.tip_diameter_mm #<tip>)
+o<m460.1> endsub

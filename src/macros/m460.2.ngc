@@ -1,0 +1,47 @@
+(M460.2 X<size> | Y<size> [J clr_xy] [E depth] [H] [C] [F] [L] [R] [S]: calibrate probe tip on known boss)
+o<m460.2> sub
+  o1 if [[EXISTS[#<x>] OR EXISTS[#<y>]] EQ 0]
+    (MSG, error:M460.2 needs known boss size X or Y)
+    o<m460.2> return
+  o1 endif
+  o2 if [EXISTS[#<x>] EQ 0]
+    #<x> = 0
+  o2 endif
+  o3 if [EXISTS[#<y>] EQ 0]
+    #<y> = 0
+  o3 endif
+  o4 if [EXISTS[#<j>] EQ 0]
+    #<j> = 4
+  o4 endif
+  o5 if [EXISTS[#<e>] EQ 0]
+    #<e> = 2
+  o5 endif
+  o6 if [EXISTS[#<h>] EQ 0]
+    #<h> = 0
+  o6 endif
+  o7 if [EXISTS[#<c>] EQ 0]
+    #<c> = 2
+  o7 endif
+  o8 if [EXISTS[#<f>] EQ 0]
+    #<f> = #<_atc_probe_fast_rate>
+  o8 endif
+  o9 if [EXISTS[#<l>] EQ 0]
+    #<l> = 1
+  o9 endif
+  o10 if [EXISTS[#<r>] EQ 0]
+    #<r> = #<_atc_probe_retract>
+  o10 endif
+  o11 if [EXISTS[#<s>] EQ 0]
+    #<s> = 0
+  o11 endif
+  o<probe_boss> call [ABS[#<x>] / 2] [ABS[#<y>] / 2] [#<j>] [0] [#<e>] [#<h>] [#<c>] [#<f>] [#<l>] [#<r>] [#<s>]
+  o20 if [[#<x> NE 0] AND [#<y> NE 0]]
+    #<tip> = [[#101 - ABS[#<x>] + #102 - ABS[#<y>]] / 2]
+  o20 elseif [#<x> NE 0]
+    #<tip> = [#101 - ABS[#<x>]]
+  o20 else
+    #<tip> = [#102 - ABS[#<y>]]
+  o20 endif
+  (DEBUG, Probe tip diameter #<tip> mm)
+  (DEBUG, config set atc.probe.tip_diameter_mm #<tip>)
+o<m460.2> endsub

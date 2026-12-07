@@ -1,0 +1,58 @@
+(boss/block center probe; sets #101=X size, #102=Y size)
+(#1 rx, #2 ry [0=skip], #3 j, #4 d, #5 e, #6 h, #7 c, #8 f, #9 l, #10 r, #11 s)
+o<probe_boss> sub
+  G21 G90 G91.1 G17
+  M497.5
+  #<zt> = #5023
+  o10 if [#6 NE 0]
+    o<probe_tap> call [2] [-ABS[#6]] [#8] [#10]
+    #<zt> = #<_probe_z>
+  o10 endif
+  #<zc> = [#<zt> + #7]
+  G53 G0 Z#<zc>
+  #<cx> = #5021
+  #<cy> = #5022
+  o20 repeat [#9]
+    o21 if [#1 GT 0]
+      G53 G0 X[#<cx> + #1 + #3]
+      G53 G0 Z[#<zt> - ABS[#5]]
+      o<probe_tap> call [0] [-[#1 + #3]] [#8] [#10]
+      #<p1> = #<_probe_x>
+      G53 G0 Z#<zc>
+      G53 G0 X[#<cx> - #1 - #3]
+      G53 G0 Z[#<zt> - ABS[#5]]
+      o<probe_tap> call [0] [#1 + #3] [#8] [#10]
+      G53 G0 Z#<zc>
+      #<cx> = [[#<p1> + #<_probe_x>] / 2]
+      #101 = [ABS[#<p1> - #<_probe_x>] - #4]
+      G53 G0 X#<cx>
+      (DEBUG, Boss X center #<cx> size #101)
+    o21 endif
+    o22 if [#2 GT 0]
+      G53 G0 Y[#<cy> + #2 + #3]
+      G53 G0 Z[#<zt> - ABS[#5]]
+      o<probe_tap> call [1] [-[#2 + #3]] [#8] [#10]
+      #<p1> = #<_probe_y>
+      G53 G0 Z#<zc>
+      G53 G0 Y[#<cy> - #2 - #3]
+      G53 G0 Z[#<zt> - ABS[#5]]
+      o<probe_tap> call [1] [#2 + #3] [#8] [#10]
+      G53 G0 Z#<zc>
+      #<cy> = [[#<p1> + #<_probe_y>] / 2]
+      #102 = [ABS[#<p1> - #<_probe_y>] - #4]
+      G53 G0 Y#<cy>
+      (DEBUG, Boss Y center #<cy> size #102)
+    o22 endif
+  o20 endrepeat
+  o30 if [#11 GE 1]
+    o31 if [#1 GT 0]
+      G10 L20 P0 X0
+    o31 endif
+    o32 if [#2 GT 0]
+      G10 L20 P0 Y0
+    o32 endif
+  o30 endif
+  o33 if [[#11 GE 2] AND [#6 NE 0]]
+    G10 L20 P0 Z[#5023 - #<zt>]
+  o33 endif
+o<probe_boss> endsub

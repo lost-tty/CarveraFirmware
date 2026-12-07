@@ -1,0 +1,41 @@
+(M462 [X] [Y] [J clr_xy] [D tip] [E depth] [H z_probe] [C clr_z] [F feed] [L rep] [R ret] [S 0|1|2]: boss/block center)
+o<m462> sub
+  o1 if [[EXISTS[#<x>] OR EXISTS[#<y>]] EQ 0]
+    (MSG, error:M462 needs X and/or Y half-size)
+    o<m462> return
+  o1 endif
+  o2 if [EXISTS[#<x>] EQ 0]
+    #<x> = 0
+  o2 endif
+  o3 if [EXISTS[#<y>] EQ 0]
+    #<y> = 0
+  o3 endif
+  o4 if [EXISTS[#<j>] EQ 0]
+    #<j> = 4
+  o4 endif
+  o5 if [EXISTS[#<d>] EQ 0]
+    #<d> = #<_atc_probe_tip_diameter>
+  o5 endif
+  o6 if [EXISTS[#<e>] EQ 0]
+    #<e> = 2
+  o6 endif
+  o7 if [EXISTS[#<h>] EQ 0]
+    #<h> = 0
+  o7 endif
+  o8 if [EXISTS[#<c>] EQ 0]
+    #<c> = 2
+  o8 endif
+  o9 if [EXISTS[#<f>] EQ 0]
+    #<f> = #<_atc_probe_fast_rate>
+  o9 endif
+  o10 if [EXISTS[#<l>] EQ 0]
+    #<l> = 1
+  o10 endif
+  o11 if [EXISTS[#<r>] EQ 0]
+    #<r> = #<_atc_probe_retract>
+  o11 endif
+  o12 if [EXISTS[#<s>] EQ 0]
+    #<s> = 0
+  o12 endif
+  o<probe_boss> call [ABS[#<x>]] [ABS[#<y>]] [#<j>] [#<d>] [#<e>] [#<h>] [#<c>] [#<f>] [#<l>] [#<r>] [#<s>]
+o<m462> endsub
