@@ -9,7 +9,7 @@ import { send } from '../api.js';
 import { runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
 import { createSim } from '../sim.js';
-import { slotTool, toolLabel, toolShape } from '../tools.js';
+import { slotTool, toolLabel, toolProfile } from '../tools.js';
 import { programLines } from '../programs.js';
 import { machineModel, chuck, chuckJaws, bedZ, hasRack, bedBounds, defaultCameraTarget } from '../scene/model.js';
 import { loadHeadMesh } from '../scene/head.js';
@@ -98,31 +98,7 @@ function toolMesh(spec, len, hasCollar) {
   };
 
   // Cutting profile from tip (z = -len) upward to z = -len + loc
-  const cut = [[0, -len]];
-  if (shape === 'ball') {
-    const hb = Math.min(r, loc);
-    for (let k = 1; k <= 8; k++) {
-      const a = (k / 8) * Math.PI * 0.5;
-      const y = r - Math.cos(a) * r;
-      if (y <= loc) cut.push([Math.sin(a) * r, -len + y]);
-    }
-    if (loc > hb) cut.push([r, -len + loc]);
-  } else if (shape === 'cone') {
-    const tipR = Math.min(r, ((spec && spec.tip) || 0) * 0.5);
-    const half = (((spec && spec.angle) || 90) * 0.5) * Math.PI / 180;
-    const ch = (r - tipR) / Math.max(1e-3, Math.tan(half));
-    if (tipR > 0) cut.push([tipR, -len]);
-    if (ch >= loc) cut.push([tipR + loc * Math.tan(half), -len + loc]);
-    else cut.push([r, -len + ch], [r, -len + loc]);
-  } else if (shape === 'thread') {
-    const neckR = Math.min(r, ((spec && spec.neck) || dia * 0.7) * 0.5);
-    const half = (((spec && spec.angle) || 60) * 0.5) * Math.PI / 180;
-    const th = (r - neckR) * Math.tan(half), tip = (spec && spec.tip) || 0;
-    cut.push([neckR, -len], [r, -len + th], [r, -len + th + tip], [neckR, -len + 2 * th + tip]);
-    if (loc > 2 * th + tip) cut.push([neckR, -len + loc]);
-  } else {
-    cut.push([r, -len], [r, -len + loc]);
-  }
+  const cut = toolProfile(spec, dia, loc, 8).map(([rr, y]) => [rr, -len + y]);
   revolve(cut, C_CUT);
 
   const endR = cut[cut.length - 1][0], zLoc = -len + loc;

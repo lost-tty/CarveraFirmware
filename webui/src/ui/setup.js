@@ -13,7 +13,7 @@ import { runOf, active } from '../run.js';
 import { MOUNTS, setup, setSetup, rack, anchorCorner, saveTools, heldTool } from '../setup.js';
 import { chuck, MOUNT_LABELS, ATC_SLOTS, ANCHOR_TALL_MM } from '../scene/model.js';
 import { rotXY } from '../scene/math.js';
-import { TOOL_TYPES, toolShape, toolLabel, nextToolId, normalizeTools } from '../tools.js';
+import { TOOL_TYPES, toolShape, toolLabel, toolProfile, nextToolId, normalizeTools } from '../tools.js';
 import { programLines } from '../programs.js';
 import { toolpath } from '../toolpath.js';
 import { ask, Modal } from './dialog.js';
@@ -260,33 +260,7 @@ function ToolDrawing({ t }) {
   const stick = hasCollar ? +(oal - collarTop - collarH).toFixed(1) : 0;
 
   // Build right-half cutting profile in mm (y = 0 at tip, increasing toward shank)
-  const cut = [];
-  if (shape === 'ball') {
-    const hBall = Math.min(r, loc);
-    for (let i = 0; i <= 14; i++) {
-      const a = (i / 14) * Math.PI * 0.5;
-      const py = r - Math.cos(a) * r;
-      if (py <= loc) cut.push([Math.sin(a) * r, py]);
-    }
-    if (loc > hBall) cut.push([r, loc]);
-  } else if (shape === 'cone') {
-    const tipR = Math.min(r, (t.tip || 0) * 0.5);
-    const half = ((t.angle || 90) * 0.5) * Math.PI / 180;
-    const coneH = (r - tipR) / Math.max(1e-3, Math.tan(half));
-    cut.push([0, 0]);
-    if (tipR > 0) cut.push([tipR, 0]);
-    if (coneH >= loc) cut.push([tipR + loc * Math.tan(half), loc]);
-    else cut.push([r, coneH], [r, loc]);
-  } else if (shape === 'thread') {
-    const neckR = Math.min(r, (t.neck || dia * 0.7) * 0.5);
-    const half = ((t.angle || 60) * 0.5) * Math.PI / 180;
-    const th = (r - neckR) * Math.tan(half);
-    const tip = t.tip || 0;
-    cut.push([0, 0], [neckR, 0], [r, th], [r, th + tip], [neckR, 2 * th + tip]);
-    if (loc > 2 * th + tip) cut.push([neckR, loc]);
-  } else {
-    cut.push([0, 0], [r, 0], [r, loc]);
-  }
+  const cut = toolProfile(t, dia, loc, 14);
 
   // Fixed pixel canvas so typography, ticks, and margins are always razor-sharp
   const W = 168, H = 296, cx = 84;

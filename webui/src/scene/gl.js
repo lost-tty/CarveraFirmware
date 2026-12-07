@@ -1,17 +1,8 @@
 // WebGL for the view: lit solids from boxes, cylinders and discs, and coloured lines, each a
 // buffer drawn with an offset, so a part that moves (the head) is built once.
-const MESH_VS = `attribute vec3 p; attribute vec3 n; attribute vec4 c;
-uniform mat4 mvp; uniform vec3 off; varying vec4 vc;
-void main() {
-  gl_Position = mvp * vec4(p + off, 1.0);
-  float l = 0.42 + 0.48 * max(dot(n, normalize(vec3(-0.35, -0.55, 0.75))), 0.0)
-                 + 0.12 * abs(n.z);
-  vc = vec4(c.rgb * l, c.a);
-}`;
-const LINE_VS = `attribute vec3 p; attribute vec4 c;
-uniform mat4 mvp; uniform vec3 off; varying vec4 vc;
-void main() { gl_Position = mvp * vec4(p + off, 1.0); vc = c; }`;
-const FS = `precision mediump float; varying vec4 vc; void main() { gl_FragColor = vc; }`;
+const MESH_VS = 'attribute vec3 p,n;attribute vec4 c;uniform mat4 mvp;uniform vec3 off;varying vec4 vc;void main(){gl_Position=mvp*vec4(p+off,1.);vc=vec4(c.rgb*(.42+.48*max(dot(n,vec3(-.354,-.556,.758)),0.)+.12*abs(n.z)),c.a);}';
+const LINE_VS = 'attribute vec3 p;attribute vec4 c;uniform mat4 mvp;uniform vec3 off;varying vec4 vc;void main(){gl_Position=mvp*vec4(p+off,1.);vc=c;}';
+const FS = 'precision mediump float;varying vec4 vc;void main(){gl_FragColor=vc;}';
 
 export const COLOURS = {
   mdf: [0.19, 0.20, 0.24, 1], hole: [0.10, 0.11, 0.13, 1], anchor: [0.62, 0.52, 0.28, 1],

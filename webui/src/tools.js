@@ -123,3 +123,32 @@ export function cutterSpan(t, d2) {
   const toothH = (r - neckR) * tanA;
   return [toothH - crest, toothH + (t.tip || 0) + crest];
 }
+
+// Right-half cutting profile [[r, y], ...] from tip (y = 0) to flute top (y = loc).
+export function toolProfile(spec, dia, loc, segs = 10) {
+  const r = dia * 0.5, shape = toolShape(spec), cut = [[0, 0]];
+  if (shape === 'ball') {
+    const hb = Math.min(r, loc);
+    for (let k = 1; k <= segs; k++) {
+      const a = (k / segs) * Math.PI * 0.5, y = r - Math.cos(a) * r;
+      if (y <= loc) cut.push([Math.sin(a) * r, y]);
+    }
+    if (loc > hb) cut.push([r, loc]);
+  } else if (shape === 'cone') {
+    const tipR = Math.min(r, ((spec && spec.tip) || 0) * 0.5);
+    const tanH = Math.max(1e-3, Math.tan((((spec && spec.angle) || 90) * 0.5) * Math.PI / 180));
+    const ch = (r - tipR) / tanH;
+    if (tipR > 0) cut.push([tipR, 0]);
+    if (ch >= loc) cut.push([tipR + loc * tanH, loc]);
+    else cut.push([r, ch], [r, loc]);
+  } else if (shape === 'thread') {
+    const neckR = Math.min(r, ((spec && spec.neck) || dia * 0.7) * 0.5);
+    const th = (r - neckR) * Math.tan((((spec && spec.angle) || 60) * 0.5) * Math.PI / 180);
+    const tip = (spec && spec.tip) || 0;
+    cut.push([neckR, 0], [r, th], [r, th + tip], [neckR, 2 * th + tip]);
+    if (loc > 2 * th + tip) cut.push([neckR, loc]);
+  } else {
+    cut.push([r, 0], [r, loc]);
+  }
+  return cut;
+}
