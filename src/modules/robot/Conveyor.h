@@ -102,6 +102,7 @@ private:
     static float feed_ahead(const StepCompress::Span &s);
     void flush_smoothing();
     void feed_stream();
+    [[gnu::noinline]] void feed_blocks(unsigned int end);
     volatile float factor{1.0F};   // the feed override (M220), 1 is 100 %; set from another task
     float top2(const Block *b, float f) const
     {

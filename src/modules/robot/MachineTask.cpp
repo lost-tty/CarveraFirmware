@@ -275,8 +275,7 @@ void MachineTask::serve_tickets()
 
         xEventGroupClearBits(state, k_idle);
 
-        Ticket t= ring[slot];
-        free_slot(slot);   // the copy is ours, the slot can be refilled
+        Ticket &t= ring[slot];
 
         if(t.kind == Ticket::JOG_HELD) {
             // the jog this takes over from is braking, and its flush would take a block queued now
@@ -303,6 +302,7 @@ void MachineTask::serve_tickets()
             ticketing= 0;
         }
 
+        free_slot(slot);
     }
 }
 

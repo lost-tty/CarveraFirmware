@@ -430,13 +430,17 @@ void Conveyor::sweep()
 
 void Conveyor::feed_stream()
 {
-    StepTicker &ticker= THEKERNEL->step_ticker;
-
     unsigned int end= end_i();
     if(flush || fed_i == end) {
         return;
     }
     sweep();
+    feed_blocks(end);
+}
+
+void Conveyor::feed_blocks(unsigned int end)
+{
+    StepTicker &ticker= THEKERNEL->step_ticker;
     float rest= THEKERNEL->planner.rest_speed();
     float rest2= rest * rest;
 

@@ -2374,7 +2374,6 @@ bool Robot::append_line(Gcode *gcode, const float target[], float rate_mm_s, boo
 // TODO does not support any E parameters so cannot be used for 3D printing.
 bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[], float radius, bool is_clockwise, bool cutting )
 {
-    flush_smoothing();
     float rate_mm_s = (cutting && this->inverse_time_mode ? this->inverse_feed_rate : this->feed_rate) / 60.0F;
     // catch negative or zero feed rates and return the same error as GRBL does
     if(rate_mm_s <= 0.0F) {
@@ -2634,6 +2633,7 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
 // Do the math for an arc and add it to the queue
 bool Robot::compute_arc(Gcode * gcode, const float offset[], const float target[], enum MOTION_MODE_T motion_mode)
 {
+    flush_smoothing();
 
     // Find the radius
     float radius = hypotf(offset[this->plane_axis_0], offset[this->plane_axis_1]);
