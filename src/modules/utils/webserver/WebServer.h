@@ -51,6 +51,7 @@ struct WebPeer : WifiPeer {
     uint32_t content_length = 0;
     uint32_t seen = 0;                   // an upload's bytes when since was set
     uint32_t dropped_seen = 0;           // tx.dropped when the request came
+    uint8_t gen_seen = 0;                // tx.gen when the request came
     TickType_t since = 0;
     int fd = -1;
     char ws_key[32];

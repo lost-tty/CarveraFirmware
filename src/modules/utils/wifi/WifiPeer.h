@@ -13,7 +13,7 @@ class TxSource;
 struct TxRing {
     volatile uint32_t queued = 0;        // bytes of its frames in the ring
     uint8_t slot = 0xFF;                 // its place among the clients the task serves
-    uint8_t gen = 0;                     // frames from before a discard carry an older one
+    volatile uint8_t gen = 0;            // frames from before a discard carry an older one
     TxSource* volatile source = nullptr;
     uint32_t source_at = 0;              // the ring's head when it came
     size_t source_sent = 0;

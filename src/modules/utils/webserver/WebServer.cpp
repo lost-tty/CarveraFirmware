@@ -444,6 +444,8 @@ void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
     uint32_t lost_now = lost;
     bool sent_lost = false;
     bool missed = false;
+    bool throttle_status = (type == Frame::STATUS);
+    static constexpr uint32_t SNAPSHOT_BACKLOG = 384;
 
     if (n_ws > 0) {
         size_t nlen = strlen(name);
@@ -473,6 +475,8 @@ void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
                 memcpy(record + h + nlen + 1, b, len);
             for (int i = 0; i < n_ws; i++) {
                 WebPeer* p = ws_peers[i];
+                if (throttle_status && p->tx.queued > SNAPSHOT_BACKLOG)
+                    continue;
                 if (lfn != 0 && wait_room(p, WebPeer::WS, lfn) && link->write(p, lf, lfn) > 0)
                     sent_lost = true;
                 if (wait_room(p, WebPeer::WS, need) && link->write(p, record, h + plen) > 0)
@@ -511,6 +515,8 @@ void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
             *w++ = '\n';
             size_t total = w - record;
             for (int i = 0; i < n_sse; i++) {
+                if (throttle_status && sse_peers[i]->tx.queued > SNAPSHOT_BACKLOG)
+                    continue;
                 if (wait_room(sse_peers[i], WebPeer::STREAM, total) &&
                     link->write(sse_peers[i], record, total) > 0) {
                     if (lost_len != 0) sent_lost = true;
@@ -605,6 +611,7 @@ WebPeer* WebServer::peer_for(const uint8_t ip[4], uint16_t port)
     p.ws_len = p.ws_got = 0;
     p.content_length = p.seen = 0;
     p.dropped_seen = p.tx.dropped;
+    p.gen_seen = p.tx.gen;
     p.fd = -1;
     p.ws_key[0] = 0;
     p.path[0] = 0;
@@ -1498,10 +1505,18 @@ void WebServer::service()
         if (!p.live())
             continue;
 
-        // a reply the client did not take: nothing of it is worth keeping
-        if (p.tx.dropped != p.dropped_seen) {
+        // A discarded/torn peer (tx.gen advanced) cannot recover. For live event streams
+        // (WS/SSE), a whole unsent frame drop (tx.dropped only) leaves framing intact.
+        if (p.tx.gen != p.gen_seen) {
             release(&p);
             continue;
+        }
+        if (p.tx.dropped != p.dropped_seen) {
+            if ((p.state != WebPeer::WS && p.state != WebPeer::STREAM) || p.tx_bytes == 0) {
+                release(&p);
+                continue;
+            }
+            p.dropped_seen = p.tx.dropped;
         }
         switch (p.state) {
             case WebPeer::REQUEST:
