@@ -6,11 +6,9 @@
 import { S, update, log } from './store.js';
 import { getConfig, setConfig, fetchFile, putFile } from './api.js';
 import { parseStatus, nums } from './parse.js';
-import { hasRack, bedZ, probeLength } from './scene/model.js';
-export { hasRack, probeLength };
+import { hasRack, bedZ, probeLength, CONFIG_KEYS, MOUNTS, anchorCorner, defaultOrigin } from './scene/model.js';
+export { hasRack, probeLength, MOUNTS, anchorCorner };
 import { TOOLS_PATH, normalizeTools, slotTool, toolShape } from './tools.js';
-
-export const MOUNTS = ['none', 'anchor1', 'anchor2', 'rotary'];
 
 const DEF_BLOCK = { x0: 0, x1: 100, y0: 0, y1: 80, z0: -12, z1: 0 };
 const DEF_ROUND = { dia: 24, x0: 0, x1: 90, len: 90, jawMode: 0 };
@@ -57,10 +55,6 @@ export function setSetup(patch) {
 // the rack, the anchors and the chuck where the machine's config puts them
 export const rack = () => S.rack || {};
 
-const KEYS = ['anchor1_x', 'anchor1_y', 'anchor2_offset_x', 'anchor2_offset_y',
-              'toolrack_offset_x', 'toolrack_offset_y', 'toolrack_z',
-              'rotation_offset_y', 'bed_z'];
-
 const reportErr = (what, e) => {
   const msg = `${what}: ${e.message}`;
   log('error:' + msg);
@@ -82,7 +76,7 @@ export function saveBedZ(z) {
 
 export async function askRack() {
   const got = {};
-  for (const k of KEYS) {
+  for (const k of CONFIG_KEYS) {
     try {
       const v = parseFloat(await getConfig('coordinate.' + k));
       if (Number.isFinite(v)) got[k] = v;
@@ -116,14 +110,6 @@ export function saveTools(db) {
   }, 400);
 }
 
-// The fitted anchor's inside corner; null without one.
-export function anchorCorner(h, r) {
-  if (!hasRack(r) || (h.mount !== 'anchor1' && h.mount !== 'anchor2')) return null;
-  const two = h.mount === 'anchor2';
-  return [r.anchor1_x + (two ? (r.anchor2_offset_x || 0) : 0),
-          r.anchor1_y + (two ? (r.anchor2_offset_y || 0) : 0)];
-}
-
 // Place the WCS-defined blank in machine coordinates {x, y, z (above bedZ), w, d, h}.
 // When WCS offset is known, stock is locked to active G54 (Heidenhain BLK FORM style);
 // offline, it rests at the anchor (or default bed corner) flush on the bed.
@@ -137,9 +123,9 @@ export function blockPlaced(h, r, offset = null, known = false) {
     return { x: offset[0] + x0, y: offset[1] + y0, z: offset[2] + z0 - bedZ(h, r), w, d, h: hgt };
   }
   if (!hasRack(r)) return null;
-  const c = anchorCorner(h, r);
+  const c = anchorCorner(h, r) || defaultOrigin(r);
   const scrap = Math.max(0, h.scrap || 0);
-  return { x: c ? c[0] : r.anchor1_x + 20, y: c ? c[1] : r.anchor1_y + 20, z: scrap, w, d, h: hgt };
+  return { x: c[0], y: c[1], z: scrap, w, d, h: hgt };
 }
 
 // Active tool from status T:n,tlo; length derived from probe length + firmware TLO.

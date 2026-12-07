@@ -11,7 +11,7 @@ import { toolpath } from '../toolpath.js';
 import { createSim } from '../sim.js';
 import { slotTool, toolLabel, toolShape } from '../tools.js';
 import { programLines } from '../programs.js';
-import { machineModel, chuck, bedZ, hasRack, PLATE } from '../scene/model.js';
+import { machineModel, chuck, chuckJaws, bedZ, hasRack, bedBounds, defaultCameraTarget } from '../scene/model.js';
 import { loadHeadMesh } from '../scene/head.js';
 import { setup, rack, blockPlaced, heldTool, angleA, saveBedZ, probeLength } from '../setup.js';
 import { renderer, solids, wireframe } from '../scene/gl.js';
@@ -142,7 +142,7 @@ function toolMesh(spec, len, hasCollar) {
 function defaultCamera() {
   const r = rack();
   return hasRack(r)
-    ? { target: [r.anchor1_x + 170, r.anchor1_y + 110, -150], ...ISO, scale: 0.6 }
+    ? { target: defaultCameraTarget(r), ...ISO, scale: 0.6 }
     : { target: [0, 0, -150], ...ISO, scale: 0.6 };
 }
 
@@ -439,53 +439,14 @@ export function View3d() {
   }
   const turnKey = hold.mount === 'rotary' ? `${a} ${key}` : '';
   if (r && b.turnKey !== turnKey) {
-    const jawFloats = [], mark = [];
+    const mark = [];
     if (hold.mount === 'rotary') {
       const c = chuck(at, hold), sr = hold.round.dia / 2;
-      // Exact Carvera 4-jaw stepped chuck geometry from fixtures.mesh (10.4 mm wide,
-      // radial tiers 10.2 / 7.7 / 7.5 mm, axial heights 13.9 / 8.9 / 3.9 mm from faceX).
-      const rev = c.jawMode > 0;
-      const hs = rev ? [3.9, 8.9, 13.9] : [13.9, 8.9, 3.9];
-      const stepW = rev ? [7.5, 7.7, 10.2] : [10.2, 7.7, 7.5];
-      const rOff = c.jawMode === 2 ? stepW[0] : c.jawMode === 3 ? stepW[0] + stepW[1] : 0;
-      const baseR = Math.max(2, sr - rOff);
-      const hw = 5.1, hwTip = 2.4; // 10.2 mm jaw width tapering to 4.8 mm wedge nose
-      const col = [0.62, 0.65, 0.70, 1];
-      const putTrap = (x0, x1, r0, r1, w0, w1, ca, sa) => {
-        // Local (x, radial r, tangential t) -> world (x, c.y + r*ca - t*sa, c.z + r*sa + t*ca)
-        const W = (x, rr, tt) => [x, c.y + rr * ca - tt * sa, c.z + rr * sa + tt * ca];
-        const quad = (p0, p1, p2, p3, nx, nr, nt) => {
-          const ny = nr * ca - nt * sa, nz = nr * sa + nt * ca;
-          for (const v of [p0, p1, p2, p0, p2, p3]) {
-            jawFloats.push(v[0], v[1], v[2], nx, ny, nz, col[0], col[1], col[2], col[3]);
-          }
-        };
-        const a0 = W(x0, r0, -w0), a1 = W(x0, r1, -w1), a2 = W(x0, r1, w1), a3 = W(x0, r0, w0);
-        const b0 = W(x1, r0, -w0), b1 = W(x1, r1, -w1), b2 = W(x1, r1, w1), b3 = W(x1, r0, w0);
-        const dr = r1 - r0, dw = w1 - w0, sl = Math.hypot(dr, dw) || 1;
-        quad(b0, b1, b2, b3, 1, 0, 0);               // +X front face
-        quad(a0, a3, a2, a1, -1, 0, 0);              // -X back face
-        quad(a1, a2, b2, b1, 0, 1, 0);               // +R outer face
-        quad(a0, b0, b3, a3, 0, -1, 0);              // -R inner gripping face
-        quad(a2, a3, b3, b2, 0, -dw / sl, dr / sl);  // +T tapered side
-        quad(a0, a1, b1, b0, 0, -dw / sl, -dr / sl); // -T tapered side
-      };
-      for (let k = 0; k < 4; k++) {
-        const ang = (a + k * 90) * Math.PI / 180;
-        const ca = Math.cos(ang), sa = Math.sin(ang);
-        let rr = baseR;
-        for (let s = 0; s < 3; s++) {
-          const w0 = !rev && s === 0 ? hwTip : hw;
-          const w1 = rev && s === 2 ? hwTip : hw;
-          putTrap(c.faceX, c.faceX + hs[s], rr, rr + stepW[s], w0, w1, ca, sa);
-          rr += stepW[s];
-        }
-      }
       const ang = (90 + a) * Math.PI / 180;
       const y = c.y + sr * 1.01 * Math.cos(ang), z = c.z + sr * 1.01 * Math.sin(ang);
       mark.push(c.x, y, z, 0.9, 0.43, 0.36, 1, c.x + hold.round.len, y, z, 0.9, 0.43, 0.36, 1);
     }
-    r.set(b.turning, new Float32Array(jawFloats));
+    r.set(b.turning, hold.mount === 'rotary' ? chuckJaws(at, hold, a) : EMPTY);
     r.set(b.mark, new Float32Array(mark));
     b.turnKey = turnKey;
   }
@@ -574,9 +535,9 @@ export function View3d() {
       }
     }
   }
-  const px0 = at.anchor1_x + PLATE.x, py0 = at.anchor1_y + PLATE.y;
-  const outOfBed = known && hasBounds && (bx0 < px0 || bx1 > px0 + PLATE.w ||
-                                          by0 < py0 || by1 > py0 + PLATE.d);
+  const bed = bedBounds(at);
+  const outOfBed = known && hasBounds && (bx0 < bed.x0 || bx1 > bed.x1 ||
+                                          by0 < bed.y0 || by1 > bed.y1);
   const bndKey = showBounds && hasBounds
     ? `${tp.lo.join(',')} ${tp.hi.join(',')} ${outOfBed ? 1 : 0}` : '';
   if (r && b.bndKey !== bndKey) {
@@ -744,8 +705,8 @@ export function View3d() {
              scale: Math.max(wMm * pad / Math.max(1, size.w), hMm * pad / Math.max(1, size.h)) });
   };
   const fitBed = () => fitBox(
-    at.anchor1_x + PLATE.x - 10, at.anchor1_y + PLATE.y - 10, bz,
-    at.anchor1_x + PLATE.x + PLATE.w + 45, at.anchor1_y + PLATE.y + PLATE.d + 10, bz, 1.08,
+    bed.x0 - 10, bed.y0 - 10, bz,
+    bed.x1 + bed.padR, bed.y1 + 10, bz, 1.08,
   );
   const fitSmart = () => {
     if (hasBounds) {

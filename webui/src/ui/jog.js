@@ -7,6 +7,7 @@ import { send } from '../api.js';
 import { parseStatus, nums, activeWcs, haltInfo } from '../parse.js';
 import { runOf, active } from '../run.js';
 import { heldTool, setup, rack, anchorCorner } from '../setup.js';
+import { ATC_SLOTS, MOUNT_LABELS, SPINDLE_RPM } from '../scene/model.js';
 import { slotTool, toolLabel } from '../tools.js';
 import { ask } from './dialog.js';
 import { openWcsRot } from './wcsrot.js';
@@ -91,7 +92,7 @@ export function Jog() {
 
   const hold = setup();
   const anchor = anchorCorner(hold, rack());
-  const anchorName = hold.mount === 'anchor2' ? 'Anchor 2' : 'Anchor 1';
+  const anchorName = MOUNT_LABELS[hold.mount] || 'Anchor';
   const xy0Anchor = () => {
     if (!anchor) return;
     const sc = inch ? 25.4 : 1;
@@ -175,7 +176,7 @@ export function Jog() {
                           ? ask('Tool unknown. Calibrate (M491)?', () => send('M491'), 'Calibrate')
                           : send('M491')) }, 'Calibrate'))),
       h('div', { class: 'atc-grid' },
-        [0, 1, 2, 3, 4, 5, 6].map(n => {
+        [0, ...ATC_SLOTS].map(n => {
           const td = n > 0 ? slotTool(s.tools, n) : null;
           const tip = n === 0 ? 'Load probe (M6 T0)'
             : td ? `Load T${n} — ${toolLabel(td)} (M6 T${n})` : `Load tool ${n} (M6 T${n})`;
@@ -201,7 +202,7 @@ export function Jog() {
     h('section', { class: 'csec' },
       h('h4', null, 'Spindle'),
       h('div', { class: 'row sp-row' },
-        h(NumInput, { cls: 'sp-rpm', min: 1000, max: 15000, step: 500,
+        h(NumInput, { cls: 'sp-rpm', ...SPINDLE_RPM,
                       value: rpm, onChange: setRpm }),
         h('span', { class: 'dim' }, 'rpm'),
         h('button', { class: spindleOn ? 'on' : '', disabled: busy || rpm < 100,

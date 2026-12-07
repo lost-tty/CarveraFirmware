@@ -1,13 +1,36 @@
-// Machine geometry in machine coordinates (bare spindle nose Z), from Carvera C1 CAD
-// (sim/main/SimBoard.h). Machine-specific coordinates (anchor1, rack, rotary, bed_z)
-// always come from the machine's config.
+// Machine profile & 3D geometry for Carvera C1 (from sim/main/SimBoard.h).
+// Swap this file (+ head.bin) to target a different CNC.
 const ABOVE_BED = 3.18;                 // the model's Z 0 over the bed
 const RACK_BELOW_SEAT = 44.82;          // model Z 0 below toolrack_z on the ATC frame
 const PROBE_LEN = 36.7;                 // Carvera wireless touch probe length below spindle nose
+export const CONFIG_KEYS = ['anchor1_x', 'anchor1_y', 'anchor2_offset_x', 'anchor2_offset_y',
+                            'toolrack_offset_x', 'toolrack_offset_y', 'toolrack_z',
+                            'rotation_offset_y', 'bed_z'];
+export const MOUNTS = ['none', 'anchor1', 'anchor2', 'rotary'];
+export const MOUNT_LABELS = { none: 'None', anchor1: 'Anchor 1', anchor2: 'Anchor 2', rotary: '4th axis' };
+export const ATC_SLOTS = [1, 2, 3, 4, 5, 6];
+export const SPINDLE_RPM = { min: 1000, max: 15000, step: 500 };
+export const ANCHOR_TALL_MM = 15;
 export const hasRack = r => !!(r && Number.isFinite(r.anchor1_x) && Number.isFinite(r.anchor1_y) &&
                                Number.isFinite(r.toolrack_z) && Number.isFinite(r.bed_z) &&
                                Number.isFinite(r.rotation_offset_y));
 export const PLATE = { x: -15, y: -15, w: 357, d: 240, t: 18 };     // the MDF, from anchor1
+export function bedBounds(r) {
+  const x0 = r.anchor1_x + PLATE.x, y0 = r.anchor1_y + PLATE.y;
+  return { x0, y0, x1: x0 + PLATE.w, y1: y0 + PLATE.d, padR: 45 };
+}
+export function defaultCameraTarget(r) {
+  return [r.anchor1_x + 170, r.anchor1_y + 110, -150];
+}
+export function defaultOrigin(r) {
+  return [r.anchor1_x + 20, r.anchor1_y + 20];
+}
+export function anchorCorner(h, r) {
+  if (!hasRack(r) || (h.mount !== 'anchor1' && h.mount !== 'anchor2')) return null;
+  const two = h.mount === 'anchor2';
+  return [r.anchor1_x + (two ? (r.anchor2_offset_x || 0) : 0),
+          r.anchor1_y + (two ? (r.anchor2_offset_y || 0) : 0)];
+}
 const HOLE_R = 2.75;
 const GRID = { x: 125, y: 30, n: 5, pitch: 45 };              // from the plate's corner
 // the fixture holes from the plate's corner, in half millimetres
@@ -72,7 +95,7 @@ export function machineModel(rack, hold = { mount: 'none' }) {
   if (anchor) {
     const cx = ax + (anchor === 2 ? rack.anchor2_offset_x : 0);
     const cy = ay + (anchor === 2 ? rack.anchor2_offset_y : 0);
-    const top = z0 + ((hold.tall || [])[anchor - 1] ? 15 : 0);
+    const top = z0 + ((hold.tall || [])[anchor - 1] ? ANCHOR_TALL_MM : 0);
     for (const a of ANCHOR_ARMS) box(cx + a.x0, cy + a.y0, bz, cx + a.x1, cy + a.y1, top,
                                      'anchor');
   }
@@ -109,3 +132,46 @@ export function machineModel(rack, hold = { mount: 'none' }) {
 }
 
 export const probeLength = () => PROBE_LEN;
+
+// 4-jaw stepped chuck mesh vertices (x,y,z, nx,ny,nz, r,g,b,a) rotated by angleDeg.
+export function chuckJaws(rack, hold, angleDeg) {
+  const c = chuck(rack, hold);
+  if (!c || !hold.round) return new Float32Array(0);
+  const sr = hold.round.dia / 2, out = [];
+  const rev = c.jawMode > 0;
+  const hs = rev ? [3.9, 8.9, 13.9] : [13.9, 8.9, 3.9];
+  const stepW = rev ? [7.5, 7.7, 10.2] : [10.2, 7.7, 7.5];
+  const rOff = c.jawMode === 2 ? stepW[0] : c.jawMode === 3 ? stepW[0] + stepW[1] : 0;
+  const baseR = Math.max(2, sr - rOff);
+  const hw = 5.1, hwTip = 2.4;
+  const col = [0.62, 0.65, 0.70, 1];
+  const putTrap = (x0, x1, r0, r1, w0, w1, ca, sa) => {
+    const W = (x, rr, tt) => [x, c.y + rr * ca - tt * sa, c.z + rr * sa + tt * ca];
+    const quad = (p0, p1, p2, p3, nx, nr, nt) => {
+      const ny = nr * ca - nt * sa, nz = nr * sa + nt * ca;
+      for (const v of [p0, p1, p2, p0, p2, p3])
+        out.push(v[0], v[1], v[2], nx, ny, nz, col[0], col[1], col[2], col[3]);
+    };
+    const a0 = W(x0, r0, -w0), a1 = W(x0, r1, -w1), a2 = W(x0, r1, w1), a3 = W(x0, r0, w0);
+    const b0 = W(x1, r0, -w0), b1 = W(x1, r1, -w1), b2 = W(x1, r1, w1), b3 = W(x1, r0, w0);
+    const dr = r1 - r0, dw = w1 - w0, sl = Math.hypot(dr, dw) || 1;
+    quad(b0, b1, b2, b3, 1, 0, 0);
+    quad(a0, a3, a2, a1, -1, 0, 0);
+    quad(a1, a2, b2, b1, 0, 1, 0);
+    quad(a0, b0, b3, a3, 0, -1, 0);
+    quad(a2, a3, b3, b2, 0, -dw / sl, dr / sl);
+    quad(a0, a1, b1, b0, 0, -dw / sl, -dr / sl);
+  };
+  for (let k = 0; k < 4; k++) {
+    const ang = (angleDeg + k * 90) * Math.PI / 180;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    let rr = baseR;
+    for (let s = 0; s < 3; s++) {
+      const w0 = !rev && s === 0 ? hwTip : hw;
+      const w1 = rev && s === 2 ? hwTip : hw;
+      putTrap(c.faceX, c.faceX + hs[s], rr, rr + stepW[s], w0, w1, ca, sa);
+      rr += stepW[s];
+    }
+  }
+  return new Float32Array(out);
+}

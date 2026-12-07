@@ -11,7 +11,7 @@ import { send } from '../api.js';
 import { parseStatus, nums } from '../parse.js';
 import { runOf, active } from '../run.js';
 import { MOUNTS, setup, setSetup, rack, anchorCorner, saveTools, heldTool } from '../setup.js';
-import { chuck, bedZ } from '../scene/model.js';
+import { chuck, MOUNT_LABELS, ATC_SLOTS, ANCHOR_TALL_MM } from '../scene/model.js';
 import { rotXY } from '../scene/math.js';
 import { TOOL_TYPES, toolShape, toolLabel, nextToolId, normalizeTools } from '../tools.js';
 import { programLines } from '../programs.js';
@@ -19,8 +19,6 @@ import { toolpath } from '../toolpath.js';
 import { ask, Modal } from './dialog.js';
 import { NumInput } from './num.js';
 import { LevelGrid, refreshLevel } from './levelgrid.js';
-
-const LABEL = { none: 'None', anchor1: 'Anchor 1', anchor2: 'Anchor 2', rotary: '4th axis' };
 
 function Num({ value, onChange, step = 0.1, disabled }) {
   return h(NumInput, { step, value, disabled, onChange });
@@ -405,15 +403,12 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
   const [fShank, setFShank] = useState('all');
   const [sort, setSort] = useState({ col: 'dia', dir: 1 });
 
-  const slotOf = id => {
-    for (let n = 1; n <= 6; n++) if (db.rack[n] === id) return n;
-    return 0;
-  };
+  const slotOf = id => ATC_SLOTS.find(n => db.rack[n] === id) || 0;
   const setSlot = (slot, id) => {
     const rack = { ...db.rack };
     // Unmount this tool from any other slot first
-    if (id) for (let n = 1; n <= 6; n++) if (rack[n] === id) rack[n] = '';
-    if (slot >= 1 && slot <= 6) rack[slot] = id;
+    if (id) for (const n of ATC_SLOTS) if (rack[n] === id) rack[n] = '';
+    if (ATC_SLOTS.includes(slot)) rack[slot] = id;
     saveTools({ ...db, rack });
   };
 
@@ -506,7 +501,7 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
         h('button', { class: 'pill-x', title: 'Close (Esc)', onClick: onClose }, '×')),
       // Physical 6-pocket Carvera ATC rack strip
       h('nav', null,
-        [1, 2, 3, 4, 5, 6].map(n => {
+        ATC_SLOTS.map(n => {
           const id = db.rack[n];
           const t = id ? db.library.find(x => x.id === id) : null;
           const active = targetSlot === n || (!targetSlot && t && sel && sel.id === t.id);
@@ -643,7 +638,7 @@ function ToolRack({ db }) {
                     onClick: () => setPickSlot(0) },
         `Library (${db.library.length})`)),
     h('ol', { class: 'rack' },
-      [1, 2, 3, 4, 5, 6].map(n => {
+      ATC_SLOTS.map(n => {
         const id = db.rack[n];
         const t = id ? db.library.find(x => x.id === id) : null;
         return h('li', {
@@ -671,14 +666,14 @@ export function Setup() {
       h('h4', null, 'Workholding'),
       h('div', { class: 'row' }, MOUNTS.map(m => h('label', null,
         h('input', { type: 'radio', checked: hold.mount === m,
-                     onChange: () => setSetup({ mount: m }) }), LABEL[m]))),
+                     onChange: () => setSetup({ mount: m }) }), MOUNT_LABELS[m]))),
       anchor >= 0 && h('label', null, h('input', {
         type: 'checkbox', checked: hold.tall[anchor],
         onChange: e => {
           const tall = hold.tall.slice();
           tall[anchor] = e.target.checked;
           setSetup({ tall });
-        } }), '15 mm tall')),
+        } }), `${ANCHOR_TALL_MM} mm tall`)),
     hold.mount === 'rotary' ? h(Round, { hold, s }) : h(Block, { hold, s }),
     h(ToolRack, { db: s.tools }),
     hold.mount !== 'rotary' && h(AutoLevel, { s }));
