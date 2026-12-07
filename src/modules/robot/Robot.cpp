@@ -162,7 +162,6 @@ void Robot::init()
     this->arm_solution = NULL;
     this->compensationTransform = nullptr;
     this->wcs_offsets.fill(wcs_t(0.0F, 0.0F, 0.0F));
-    this->g92_offset = wcs_t(0.0F, 0.0F, 0.0F);
     this->disable_segmentation= false;
     this->disable_arm_solution= false;
     this->n_motors= 0;
@@ -222,7 +221,7 @@ void Robot::load_config()
 
     // set_g92 applies only when all three values are given.
     const float *t= rc.set_g92;
-    if(!isnan(t[0]) && !isnan(t[1]) && !isnan(t[2])) g92_offset = wcs_t(t[0], t[1], t[2]);
+    if(!isnan(t[0]) && !isnan(t[1]) && !isnan(t[2])) persist.set_g92_offset(t[0], t[1], t[2]);
 
     // default s value for laser
     this->s_value = rc.laser_module_default_power * this->max_s_value;
@@ -724,6 +723,11 @@ float Robot::head_offset(uint8_t axis) const
 }
 
 // converts machine position (without compensation transform) to work coordinate system (inverse transform)
+Robot::wcs_t Robot::get_g92_offset() const
+{
+    return wcs_t(persist.g92_offset(X_AXIS), persist.g92_offset(Y_AXIS), persist.g92_offset(Z_AXIS));
+}
+
 Robot::wcs_t Robot::mcs2wcs(const Robot::wcs_t& pos, uint8_t wcs) const
 {
     if(wcs >= MAX_WCS) wcs= 0;
@@ -736,9 +740,9 @@ Robot::wcs_t Robot::mcs2wcs(const Robot::wcs_t& pos, uint8_t wcs) const
         rot2(px, py, c, -s);
     }
     return std::make_tuple(
-        px + std::get<X_AXIS>(g92_offset) - std::get<X_AXIS>(tool_offset),
-        py + std::get<Y_AXIS>(g92_offset) - std::get<Y_AXIS>(tool_offset),
-        pz + std::get<Z_AXIS>(g92_offset) - std::get<Z_AXIS>(tool_offset)
+        px + persist.g92_offset(X_AXIS) - std::get<X_AXIS>(tool_offset),
+        py + persist.g92_offset(Y_AXIS) - std::get<Y_AXIS>(tool_offset),
+        pz + persist.g92_offset(Z_AXIS) - std::get<Z_AXIS>(tool_offset)
     );
 }
 
@@ -746,9 +750,9 @@ Robot::wcs_t Robot::mcs2wcs(const Robot::wcs_t& pos, uint8_t wcs) const
 Robot::wcs_t Robot::wcs2mcs(const Robot::wcs_t& pos, uint8_t wcs) const
 {
     if(wcs >= MAX_WCS) wcs= 0;
-    float dx= std::get<X_AXIS>(pos) - std::get<X_AXIS>(g92_offset) + std::get<X_AXIS>(tool_offset);
-    float dy= std::get<Y_AXIS>(pos) - std::get<Y_AXIS>(g92_offset) + std::get<Y_AXIS>(tool_offset);
-    float dz= std::get<Z_AXIS>(pos) - std::get<Z_AXIS>(g92_offset) + std::get<Z_AXIS>(tool_offset);
+    float dx= std::get<X_AXIS>(pos) - persist.g92_offset(X_AXIS) + std::get<X_AXIS>(tool_offset);
+    float dy= std::get<Y_AXIS>(pos) - persist.g92_offset(Y_AXIS) + std::get<Y_AXIS>(tool_offset);
+    float dz= std::get<Z_AXIS>(pos) - persist.g92_offset(Z_AXIS) + std::get<Z_AXIS>(tool_offset);
     if(get_wcs_rotation(wcs) != 0.0F) {
         float c, s;
         wcs_trig(wcs, c, s);
@@ -838,9 +842,10 @@ void Robot::report_settings()
                 if(cfg.save_g92) {
                     // linuxcnc saves G92, so we do too if configured, default is to not save to maintain backward compatibility
                     // also it needs to be used to set Z0 on rotary deltas as M206/306 can't be used, so saving it is necessary in that case
-                    if(g92_offset != wcs_t(0, 0, 0)) {
+                    wcs_t g92 = get_g92_offset();
+                    if(g92 != wcs_t(0, 0, 0)) {
                         float x, y, z;
-                        std::tie(x, y, z) = g92_offset;
+                        std::tie(x, y, z) = g92;
                         printk("G92.3 X%f Y%f Z%f\n", x, y, z); // sets G92 to the specified values
                     }
                 }
@@ -896,8 +901,8 @@ void Robot::on_gcode_received(Gcode *argument)
                             float wy= gcode->has_letter('Y') ? to_millimeters(gcode->get_value('Y')) : std::get<Y_AXIS>(cur);
                             float wz= gcode->has_letter('Z') ? to_millimeters(gcode->get_value('Z')) : std::get<Z_AXIS>(cur);
                             if(gcode->has_letter('X') || gcode->has_letter('Y')) {
-                                float dx= wx - std::get<X_AXIS>(g92_offset) + std::get<X_AXIS>(tool_offset);
-                                float dy= wy - std::get<Y_AXIS>(g92_offset) + std::get<Y_AXIS>(tool_offset);
+                                float dx= wx - persist.g92_offset(X_AXIS) + std::get<X_AXIS>(tool_offset);
+                                float dy= wy - persist.g92_offset(Y_AXIS) + std::get<Y_AXIS>(tool_offset);
                                 float c, s;
                                 wcs_trig(n, c, s);
                                 float rx= c * dx - s * dy;
@@ -906,7 +911,7 @@ void Robot::on_gcode_received(Gcode *argument)
                                 y= machine_position[Y_AXIS] + head_offset(Y_AXIS) - ry;
                             }
                             if(gcode->has_letter('Z')) {
-                                z= machine_position[Z_AXIS] + head_offset(Z_AXIS) - (wz - std::get<Z_AXIS>(g92_offset) + std::get<Z_AXIS>(tool_offset));
+                                z= machine_position[Z_AXIS] + head_offset(Z_AXIS) - (wz - persist.g92_offset(Z_AXIS) + std::get<Z_AXIS>(tool_offset));
                             }
                         } else {
                             if(gcode->has_letter('X')) x = to_millimeters(gcode->get_value('X'));
@@ -926,17 +931,15 @@ void Robot::on_gcode_received(Gcode *argument)
             case 20: this->inch_mode = true;   break;
             case 21: this->inch_mode = false;   break;
 
-            case 52: { // G52 [X] [Y] [Z]: local coordinate system shift inside active WCS (shares g92_offset)
-                if(!gcode->has_letter('X') && !gcode->has_letter('Y') && !gcode->has_letter('Z')) {
-                    g92_offset= wcs_t(0.0F, 0.0F, 0.0F);
-                } else {
-                    float x, y, z;
-                    std::tie(x, y, z) = g92_offset;
+            case 52: { // G52 [X] [Y] [Z]: local coordinate system shift inside active WCS
+                float x = 0.0F, y = 0.0F, z = 0.0F;
+                if(gcode->has_letter('X') || gcode->has_letter('Y') || gcode->has_letter('Z')) {
+                    std::tie(x, y, z) = get_g92_offset();
                     if(gcode->has_letter('X')) x= -to_millimeters(gcode->get_value('X')) + 0.0F;
                     if(gcode->has_letter('Y')) y= -to_millimeters(gcode->get_value('Y')) + 0.0F;
                     if(gcode->has_letter('Z')) z= -to_millimeters(gcode->get_value('Z')) + 0.0F;
-                    g92_offset= wcs_t(x, y, z);
                 }
+                persist.set_g92_offset(x, y, z);
                 break;
             }
 
@@ -991,7 +994,7 @@ void Robot::on_gcode_received(Gcode *argument)
             case 92: {
                 if(gcode->subcode() == 1 || gcode->subcode() == 2 || gcode->get_num_args() == 0) {
                     // reset G92 offsets to 0
-                    g92_offset = wcs_t(0, 0, 0);
+                    persist.set_g92_offset(0, 0, 0);
 
                 } else if (gcode->subcode() == 4) {
                     // G92.4 is a smoothie special it sets manual homing for X,Y,Z
@@ -1036,7 +1039,7 @@ void Robot::on_gcode_received(Gcode *argument)
                     if(gcode->has_letter('X')) x= gcode->get_value('X');
                     if(gcode->has_letter('Y')) y= gcode->get_value('Y');
                     if(gcode->has_letter('Z')) z= gcode->get_value('Z');
-                    g92_offset = wcs_t(x, y, z);
+                    persist.set_g92_offset(x, y, z);
 
                 } else if (gcode->subcode() == 5) {
                     // legacy laser offset command; laser head offset is now applied automatically in laser mode
@@ -1640,13 +1643,13 @@ void Robot::set_wcs_position(uint8_t axis, float to)
     if(axis > Z_AXIS) return;
 
     float o[3];
-    std::tie(o[X_AXIS], o[Y_AXIS], o[Z_AXIS]) = g92_offset;
+    std::tie(o[X_AXIS], o[Y_AXIS], o[Z_AXIS]) = get_g92_offset();
 
     wcs_t pos= mcs2wcs(machine_position);
     const float at[3]{std::get<X_AXIS>(pos), std::get<Y_AXIS>(pos), std::get<Z_AXIS>(pos)};
 
     o[axis] += to - at[axis];
-    g92_offset = wcs_t(o[X_AXIS], o[Y_AXIS], o[Z_AXIS]);
+    persist.set_g92_offset(o[X_AXIS], o[Y_AXIS], o[Z_AXIS]);
 }
 
 void Robot::reset_position_from_current_actuator_position()

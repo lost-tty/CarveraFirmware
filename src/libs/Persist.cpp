@@ -57,6 +57,13 @@ float Persist::work_rotation(uint8_t wcs) const
     return std::isnan(v) ? 0 : v;
 }
 
+float Persist::g92_offset(uint8_t axis) const
+{
+    if(axis > 2) return 0;
+    float v = record.g92_offset[axis];
+    return std::isnan(v) ? 0 : v;
+}
+
 float Persist::user_var(uint8_t n) const
 {
     return n < k_user_vars ? record.user_vars[n] : NAN;
@@ -74,20 +81,29 @@ void Persist::set_field(T &dst, T val)
 template void Persist::set_field<int>(int &, int);
 template void Persist::set_field<float>(float &, float);
 
+void Persist::set_vec3(float dst[3], float x, float y, float z)
+{
+    Lock g(lock);
+    float v[3] = { x, y, z };
+    if(memcmp(dst, v, sizeof(v)) == 0) return;
+    memcpy(dst, v, sizeof(v));
+    save_slice(dst, sizeof(v));
+}
+
 void Persist::set_work_offset(uint8_t wcs, float x, float y, float z)
 {
-    if(wcs >= k_work_offsets) return;
-    Lock g(lock);
-    float *o = wcs == 0 ? record.work_offset : record.more_work_offsets[wcs - 1];
-    float v[3] = { x, y, z };
-    if(memcmp(o, v, sizeof(v)) == 0) return;
-    memcpy(o, v, sizeof(v));
-    save_slice(o, sizeof(v));
+    if(wcs < k_work_offsets)
+        set_vec3(wcs == 0 ? record.work_offset : record.more_work_offsets[wcs - 1], x, y, z);
 }
 
 void Persist::set_work_rotation(uint8_t wcs, float deg)
 {
     if(wcs < k_work_offsets) set_field(record.work_rotation[wcs], deg);
+}
+
+void Persist::set_g92_offset(float x, float y, float z)
+{
+    set_vec3(record.g92_offset, x, y, z);
 }
 
 void Persist::set_user_var(uint8_t n, float v)
