@@ -292,8 +292,14 @@ void MainButton::handle_button()
 
     uint8_t state = THEKERNEL->get_state();
 
-    if(cfg.stop_on_cover_open && !machine_task.is_halted() && program.running() && !endstops.cover_closed())
-        machine_task.halt(COVER_OPEN, "cover open");
+    if(cfg.stop_on_cover_open && !machine_task.is_halted() && program.running() && !endstops.cover_closed()) {
+        if(!THEKERNEL->is_feed_hold_enabled()) {
+            machine_task.halt(COVER_OPEN, "cover open");
+        } else if(!THEKERNEL->get_feed_hold()) {
+            machine_task.hold(true);
+        }
+        state = THEKERNEL->get_state();
+    }
 
     update_power(state, false);
     update_timeouts(state, false);
