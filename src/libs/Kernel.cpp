@@ -320,7 +320,7 @@ const char *Kernel::get_query_string(size_t &len)
     // current running file info
 	struct pad_progress p;
 	if (player.get_progress(p)) {
-		r.put("|P:%lu,%d,%lu", p.played_lines, p.percent_complete, p.elapsed_secs);
+		r.put("|P:%lu,%d,%lu,1", p.played_lines, p.percent_complete, p.elapsed_secs);
 	}
 
     // if doing atc

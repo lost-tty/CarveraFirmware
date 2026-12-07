@@ -209,6 +209,13 @@ bool SimpleShell::control_char(char c, StreamOutput *stream)
             machine_task.abort(MANUAL, "stopped");
             printk("ALARM: Abort during cycle\n");
             return true;
+        case 'Y' - 'A' + 1: // ^Y: stop continuous jog and ack
+            machine_task.abort_jog();
+            if (stream) stream->printf("^Y\n");
+            return true;
+        case 'Z' - 'A' + 1: // ^Z: keepalive for continuous jog
+            machine_task.renew_jog(1000);
+            return true;
         case '!':
             machine_task.hold(true);
             return true;

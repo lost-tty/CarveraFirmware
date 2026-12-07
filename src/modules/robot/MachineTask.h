@@ -72,6 +72,7 @@ public:
     bool post_jog(const float delta[], uint8_t naxis, float scale, bool held= false,
                   uint32_t lease_ms= 0);
     bool is_jogging() const { return jog_moving; }
+    void renew_jog(uint32_t lease_ms);
     void abort_jog();
 
     bool post_move(const float delta[], float rate_mm_s);

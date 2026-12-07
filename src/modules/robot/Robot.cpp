@@ -390,7 +390,8 @@ float Robot::jog_rate(const float delta[], uint8_t naxis, float scale) const
         float r= actuators[i]->get_max_rate();
         rate_mm_s= isnan(rate_mm_s) ? r : std::min(rate_mm_s, r);
     }
-    return isnan(rate_mm_s) ? 0.0F : rate_mm_s * scale;
+    if(isnan(rate_mm_s)) return 0.0F;
+    return scale > 1.0F ? std::min(rate_mm_s, scale / 60.0F) : rate_mm_s * scale;
 }
 
 bool Robot::jog_move(const float delta[], uint8_t naxis, float scale)

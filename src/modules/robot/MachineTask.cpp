@@ -204,6 +204,13 @@ bool MachineTask::post_jog(const float delta[], uint8_t naxis, float scale, bool
     return true;
 }
 
+void MachineTask::renew_jog(uint32_t lease_ms)
+{
+    if(!jog_leased) return;
+    jog_lease_ms= lease_ms;
+    jog_renewed_at= xTaskGetTickCount();
+}
+
 // the operator let go, or the client went quiet: brake, and tick() drops the rest of the move
 void MachineTask::abort_jog()
 {

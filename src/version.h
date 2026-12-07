@@ -1,7 +1,7 @@
 #ifndef _VERSION__H
 #define _VERSION__H
 
-#define VERSION "1.0.7"
+#define VERSION "2.1.0c"
 
 class Version {
     public:
