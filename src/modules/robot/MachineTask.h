@@ -71,7 +71,7 @@ public:
 
     bool post_jog(const float delta[], uint8_t naxis, float scale, bool held= false,
                   uint32_t lease_ms= 0);
-    bool is_jogging() const { return jogging; }
+    bool is_jogging() const { return jog_moving; }
     void abort_jog();
 
     bool post_move(const float delta[], float rate_mm_s);
@@ -134,7 +134,7 @@ private:
     void serve_tickets();
     void free_slot(uint8_t slot);
     void finish_clear();
-    volatile bool jogging{false};
+    volatile bool jog_leased{false};
     volatile bool jog_moving{false};
     volatile uint32_t jog_lease_ms{0};
     volatile TickType_t jog_renewed_at{0};

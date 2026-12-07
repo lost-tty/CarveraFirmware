@@ -170,7 +170,7 @@ bool MachineTask::post_jog(const float delta[], uint8_t naxis, float scale, bool
     if(program.running())
         return false;
 
-    if(held && jogging) {
+    if(held && jog_leased) {
         // the same jog posted again while it runs continues it
         bool same= naxis == jog_running.naxis && scale == jog_running.scale;
         for (uint8_t i= 0; same && i < naxis; ++i) {
@@ -196,7 +196,7 @@ bool MachineTask::post_jog(const float delta[], uint8_t naxis, float scale, bool
         jog_running= ring[slot].move;
         jog_lease_ms= lease_ms;
         jog_renewed_at= xTaskGetTickCount();
-        jogging= true;
+        jog_leased= true;
     }
     publish(slot);
     return true;
@@ -205,10 +205,10 @@ bool MachineTask::post_jog(const float delta[], uint8_t naxis, float scale, bool
 // the operator let go, or the client went quiet: brake, and tick() drops the rest of the move
 void MachineTask::abort_jog()
 {
-    if(!jogging)
+    if(!jog_leased && !jog_moving)
         return;
 
-    jogging= false;
+    jog_leased= false;
     if(jog_moving)
         THEKERNEL->step_ticker.stop_jog();
 }
@@ -279,14 +279,16 @@ void MachineTask::serve_tickets()
         if(t.kind == Ticket::JOG_HELD) {
             // the jog this takes over from is braking, and its flush would take a block queued now
             THECONVEYOR.wait_for_idle();
-            jog_moving= jogging;
+            jog_moving= jog_leased;
             float delta[k_max_actuators];
-            if(jogging && (!THEROBOT.jog_travel(t.move.delta, t.move.naxis, delta) ||
-                           !THEROBOT.jog_move(delta, t.move.naxis, t.move.scale))) {
-                jogging= jog_moving= false;
+            if(jog_leased && (!THEROBOT.jog_travel(t.move.delta, t.move.naxis, delta) ||
+                              !THEROBOT.jog_move(delta, t.move.naxis, t.move.scale))) {
+                jog_leased= jog_moving= false;
             }
         } else if(t.kind == Ticket::JOG) {
-            THEROBOT.jog_move(t.move.delta, t.move.naxis, t.move.scale);
+            jog_moving= true;
+            if(!THEROBOT.jog_move(t.move.delta, t.move.naxis, t.move.scale) && THECONVEYOR.is_idle())
+                jog_moving= false;
         } else if(t.kind == Ticket::MOVE) {
             THEROBOT.delta_move_sync(t.move.delta, t.move.scale, t.move.naxis);
         } else {
@@ -336,13 +338,13 @@ void MachineTask::tick()
     if(!on_task()) __debugbreak();
     watchdog.alive();
 
-    if(jogging && jog_lease_ms != 0 &&
+    if(jog_leased && jog_lease_ms != 0 &&
        (xTaskGetTickCount() - jog_renewed_at) >= pdMS_TO_TICKS(jog_lease_ms)) {
         abort_jog();
     }
 
     if(THECONVEYOR.is_idle())
-        jogging= jog_moving= false;
+        jog_leased= jog_moving= false;
 
     // here, not in the loop: a wait for the queue runs the tick itself and cannot end before this
     StepTicker &ticker= THEKERNEL->step_ticker;
@@ -388,7 +390,7 @@ void MachineTask::halt(uint8_t why, const char *what)
         position_lost= fault || m == StepTicker::MOVING || m == StepTicker::BRAKING;
     }
     halted= true;
-    jogging= jog_moving= false;
+    jog_leased= jog_moving= false;
     Killable::kill_all();
     pending= true;
 }
