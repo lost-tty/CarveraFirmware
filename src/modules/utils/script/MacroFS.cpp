@@ -14,49 +14,31 @@
 
 namespace {
 
-// an entry of the cpio "newc" archive build/macros.sh packs
+// an entry of the compact binary archive build/macros.sh packs:
+//   uint8 name_len, uint16_le size, char name[name_len+1] (NUL), char data[size]
 struct Entry {
     const char *name;
     const char *data;
     size_t size;
 };
 
-// a newc header: the magic and thirteen fields of eight hex digits each
-struct Header {
-    char magic[6];
-    char ino[8], mode[8], uid[8], gid[8], nlink[8], mtime[8], filesize[8];
-    char devmajor[8], devminor[8], rdevmajor[8], rdevminor[8], namesize[8], check[8];
-};
-static_assert(sizeof(Header) == 110, "the newc header has no padding");
-
-uint32_t field(const char *p)
-{
-    char hex[9] = {};
-    memcpy(hex, p, 8);
-    return strtoul(hex, nullptr, 16);
-}
-
-// the name and the data each start on a four-byte boundary
-size_t padded(size_t n)
-{
-    return (n + 3) & ~size_t(3);
-}
-
-// false at the trailer
+// false at the end of the archive
 bool next_entry(const char *&p, const char *end, Entry &e)
 {
-    const Header *h = reinterpret_cast<const Header *>(p);
-    if (end - p < ptrdiff_t(sizeof(Header)) || memcmp(h->magic, "070701", 6) != 0)
+    if (end - p < 3)
         return false;
 
-    e.name = p + sizeof(Header);
-    e.data = p + padded(sizeof(Header) + field(h->namesize));
-    e.size = field(h->filesize);
-    if (e.data + e.size > end)
+    const uint8_t *u = reinterpret_cast<const uint8_t *>(p);
+    size_t nlen = u[0];
+    size_t size = size_t(u[1]) | (size_t(u[2]) << 8);
+    if (nlen == 0 || end - p < ptrdiff_t(3 + nlen + 1 + size))
         return false;
 
-    p = e.data + padded(e.size);
-    return strcmp(e.name, "TRAILER!!!") != 0;
+    e.name = p + 3;
+    e.data = e.name + nlen + 1;
+    e.size = size;
+    p = e.data + size;
+    return true;
 }
 
 class FlashFile : public mbed::FileHandle {
