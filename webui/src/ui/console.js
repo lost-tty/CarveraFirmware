@@ -137,5 +137,5 @@ export function Console() {
         last && !open && h('span', { class: 'mdi-last' + (/^error:/i.test(last) ? ' red' : '') }, last),
         h('span', null, open ? 'Log ▼' : 'Log ▲')),
       h('button', { class: 'mdi-iobtn' + (io ? ' on' : ''), onClick: () => setIo(v => !v),
-                    title: 'Live input & output monitor (5 Hz diagnose)' }, 'I/O')));
+                    title: 'Live I/O monitor' }, 'I/O')));
 }

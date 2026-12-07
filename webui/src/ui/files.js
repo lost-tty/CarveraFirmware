@@ -8,8 +8,8 @@
 // one runs.
 import { h } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { update, useStore, log } from '../store.js';
-import { send, listDir, fetchFile, putFile, deleteFile, makeDir, moveFile, fileUrl, shellArg } from '../api.js';
+import { S, update, useStore, log } from '../store.js';
+import { send, listDir, fetchFile, deleteFile, makeDir, moveFile, fileUrl, shellArg } from '../api.js';
 import { parseListing } from '../parse.js';
 import { runOf, active } from '../run.js';
 import { pieces } from '../gcode.js';
@@ -47,8 +47,8 @@ const icon = kind => h('svg', { class: 'ficon ' + kind, viewBox: '0 0 24 24' },
                        h('path', { d: ICON[kind] }));
 
 export function setJob(path) {
+  S.wantJob = path;
   send('job load ' + shellArg(path), false, 'job load ' + path);
-  update(s => { s.ui.tab = 'job'; }, 'ui');
 }
 
 function sorted(files, sort) {
@@ -190,13 +190,6 @@ function Preview({ f, path, dirShown, offline, busy, loaded, onClose, onJob, onD
         h(FileActions, { f, offline, busy, loaded, dirShown, onJob, onDownload, onRename, onRemove, onClose }))));
 }
 
-function Uploads({ uploads, dismiss }) {
-  return h('div', { class: 'uploads' }, uploads.map(u => h('div', { class: 'upload' },
-    h('span', null, u.name),
-    u.error ? h('span', { class: 'red' }, u.error, h('button', { onClick: () => dismiss(u) }, '×'))
-            : h('div', { class: 'bar' }, h('div', { style: `width:${u.part * 100}%` })))));
-}
-
 export function Files() {
   const s = useStore();
   const dir = s.ui.dir || '/sd/gcodes';
@@ -205,7 +198,6 @@ export function Files() {
   const [filter, setFilter] = useState('');
   const [sel, setSel] = useState('');
   const [editing, setEditing] = useState(null);     // {name, value}; name '' for a new folder
-  const [uploads, setUploads] = useState([]);       // {name, part, error}
   const [preview, setPreview] = useState(null);     // file entry being previewed
   const picker = useRef(null), list = useRef(null);
   const offline = s.link !== 'up';
@@ -261,26 +253,6 @@ export function Files() {
       setSel(name);
     } catch (err) {
       log(`${name}: ${err.message}`);
-    }
-    refresh();
-  };
-
-  const upload = async chosenFiles => {
-    const todo = [...chosenFiles].map(f => ({ file: f, name: f.name, part: 0 }));
-    setUploads(u => [...u, ...todo]);
-    for (const u of todo) {
-      const dst = /^firmware\.bin$/i.test(u.name) ? `/sd/${u.name}` : join(dir, u.name);
-      try {
-        await putFile(dst, u.file, part => {
-          u.part = part;
-          setUploads(x => [...x]);
-        });
-        log('uploaded ' + dst);
-        setUploads(x => x.filter(y => y !== u));
-      } catch (err) {
-        u.error = err.message;
-        setUploads(x => [...x]);
-      }
     }
     refresh();
   };
@@ -365,19 +337,20 @@ export function Files() {
     rename: () => rename(chosen),
     remove: () => remove(chosen),
   };
-  const dismiss = u => setUploads(x => x.filter(y => y !== u));
 
   return h('div', { class: 'files' },
     h('div', { class: 'ftools' },
       h('div', { class: 'crumbs' }, crumbs),
-      h('button', { disabled: dir === '/', onClick: () => setEditing({ name: '', value: '' }) },
+      h('button', { disabled: offline || !writable, onClick: () => setEditing({ name: '', value: '' }) },
         'New folder'),
-      h('button', { title: 'Upload files', disabled: dir === '/',
+      h('button', { title: 'Upload files', disabled: offline || !writable,
                     onClick: () => picker.current.click() }, 'Upload'),
       h('button', { title: 'Refresh', onClick: refresh }, '⟳'),
       h('input', { type: 'file', multiple: true, hidden: true, ref: picker,
                    onChange: e => {
-                     upload(e.target.files);
+                     dispatchEvent(new CustomEvent('carvera-upload', {
+                       detail: { files: [...e.target.files], dir },
+                     }));
                      e.target.value = '';
                    } })),
     h('input', { class: 'filter', placeholder: 'Filter', value: filter,
@@ -390,7 +363,6 @@ export function Files() {
         editing && !editing.name && h('div', { class: 'entry sel' }, icon('dir'),
                                       h(NameInput, { editing, setEditing, commit })),
         body),
-      uploads.length > 0 && h(Uploads, { uploads, dismiss }),
       h(Details, { f: chosen, offline, busy, dirShown: dir, all: shown,
                    loaded: chosen && loaded(chosen), act })),
     preview && h(Preview, {

@@ -21,9 +21,14 @@ function up() {
 
 function heads(text) {
   const job = parseJob(text);
+  const loadedWanted = S.wantJob && job.known && job.path === S.wantJob && job.phase === 'loaded';
   update(s => {
     const was = s.job;
     s.job = job;
+    if (loadedWanted) {
+      s.wantJob = '';
+      s.ui.tab = 'job';
+    }
     const key = job.known ? `${job.path} ${job.size}` : '';
     const wasActive = was.phase === 'run' || was.phase === 'hold' || was.phase === 'pause';
     if (key !== s.done.key) {
@@ -35,7 +40,7 @@ function heads(text) {
     } else if (job.line > s.done.line) {
       s.done = { key, line: job.line };
     }
-  }, 'job', 'done');
+  }, ...(loadedWanted ? ['job', 'done', 'ui'] : ['job', 'done']));
 }
 
 function dispatchEvent(type, d) {
@@ -66,7 +71,7 @@ function dispatchEvent(type, d) {
       log(line);
       const prb = line.match(/^\[PRB:([-.\d]+),([-.\d]+),([-.\d]+):1\]/);
       if (prb) update(s => { s.lastProbe = { x: +prb[1], y: +prb[2], z: +prb[3], seq: (s.lastProbe ? s.lastProbe.seq : 0) + 1 }; });
-      if (/^error:/i.test(line)) update(s => { s.err = line.replace(/^error:\s*/i, ''); });
+      if (/^error:/i.test(line)) update(s => { s.err = line.replace(/^error:\s*/i, ''); s.wantJob = ''; });
     }
   } else if (type === 'diag') {
     update(s => { s.diag = d; });

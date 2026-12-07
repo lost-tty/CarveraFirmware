@@ -79,10 +79,10 @@ export function DropUpload() {
     }
   };
 
-  const enqueue = files => {
+  const enqueue = (files, curDir) => {
     if (!files.length) return;
     const todo = files.map(file => {
-      const dir = targetDir(file.name, S.ui.dir);
+      const dir = targetDir(file.name, curDir || S.ui.dir);
       return {
         id: nextId.current++, file, name: file.name, dir, path: `${dir}/${file.name}`,
         part: 0, done: false, error: '',
@@ -119,15 +119,21 @@ export function DropUpload() {
       e.preventDefault();
       enqueue(droppedFiles(e.dataTransfer));
     };
+    const onUpload = e => {
+      if (S.link !== 'up' || !e.detail) return;
+      enqueue(e.detail.files || [], e.detail.dir);
+    };
     addEventListener('dragenter', onEnter);
     addEventListener('dragover', onOver);
     addEventListener('dragleave', onLeave);
     addEventListener('drop', onDrop);
+    addEventListener('carvera-upload', onUpload);
     return () => {
       removeEventListener('dragenter', onEnter);
       removeEventListener('dragover', onOver);
       removeEventListener('dragleave', onLeave);
       removeEventListener('drop', onDrop);
+      removeEventListener('carvera-upload', onUpload);
     };
   }, []);
 
@@ -141,7 +147,7 @@ export function DropUpload() {
           h('span', { class: 'pname', title: u.path }, u.path),
           u.done && u.gcode && h('button', {
             class: 'op-start', disabled: busy,
-            onClick: () => { setJob(u.path); dismiss(u.id); },
+            onClick: () => setJob(u.path),
           }, 'Set as job'),
           h('button', { class: 'pill-x', onClick: () => dismiss(u.id) }, '×')),
         u.error ? h('span', { class: 'red dt-sub' }, u.error)

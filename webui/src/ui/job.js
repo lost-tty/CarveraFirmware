@@ -235,6 +235,7 @@ function Program({ path, name, size, macro, args, line, read, choosable, caller,
     if (items.length) openMenu(e, items);
   };
   const mayStep = !offline && (r === RUN.READY || active(r));
+  const canUnload = !macro && !caller && [RUN.READY, RUN.FINISHED, RUN.STOPPED, RUN.HALTED].includes(r);
   const openStep = !caller && (showStep || stepping);
   const argText = (args || '').trim();
   const tp = !macro ? toolpath(lines) : null;
@@ -245,7 +246,11 @@ function Program({ path, name, size, macro, args, line, read, choosable, caller,
         macro && h('span', { class: 'mbadge' }, 'MACRO'),
         h('span', { class: 'pname', title: path }, name)),
       h('div', { class: 'pctl' },
-        !caller && h('button', { class: openStep ? 'on' : '', title: 'Single-block stepping controls',
+        canUnload && h('button', {
+          disabled: offline, title: 'Unload job',
+          onClick: () => send('job unload'),
+        }, 'Unload'),
+        !caller && h('button', { class: openStep ? 'on' : '', title: 'Step controls',
                                  onClick: onToggleStep }, 'Step'),
         choosable && bpSet.size > 0 && h('button', {
           disabled: offline, title: 'Clear all breakpoints',
