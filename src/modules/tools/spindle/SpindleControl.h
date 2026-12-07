@@ -20,6 +20,8 @@ class SpindleControl: public Module, public Killable {
         SpindleControl() {};
         void start(Gcode *gcode);
         void stop(Gcode *gcode);
+        bool pause() { if (!spindle_on) return false; turn_off(); return true; }
+        void resume() { if (!spindle_on) turn_on(); }
         virtual void get_status(struct spindle_status *t) {};
         void kill() override = 0;
         virtual ~SpindleControl() {};

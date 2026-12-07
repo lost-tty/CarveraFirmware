@@ -111,7 +111,7 @@ public:
 
     void abort(uint8_t reason, const char *msg);
 
-    void hold(bool on);
+    void hold(bool on, bool stop_spindle = false);
 
     bool unlock(StreamOutput *stream);
     void clear_halt();
@@ -120,6 +120,7 @@ private:
     // every wait on this task goes through here, so there is one place that sleeps
     void tick();
     void set_hold(bool on);
+    bool spin_up_paused_spindle();
     void stop_motion();
     friend class Conveyor;   // waits for a block by running a pass of this task's loop
 
@@ -183,6 +184,8 @@ private:
     char msg[64]{};   // the longest reason is 59 characters
     volatile bool draining{false};
     volatile bool stopping{false};
+    enum SpindleHold : uint8_t { SPINDLE_RUN, SPINDLE_WANT_PAUSE, SPINDLE_PAUSED };
+    volatile SpindleHold spindle_hold{SPINDLE_RUN};
     volatile bool tracing{false};
     uint8_t traced_motion{255};
     int traced_used{-1};

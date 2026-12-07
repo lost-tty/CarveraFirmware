@@ -20,6 +20,8 @@ uint8_t Profile::used= 0;
 #include "libs/Logging.h"
 #include "mri.h"
 #include "PlayerTask.h"
+#include "modules/tools/spindle/SpindleControl.h"
+#include "modules/tools/spindle/SpindlePublicAccess.h"
 
 MachineTask machine_task;
 // in AHB RAM beside the main loop's: main RAM is full
@@ -348,13 +350,22 @@ void MachineTask::tick()
 
     // here, not in the loop: a wait for the queue runs the tick itself and cannot end before this
     StepTicker &ticker= THEKERNEL->step_ticker;
-    if(ticker.motion() == StepTicker::HELD) {
-        if(!ticker.resumable()) {
-            THECONVEYOR.flush_queue();
-            ticker.release(false);
+    StepTicker::Motion m= ticker.motion();
+    if(m == StepTicker::HELD && !ticker.resumable()) {
+        spindle_hold= SPINDLE_RUN;
+        THECONVEYOR.flush_queue();
+        ticker.release(false);
+    } else if(m == StepTicker::HELD || m == StepTicker::IDLE) {
+        if(THEKERNEL->get_feed_hold() && spindle_hold == SPINDLE_WANT_PAUSE) {
+            spindle_hold= (spindle_control != nullptr && spindle_control->pause())
+                          ? SPINDLE_PAUSED : SPINDLE_RUN;
         } else if(!THEKERNEL->get_feed_hold()) {
-            THECONVEYOR.resume_held();
-            ticker.release(true);
+            if(spindle_hold == SPINDLE_PAUSED && !spin_up_paused_spindle())
+                return;
+            if(m == StepTicker::HELD) {
+                THECONVEYOR.resume_held();
+                ticker.release(true);
+            }
         }
     }
 
@@ -391,6 +402,7 @@ void MachineTask::halt(uint8_t why, const char *what)
     }
     halted= true;
     jog_leased= jog_moving= false;
+    spindle_hold= SPINDLE_RUN;
     Killable::kill_all();
     pending= true;
 }
@@ -418,10 +430,32 @@ void MachineTask::abort(uint8_t why, const char *what)
     halt(why, what);
 }
 
-void MachineTask::hold(bool on)
+void MachineTask::hold(bool on, bool stop_spindle)
 {
     if(!THEKERNEL->is_feed_hold_enabled()) return;
+    if(on && stop_spindle && spindle_hold == SPINDLE_RUN) spindle_hold= SPINDLE_WANT_PAUSE;
+    if(!on && spindle_hold == SPINDLE_WANT_PAUSE) spindle_hold= SPINDLE_RUN;
+    if(THEKERNEL->get_feed_hold() == on) return;
     set_hold(on);
+}
+
+bool MachineTask::spin_up_paused_spindle()
+{
+    spindle_hold= SPINDLE_RUN;
+    if(spindle_control == nullptr) return true;
+    spindle_control->resume();
+    TickType_t start= xTaskGetTickCount();
+    while(xTaskGetTickCount() - start < pdMS_TO_TICKS(4000)) {
+        watchdog.alive();
+        if(halted || stopping || THEKERNEL->get_feed_hold())
+            return false;
+        spindle_status ss{};
+        spindle_control->get_status(&ss);
+        if(ss.target_rpm <= 0.0F || ss.current_rpm >= ss.target_rpm * 0.85F)
+            return true;
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return !halted && !stopping && !THEKERNEL->get_feed_hold();
 }
 
 void MachineTask::stop_motion()
@@ -438,6 +472,7 @@ void MachineTask::stop_motion()
     THEROBOT.reset_feed_mode();
     ticker.release(false);
     while(!halted && THECONVEYOR.flushing()) tick();
+    spindle_hold= SPINDLE_RUN;
     if(THEKERNEL->get_feed_hold())
         set_hold(false);
 }
