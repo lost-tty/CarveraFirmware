@@ -358,7 +358,7 @@ string plain_number(float v)
     int len= snprintf(buf, sizeof(buf), "%.4f", v);
     while(buf[len - 1] == '0') len--;
     if(buf[len - 1] == '.') len--;
-    if(len == 2 && buf[0] == '-') return "0";
+    if(len == 2 && buf[0] == '-' && buf[1] == '0') return "0";
     return string(buf, len);
 }
 
