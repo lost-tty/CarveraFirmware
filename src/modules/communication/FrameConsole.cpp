@@ -5,6 +5,7 @@
 #include "libs/MainWake.h"
 #include "SimpleShell.h"
 
+#include <cstring>
 #include <string>
 
 uint16_t FrameConsole::feed(const uint8_t *p, uint16_t len)
@@ -28,10 +29,8 @@ uint16_t FrameConsole::feed(const uint8_t *p, uint16_t len)
             if (decoder.in_frame() || c == (Frame::HEADER >> 8))
                 continue;
         }
-        if (skip != 0 || c == 0xFF || c < 0x80) {
-            mode = RAW;
+        if (skip != 0 || c == 0xFF || c < 0x80)
             feed_raw(c);
-        }
     }
     return len;
 }
@@ -44,8 +43,16 @@ void FrameConsole::feed_raw(uint8_t c)
         case '\0': break;
         case '\r':
         case '\n':
-            if (raw_len > 0 && raw_len <= RX_LINE_BUF - 2)
+            if (raw_len > 0 && raw_len <= RX_LINE_BUF - 2) {
+                // CarveraController probes for raw Smoothie with "echo echo\n" before trying
+                // Makera frames; drop that probe while AUTO so it falls through to MakeraProtocol.
+                if (mode == AUTO && raw_len == 9 && memcmp(rx_frame, "echo echo", 9) == 0) {
+                    raw_len = 0;
+                    break;
+                }
+                mode = RAW;
                 queue_frame(Frame::CTRL_MULTI, rx_frame, raw_len);
+            }
             raw_len = 0;
             break;
         case '\b':
@@ -55,12 +62,12 @@ void FrameConsole::feed_raw(uint8_t c)
         case '?':
         case '!':
         case '~':
-            if (raw_len == 0) { handle_key(c); break; }
+            if (raw_len == 0) { mode = RAW; handle_key(c); break; }
             if (raw_len < RX_LINE_BUF - 2) rx_frame[raw_len++] = c;
             else raw_len = RX_LINE_BUF;
             break;
         default:
-            if (c < 0x20 && c != '\t') handle_key(c);
+            if (c < 0x20 && c != '\t') { mode = RAW; handle_key(c); }
             else if (raw_len < RX_LINE_BUF - 2) rx_frame[raw_len++] = c;
             else raw_len = RX_LINE_BUF;
             break;
