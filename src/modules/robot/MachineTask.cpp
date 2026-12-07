@@ -455,7 +455,9 @@ bool MachineTask::spin_up_paused_spindle()
             return true;
         vTaskDelay(pdMS_TO_TICKS(20));
     }
-    return !halted && !stopping && !THEKERNEL->get_feed_hold();
+    if(!halted && !stopping && !THEKERNEL->get_feed_hold())
+        halt(SPINDLE_STALL, "spindle spin-up timeout");
+    return false;
 }
 
 void MachineTask::stop_motion()
