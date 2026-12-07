@@ -9,7 +9,7 @@ import { send } from '../api.js';
 import { runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
 import { createSim } from '../sim.js';
-import { slotTool, toolLabel, toolProfile } from '../tools.js';
+import { slotTool, toolLabel, toolProfile, toolShape } from '../tools.js';
 import { programLines } from '../programs.js';
 import { machineModel, chuck, chuckJaws, bedZ, hasRack, bedBounds, defaultCameraTarget } from '../scene/model.js';
 import { loadHeadMesh } from '../scene/head.js';
