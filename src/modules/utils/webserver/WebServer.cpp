@@ -3,6 +3,7 @@
 #include "WifiProvider.h"
 #include "ConfigTable.h"
 #include "libs/Kernel.h"
+#include "libs/Logging.h"
 #include "libs/Frame.h"
 #include "libs/SharedBuffer.h"
 #include "libs/StreamOutput.h"
@@ -407,11 +408,8 @@ int FrameStream::puts(const char* s, int size)
 void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
 {
     if (xSemaphoreTake(lock, wait ? pdMS_TO_TICKS(50) : 0) != pdTRUE) {
-        if (type == Frame::INFO) {
-            taskENTER_CRITICAL();
-            lost = lost + 1;
-            taskEXIT_CRITICAL();
-        }
+        if (type == Frame::INFO)
+            lost.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     int n_ws = 0, n_sse = 0;
@@ -441,7 +439,7 @@ void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
     char tmp[9];
     const char* name = event_name(type, tmp);
     const uint8_t* b = (const uint8_t*)payload;
-    uint32_t lost_now = lost;
+    uint32_t lost_now = lost.load(std::memory_order_relaxed);
     bool sent_lost = false;
     bool missed = false;
     bool throttle_status = (type == Frame::STATUS);
@@ -529,12 +527,10 @@ void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
         }
     }
 
-    if (sent_lost || (missed && type == Frame::INFO)) {
-        taskENTER_CRITICAL();
-        if (sent_lost) lost = lost >= lost_now ? lost - lost_now : 0;
-        if (missed && type == Frame::INFO) lost = lost + 1;
-        taskEXIT_CRITICAL();
-    }
+    if (sent_lost)
+        lost.fetch_sub(lost_now, std::memory_order_relaxed);
+    if (missed && type == Frame::INFO)
+        lost.fetch_add(1, std::memory_order_relaxed);
     xSemaphoreGive(lock);
 }
 
@@ -909,6 +905,7 @@ void WebServer::take_ws(WebPeer* p, uint8_t c)
             uint8_t bye[2] = { 0x88, 0x00 };
             link->write(p, bye, 2);
             release(p);
+            printk("ws close: client\n");
         } else if (op == 0x9) {
             uint8_t pong[WEB_LINE_MAX + 4];
             size_t n = ws_frame(pong, 0xA, p->line, len);
@@ -1493,8 +1490,12 @@ void WebServer::reap(const ClientInfo* listed, u8 count)
         for (u8 i = 0; i < count && !known; i++)
             known = p.is(listed[i].remote_ip, listed[i].remote_port);
 
-        if (!known)
+        if (!known) {
+            bool was_ws = p.state == WebPeer::WS;
             release(&p);
+            if (was_ws)
+                printk("ws close: reap\n");
+        }
     }
 }
 
@@ -1508,7 +1509,10 @@ void WebServer::service()
         // A discarded/torn peer (tx.gen advanced) cannot recover. For live event streams
         // (WS/SSE), a whole unsent frame drop (tx.dropped only) leaves framing intact.
         if (p.tx.gen != p.gen_seen) {
+            bool was_ws = p.state == WebPeer::WS;
             release(&p);
+            if (was_ws)
+                printk("ws close: tx discard\n");
             continue;
         }
         if (p.tx.dropped != p.dropped_seen) {

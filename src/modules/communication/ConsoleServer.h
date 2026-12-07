@@ -4,7 +4,7 @@
 #include "Session.h"
 #include "modules/utils/wifi/WifiLink.h"
 
-#define MAX_SESSIONS 4                   // console clients at once, matching the module's own cap
+#define MAX_SESSIONS 3                   // console clients at once
 
 class StreamOutput;
 

@@ -13,11 +13,12 @@
 #include "task.h"
 #include "semphr.h"
 
+#include <atomic>
 #include <cstdint>
 
-#define WEB_PEERS 4                      // connections at once: up to 2 websockets/streams plus
+#define WEB_PEERS 5                      // connections at once: up to 3 websockets/streams plus
                                          // concurrent file/asset requests
-#define WEB_STREAMS 2                    // simultaneous /ws or /events listeners
+#define WEB_STREAMS 3                    // simultaneous /ws or /events listeners
 #define WEB_PATH_MAX 96                  // a request target, decoded, path and query
 #define WEB_LINE_MAX 128                 // a header line, or a POST's body; longer header lines
                                          // are skipped, a longer body is 413
@@ -85,7 +86,7 @@ private:
     WebServer* owner = nullptr;
     StaticSemaphore_t lock_store;
     SemaphoreHandle_t lock = nullptr;    // held while a record's pieces go out
-    volatile uint32_t lost = 0;          // info records skipped for want of room, or for a
+    std::atomic<uint32_t> lost{0};       // info records skipped for want of room, or for a
                                          // record under way from another task
     uint8_t record[WEB_RECORD];
 };

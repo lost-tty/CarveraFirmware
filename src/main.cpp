@@ -307,7 +307,7 @@ void vTaskMainLoop(void *pvParameters) {
 }
 
 #ifndef MAINLOOP_STACK_SIZE
-#define MAINLOOP_STACK_SIZE 512
+#define MAINLOOP_STACK_SIZE 576
 #endif
 
 StackType_t mainLoopStackBuffer[MAINLOOP_STACK_SIZE];

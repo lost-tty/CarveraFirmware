@@ -143,7 +143,7 @@ private:
     volatile unsigned int acting{0}, ticketing{0};
     volatile uint32_t ticket_from{0};
 
-    static const uint16_t k_stack_words = 768;
+    static const uint16_t k_stack_words = 704;
     static const UBaseType_t k_priority = 3;
     static const UBaseType_t k_notify_index = 1;
     static const uint32_t k_poll_ms = 10;   // the conveyor waits on the same notification

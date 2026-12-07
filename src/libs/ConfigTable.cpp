@@ -608,16 +608,16 @@ static void put_line(const char *setting, const char *value, const char *tail)
 
 static bool edit_file(const char *path, const char *setting, const char *value)
 {
-    // One buffer serves the .tmp and the .bak name in turn.
-    char side[PATH_ROOM];
-    if (beside(side, sizeof(side), path, ".tmp") == nullptr)
+    // One buffer serves the .tmp/.bak path and the line buffer in turn.
+    char buf[PATH_ROOM];
+    if (beside(buf, sizeof(buf), path, ".tmp") == nullptr)
         return false;
 
     recover(path);
 
     bool have_in = in.open(path);
     out_failed = false;
-    if (f_open(&out, fat_path(side), FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) {
+    if (f_open(&out, fat_path(buf), FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) {
         if (have_in)
             in.close();
 
@@ -625,9 +625,10 @@ static bool edit_file(const char *path, const char *setting, const char *value)
     }
 
     bool found = false;
-    char line[132];
+    char *line = buf;
+    const size_t line_size = 132;
     if (have_in) {
-        while (gets(line, sizeof(line))) {
+        while (gets(line, line_size)) {
             // An over-long line continues in the stream; its key is always in this part.
             size_t n = strlen(line);
             bool partial = n > 0 && line[n - 1] != '\n';
@@ -686,21 +687,21 @@ static bool edit_file(const char *path, const char *setting, const char *value)
         put_line(setting, value, "\t# added\n");
     }
     if (f_close(&out) != FR_OK || out_failed) {
-        erase(side);
+        erase(beside(buf, sizeof(buf), path, ".tmp"));
         return false;
     }
 
     // FAT cannot rename over an existing file, so the old one is moved aside first.
-    erase(beside(side, sizeof(side), path, ".bak"));
-    bool moved = move(path, side);
-    if (!move(beside(side, sizeof(side), path, ".tmp"), path)) {
+    erase(beside(buf, sizeof(buf), path, ".bak"));
+    bool moved = move(path, buf);
+    if (!move(beside(buf, sizeof(buf), path, ".tmp"), path)) {
         if (moved)
-            move(beside(side, sizeof(side), path, ".bak"), path);
+            move(beside(buf, sizeof(buf), path, ".bak"), path);
 
-        erase(beside(side, sizeof(side), path, ".tmp"));
+        erase(beside(buf, sizeof(buf), path, ".tmp"));
         return false;
     }
-    erase(beside(side, sizeof(side), path, ".bak"));
+    erase(beside(buf, sizeof(buf), path, ".bak"));
     return true;
 }
 
