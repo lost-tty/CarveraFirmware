@@ -343,6 +343,10 @@ void ZProbe::probe_XYZ(Gcode *gcode)
     probe_watch.hysteresis= 0;
     probe_watch.witness.clear();
 
+    if(!gcode->mcs && (x != 0.0F || y != 0.0F)) {
+        THEROBOT.rotate_wcs_delta(x, y);
+    }
+
     float delta[3]= {x, y, z};
     if(!THEROBOT.delta_move_watch(delta, rate, 3, probe_watch)) {
         if(!machine_task.interrupted()) {

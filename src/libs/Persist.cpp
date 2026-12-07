@@ -50,6 +50,13 @@ float Persist::work_offset(uint8_t wcs, uint8_t axis) const
     return std::isnan(v) ? 0 : v;
 }
 
+float Persist::work_rotation(uint8_t wcs) const
+{
+    if(wcs >= k_work_offsets) return 0;
+    float v = record.work_rotation[wcs];
+    return std::isnan(v) ? 0 : v;
+}
+
 float Persist::user_var(uint8_t n) const
 {
     return n < k_user_vars ? record.user_vars[n] : NAN;
@@ -76,6 +83,11 @@ void Persist::set_work_offset(uint8_t wcs, float x, float y, float z)
     if(memcmp(o, v, sizeof(v)) == 0) return;
     memcpy(o, v, sizeof(v));
     save_slice(o, sizeof(v));
+}
+
+void Persist::set_work_rotation(uint8_t wcs, float deg)
+{
+    if(wcs < k_work_offsets) set_field(record.work_rotation[wcs], deg);
 }
 
 void Persist::set_user_var(uint8_t n, float v)

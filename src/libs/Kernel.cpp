@@ -262,6 +262,10 @@ const char *Kernel::get_query_string(size_t &len)
           THEROBOT.from_millimeters(std::get<Y_AXIS>(pos)),
           THEROBOT.from_millimeters(std::get<Z_AXIS>(pos)));
     put_rotary(r);
+    float wcs_rot = THEROBOT.get_current_wcs_rotation();
+    if (wcs_rot != 0.0F) {
+        r.put("|R:%1.4f", wcs_rot);
+    }
     Robot::wcs_t g92 = THEROBOT.get_g92_offset();
     if (std::get<X_AXIS>(g92) != 0.0F || std::get<Y_AXIS>(g92) != 0.0F || std::get<Z_AXIS>(g92) != 0.0F) {
         r.put("|G52:%1.4f,%1.4f,%1.4f",

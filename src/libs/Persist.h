@@ -16,6 +16,7 @@ public:
     float tool_z() const { return record.tool_z; }
     float reference_z() const { return record.reference_z; }
     float work_offset(uint8_t wcs, uint8_t axis) const;
+    float work_rotation(uint8_t wcs) const;
     float user_var(uint8_t n) const;
 
     void set_tool(int t) { set_field(record.tool, t); }
@@ -23,6 +24,7 @@ public:
     void set_tool_z(float mz) { set_field(record.tool_z, mz); }
     void set_reference_z(float mz) { set_field(record.reference_z, mz); }
     void set_work_offset(uint8_t wcs, float x, float y, float z);
+    void set_work_rotation(uint8_t wcs, float deg);
     void set_user_var(uint8_t n, float v);
 
     static const uint8_t k_user_vars = 20;      // #501 to #520
@@ -44,6 +46,7 @@ private:
         int   tool;
         float user_vars[k_user_vars];
         float more_work_offsets[k_work_offsets - 1][3];
+        float work_rotation[k_work_offsets];
     };
 
     template<typename T> void set_field(T &dst, T val);

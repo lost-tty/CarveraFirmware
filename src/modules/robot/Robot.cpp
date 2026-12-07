@@ -204,6 +204,7 @@ void Robot::on_module_loaded()
     for (uint8_t n = 0; n < MAX_WCS; n++) {
         wcs_offsets[n] = wcs_t(persist.work_offset(n, 0), persist.work_offset(n, 1), persist.work_offset(n, 2));
     }
+    update_wcs_trig();
 }
 
 void Robot::load_config()
@@ -674,28 +675,89 @@ void Robot::format_position(position_source src, const char *tag, char *buf, siz
     }
 }
 
+static inline void deg_trig(float deg, float &c, float &s)
+{
+    if(deg == 0.0F) { c= 1.0F; s= 0.0F; return; }
+    float rad= deg * (PI / 180.0F);
+    c= cosf(rad);
+    s= sinf(rad);
+}
+
+static inline void rot2(float &x, float &y, float c, float s)
+{
+    float rx= c * x - s * y;
+    y= s * x + c * y;
+    x= rx;
+}
+
+float Robot::get_wcs_rotation(uint8_t wcs) const
+{
+    return wcs < MAX_WCS ? persist.work_rotation(wcs) : 0.0F;
+}
+
+void Robot::update_wcs_trig()
+{
+    deg_trig(get_wcs_rotation(current_wcs), wcs_cos, wcs_sin);
+}
+
+void Robot::wcs_trig(uint8_t wcs, float &c, float &s) const
+{
+    if(wcs == current_wcs) { c= wcs_cos; s= wcs_sin; return; }
+    deg_trig(get_wcs_rotation(wcs), c, s);
+}
+
+void Robot::set_wcs_rotation(uint8_t wcs, float deg)
+{
+    if(wcs >= MAX_WCS) return;
+    persist.set_work_rotation(wcs, fabsf(deg) < 1e-6F ? 0.0F : deg);
+    if(wcs == current_wcs) update_wcs_trig();
+}
+
+void Robot::rotate_wcs_delta(float &dx, float &dy) const
+{
+    if(wcs_sin != 0.0F || wcs_cos != 1.0F) rot2(dx, dy, wcs_cos, wcs_sin);
+}
+
 float Robot::head_offset(uint8_t axis) const
 {
     return (THEKERNEL->get_laser_mode() && axis <= Z_AXIS) ? cfg.laser_offset[axis] : 0.0F;
 }
 
-// converts current last milestone (machine position without compensation transform) to work coordinate system (inverse transform)
-Robot::wcs_t Robot::mcs2wcs(const Robot::wcs_t& pos) const
+// converts machine position (without compensation transform) to work coordinate system (inverse transform)
+Robot::wcs_t Robot::mcs2wcs(const Robot::wcs_t& pos, uint8_t wcs) const
 {
+    if(wcs >= MAX_WCS) wcs= 0;
+    float px= std::get<X_AXIS>(pos) + head_offset(X_AXIS) - std::get<X_AXIS>(wcs_offsets[wcs]);
+    float py= std::get<Y_AXIS>(pos) + head_offset(Y_AXIS) - std::get<Y_AXIS>(wcs_offsets[wcs]);
+    float pz= std::get<Z_AXIS>(pos) + head_offset(Z_AXIS) - std::get<Z_AXIS>(wcs_offsets[wcs]);
+    if(get_wcs_rotation(wcs) != 0.0F) {
+        float c, s;
+        wcs_trig(wcs, c, s);
+        rot2(px, py, c, -s);
+    }
     return std::make_tuple(
-        std::get<X_AXIS>(pos) + head_offset(X_AXIS) - std::get<X_AXIS>(wcs_offsets[current_wcs]) + std::get<X_AXIS>(g92_offset) - std::get<X_AXIS>(tool_offset),
-        std::get<Y_AXIS>(pos) + head_offset(Y_AXIS) - std::get<Y_AXIS>(wcs_offsets[current_wcs]) + std::get<Y_AXIS>(g92_offset) - std::get<Y_AXIS>(tool_offset),
-        std::get<Z_AXIS>(pos) + head_offset(Z_AXIS) - std::get<Z_AXIS>(wcs_offsets[current_wcs]) + std::get<Z_AXIS>(g92_offset) - std::get<Z_AXIS>(tool_offset)
+        px + std::get<X_AXIS>(g92_offset) - std::get<X_AXIS>(tool_offset),
+        py + std::get<Y_AXIS>(g92_offset) - std::get<Y_AXIS>(tool_offset),
+        pz + std::get<Z_AXIS>(g92_offset) - std::get<Z_AXIS>(tool_offset)
     );
 }
 
 // converts a position in work coordinate system to machine coordinate system (machine position)
-Robot::wcs_t Robot::wcs2mcs(const Robot::wcs_t& pos) const
+Robot::wcs_t Robot::wcs2mcs(const Robot::wcs_t& pos, uint8_t wcs) const
 {
+    if(wcs >= MAX_WCS) wcs= 0;
+    float dx= std::get<X_AXIS>(pos) - std::get<X_AXIS>(g92_offset) + std::get<X_AXIS>(tool_offset);
+    float dy= std::get<Y_AXIS>(pos) - std::get<Y_AXIS>(g92_offset) + std::get<Y_AXIS>(tool_offset);
+    float dz= std::get<Z_AXIS>(pos) - std::get<Z_AXIS>(g92_offset) + std::get<Z_AXIS>(tool_offset);
+    if(get_wcs_rotation(wcs) != 0.0F) {
+        float c, s;
+        wcs_trig(wcs, c, s);
+        rot2(dx, dy, c, s);
+    }
     return std::make_tuple(
-        std::get<X_AXIS>(pos) + std::get<X_AXIS>(wcs_offsets[current_wcs]) - std::get<X_AXIS>(g92_offset) + std::get<X_AXIS>(tool_offset) - head_offset(X_AXIS),
-        std::get<Y_AXIS>(pos) + std::get<Y_AXIS>(wcs_offsets[current_wcs]) - std::get<Y_AXIS>(g92_offset) + std::get<Y_AXIS>(tool_offset) - head_offset(Y_AXIS),
-        std::get<Z_AXIS>(pos) + std::get<Z_AXIS>(wcs_offsets[current_wcs]) - std::get<Z_AXIS>(g92_offset) + std::get<Z_AXIS>(tool_offset) - head_offset(Z_AXIS)
+        dx + std::get<X_AXIS>(wcs_offsets[wcs]) - head_offset(X_AXIS),
+        dy + std::get<Y_AXIS>(wcs_offsets[wcs]) - head_offset(Y_AXIS),
+        dz + std::get<Z_AXIS>(wcs_offsets[wcs]) - head_offset(Z_AXIS)
     );
 }
 
@@ -811,7 +873,7 @@ void Robot::on_gcode_received(Gcode *argument)
             }
             break;
 
-            case 10: // G10 L2 [L20] Pn Xn Yn Zn set WCS
+            case 10: // G10 L2 [L20] Pn Xn Yn Zn Rn set WCS
                 if(gcode->has_letter('L') && (gcode->get_int('L') == 2 || gcode->get_int('L') == 20) && gcode->has_letter('P')) {
                     size_t n = gcode->get_uint('P');
                     if(n == 0) n = current_wcs; // set current coordinate system
@@ -821,42 +883,35 @@ void Robot::on_gcode_received(Gcode *argument)
                         std::tie(x, y, z) = wcs_offsets[n];
                         // notify atc module to change ref tool mcs if Z wcs offset is chaned
                         if (gcode->has_letter('Z')) {
-                        	atc_handler.set_ref_tool_mz();
-                        	this->clearToolOffset();
+                            atc_handler.set_ref_tool_mz();
+                            this->clearToolOffset();
+                        }
+                        if(gcode->has_letter('R')) {
+                            set_wcs_rotation(n, gcode->get_value('R'));
                         }
                         if(gcode->get_int('L') == 20) {
                             // the offset is measured in the WCS being written, which is not always the active one
-                            wcs_t pos= std::make_tuple(
-                                machine_position[X_AXIS] + head_offset(X_AXIS) - x + std::get<X_AXIS>(g92_offset) - std::get<X_AXIS>(tool_offset),
-                                machine_position[Y_AXIS] + head_offset(Y_AXIS) - y + std::get<Y_AXIS>(g92_offset) - std::get<Y_AXIS>(tool_offset),
-                                machine_position[Z_AXIS] + head_offset(Z_AXIS) - z + std::get<Z_AXIS>(g92_offset) - std::get<Z_AXIS>(tool_offset));
-
-                            if(gcode->has_letter('X')){
-                                x -= to_millimeters(gcode->get_value('X')) - std::get<X_AXIS>(pos);
-                            }
-
-                            if(gcode->has_letter('Y')){
-                                y -= to_millimeters(gcode->get_value('Y')) - std::get<Y_AXIS>(pos);
+                            wcs_t cur= mcs2wcs(wcs_t(machine_position[X_AXIS], machine_position[Y_AXIS], machine_position[Z_AXIS]), n);
+                            float wx= gcode->has_letter('X') ? to_millimeters(gcode->get_value('X')) : std::get<X_AXIS>(cur);
+                            float wy= gcode->has_letter('Y') ? to_millimeters(gcode->get_value('Y')) : std::get<Y_AXIS>(cur);
+                            float wz= gcode->has_letter('Z') ? to_millimeters(gcode->get_value('Z')) : std::get<Z_AXIS>(cur);
+                            if(gcode->has_letter('X') || gcode->has_letter('Y')) {
+                                float dx= wx - std::get<X_AXIS>(g92_offset) + std::get<X_AXIS>(tool_offset);
+                                float dy= wy - std::get<Y_AXIS>(g92_offset) + std::get<Y_AXIS>(tool_offset);
+                                float c, s;
+                                wcs_trig(n, c, s);
+                                float rx= c * dx - s * dy;
+                                float ry= s * dx + c * dy;
+                                x= machine_position[X_AXIS] + head_offset(X_AXIS) - rx;
+                                y= machine_position[Y_AXIS] + head_offset(Y_AXIS) - ry;
                             }
                             if(gcode->has_letter('Z')) {
-                                z -= to_millimeters(gcode->get_value('Z')) - std::get<Z_AXIS>(pos);
+                                z= machine_position[Z_AXIS] + head_offset(Z_AXIS) - (wz - std::get<Z_AXIS>(g92_offset) + std::get<Z_AXIS>(tool_offset));
                             }
-
                         } else {
                             if(gcode->has_letter('X')) x = to_millimeters(gcode->get_value('X'));
                             if(gcode->has_letter('Y')) y = to_millimeters(gcode->get_value('Y'));
                             if(gcode->has_letter('Z')) z = to_millimeters(gcode->get_value('Z'));
-                            /*
-                            if(absolute_mode) {
-                                // the value is the offset from machine zero
-                                if(gcode->has_letter('X')) x = to_millimeters(gcode->get_value('X'));
-                                if(gcode->has_letter('Y')) y = to_millimeters(gcode->get_value('Y'));
-                                if(gcode->has_letter('Z')) z = to_millimeters(gcode->get_value('Z'));
-                            }else{
-                                if(gcode->has_letter('X')) x += to_millimeters(gcode->get_value('X'));
-                                if(gcode->has_letter('Y')) y += to_millimeters(gcode->get_value('Y'));
-                                if(gcode->has_letter('Z')) z += to_millimeters(gcode->get_value('Z'));
-                            }*/
                         }
                         wcs_offsets[n] = wcs_t(x, y, z);
 
@@ -892,6 +947,7 @@ void Robot::on_gcode_received(Gcode *argument)
                     current_wcs += gcode->subcode();
                     if(current_wcs >= MAX_WCS) current_wcs = MAX_WCS - 1;
                 }
+                update_wcs_trig();
                 break;
 
             case 22: { // G22 [Pn] X Y Z I J K: zone n spans the two corners, an omitted word leaves that side open
@@ -1025,6 +1081,7 @@ void Robot::end_of_program(Gcode *gcode)
     gcode_dispatch.program_end();
     reset_modal_state();
     current_wcs = 0;
+    update_wcs_trig();
     keepout_on = true;
     THECONVEYOR.set_feed_factor(1.0F);
     tool_head.stop_all();
@@ -1289,21 +1346,22 @@ void Robot::process_move(Gcode *gcode, enum MOTION_MODE_T motion_mode)
     }
 
     float offset[3]{0,0,0};
-    const float wcs_shift[3]{
-        std::get<X_AXIS>(wcs_offsets[current_wcs]) - std::get<X_AXIS>(g92_offset) + std::get<X_AXIS>(tool_offset),
-        std::get<Y_AXIS>(wcs_offsets[current_wcs]) - std::get<Y_AXIS>(g92_offset) + std::get<Y_AXIS>(tool_offset),
-        std::get<Z_AXIS>(wcs_offsets[current_wcs]) - std::get<Z_AXIS>(g92_offset) + std::get<Z_AXIS>(tool_offset),
-    };
-    for(char letter = 'I'; letter <= 'K'; letter++) {
-        if( gcode->has_letter(letter) ) {
-            int i = letter - 'I';
-            offset[i] = this->to_millimeters(gcode->get_value(letter));
-            if(absolute_arc_centre) {
-                if(!gcode->mcs) offset[i] += wcs_shift[i];
-                offset[i] -= arc_milestone[i];
-            }
-        }
+    const bool rotated = !gcode->mcs && get_current_wcs_rotation() != 0.0F;
+    const bool tilted_arc = rotated && this->plane_axis_2 != Z_AXIS;
+    if(absolute_arc_centre) {
+        wcs_t arc_w= mcs2wcs(arc_milestone);
+        const float base[3]{
+            gcode->mcs ? arc_milestone[X_AXIS] : std::get<X_AXIS>(arc_w),
+            gcode->mcs ? arc_milestone[Y_AXIS] : std::get<Y_AXIS>(arc_w),
+            gcode->mcs ? arc_milestone[Z_AXIS] : std::get<Z_AXIS>(arc_w),
+        };
+        for(int i= 0; i < 3; ++i)
+            if(gcode->has_letter('I' + i)) offset[i]= this->to_millimeters(gcode->get_value('I' + i)) - base[i];
+    } else {
+        for(int i= 0; i < 3; ++i)
+            if(gcode->has_letter('I' + i)) offset[i]= this->to_millimeters(gcode->get_value('I' + i));
     }
+    if(rotated && !tilted_arc) rotate_wcs_delta(offset[X_AXIS], offset[Y_AXIS]);
 
     // calculate target in machine coordinates (less compensation transform which needs to be done after segmentation)
     float target[k_max_actuators];
@@ -1311,31 +1369,33 @@ void Robot::process_move(Gcode *gcode, enum MOTION_MODE_T motion_mode)
 
     if(!gcode->mcs) {
         if (this->absolute_mode) {
-            // refuse absolute WCS moves on an unhomed axis
+            // refuse absolute WCS moves on an unhomed axis (both X and Y needed when rotated)
+            const bool need_xy = rotated && (!isnan(param[X_AXIS]) || !isnan(param[Y_AXIS]));
             for(int i= X_AXIS; i <= Z_AXIS; ++i) {
-                if(isnan(param[i]) || is_homed(i) || !gcode_dispatch.homed_check_enabled()) continue;
+                bool req = !isnan(param[i]) || (need_xy && i <= Y_AXIS);
+                if(!req || is_homed(i) || !gcode_dispatch.homed_check_enabled()) continue;
                 gcode->error_text= "not homed: $H first, or move with G53 or G91";
                 return;
             }
 
-            // apply wcs offsets, g92 offset, tool offset, and active head offset (laser)
-            if(!isnan(param[X_AXIS])) {
-                target[X_AXIS]= param[X_AXIS] + std::get<X_AXIS>(wcs_offsets[current_wcs]) - std::get<X_AXIS>(g92_offset) + std::get<X_AXIS>(tool_offset) - head_offset(X_AXIS);
-            }
-
-            if(!isnan(param[Y_AXIS])) {
-                target[Y_AXIS]= param[Y_AXIS] + std::get<Y_AXIS>(wcs_offsets[current_wcs]) - std::get<Y_AXIS>(g92_offset) + std::get<Y_AXIS>(tool_offset) - head_offset(Y_AXIS);
-            }
-
-            if(!isnan(param[Z_AXIS])) {
-                target[Z_AXIS]= param[Z_AXIS] + std::get<Z_AXIS>(wcs_offsets[current_wcs]) - std::get<Z_AXIS>(g92_offset) + std::get<Z_AXIS>(tool_offset) - head_offset(Z_AXIS);
-            }
+            wcs_t cur_w = mcs2wcs(machine_position);
+            wcs_t mc = wcs2mcs(wcs_t(
+                !isnan(param[X_AXIS]) ? param[X_AXIS] : std::get<X_AXIS>(cur_w),
+                !isnan(param[Y_AXIS]) ? param[Y_AXIS] : std::get<Y_AXIS>(cur_w),
+                !isnan(param[Z_AXIS]) ? param[Z_AXIS] : std::get<Z_AXIS>(cur_w)));
+            if(!isnan(param[X_AXIS]) || need_xy) target[X_AXIS] = std::get<X_AXIS>(mc);
+            if(!isnan(param[Y_AXIS]) || need_xy) target[Y_AXIS] = std::get<Y_AXIS>(mc);
+            if(!isnan(param[Z_AXIS])) target[Z_AXIS] = std::get<Z_AXIS>(mc);
 
         } else {
-            // they are deltas from the machine_position if specified
-            for(int i= X_AXIS; i <= Z_AXIS; ++i) {
-                if(!isnan(param[i])) target[i] = param[i] + machine_position[i];
-            }
+            float d[3]{
+                isnan(param[X_AXIS]) ? 0.0F : param[X_AXIS],
+                isnan(param[Y_AXIS]) ? 0.0F : param[Y_AXIS],
+                isnan(param[Z_AXIS]) ? 0.0F : param[Z_AXIS],
+            };
+            if(rotated) rotate_wcs_delta(d[X_AXIS], d[Y_AXIS]);
+            for(int i= X_AXIS; i <= Z_AXIS; ++i)
+                if(d[i] != 0.0F) target[i] = machine_position[i] + d[i];
         }
 
     }else{
@@ -1491,8 +1551,18 @@ void Robot::process_move(Gcode *gcode, enum MOTION_MODE_T motion_mode)
 bool Robot::arc_radius_to_offset(Gcode *gcode, const float target[], MOTION_MODE_T mode, float offset[3])
 {
     float r= this->to_millimeters(gcode->get_value('R'));
-    float dx= target[plane_axis_0] - arc_milestone[plane_axis_0];
-    float dy= target[plane_axis_1] - arc_milestone[plane_axis_1];
+    float dx, dy;
+    if(!gcode->mcs && this->plane_axis_2 != Z_AXIS && get_current_wcs_rotation() != 0.0F) {
+        wcs_t s= mcs2wcs(arc_milestone);
+        wcs_t t= mcs2wcs(target);
+        float sa[3]{std::get<X_AXIS>(s), std::get<Y_AXIS>(s), std::get<Z_AXIS>(s)};
+        float ta[3]{std::get<X_AXIS>(t), std::get<Y_AXIS>(t), std::get<Z_AXIS>(t)};
+        dx= ta[plane_axis_0] - sa[plane_axis_0];
+        dy= ta[plane_axis_1] - sa[plane_axis_1];
+    } else {
+        dx= target[plane_axis_0] - arc_milestone[plane_axis_0];
+        dy= target[plane_axis_1] - arc_milestone[plane_axis_1];
+    }
     float chord2= dx * dx + dy * dy;
     if(chord2 == 0.0F) return false; // a full circle needs I/J, R cannot say which one
 
@@ -2311,17 +2381,26 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
 
     // Scary math.
     // We need to use arc_milestone here to get accurate arcs as previous machine_position may have been skipped due to small movements
-    float center_axis0 = this->arc_milestone[this->plane_axis_0] + offset[this->plane_axis_0];
-    float center_axis1 = this->arc_milestone[this->plane_axis_1] + offset[this->plane_axis_1];
-    float linear_travel = target[this->plane_axis_2] - this->arc_milestone[this->plane_axis_2];
+    const bool tilted = !gcode->mcs && this->plane_axis_2 != Z_AXIS && get_current_wcs_rotation() != 0.0F;
+    float start_p[3]{this->arc_milestone[0], this->arc_milestone[1], this->arc_milestone[2]};
+    float end_p[3]{target[0], target[1], target[2]};
+    if(tilted) {
+        wcs_t s= mcs2wcs(this->arc_milestone);
+        wcs_t t= mcs2wcs(target);
+        start_p[0]= std::get<X_AXIS>(s); start_p[1]= std::get<Y_AXIS>(s); start_p[2]= std::get<Z_AXIS>(s);
+        end_p[0]= std::get<X_AXIS>(t); end_p[1]= std::get<Y_AXIS>(t); end_p[2]= std::get<Z_AXIS>(t);
+    }
+    float center_axis0 = start_p[this->plane_axis_0] + offset[this->plane_axis_0];
+    float center_axis1 = start_p[this->plane_axis_1] + offset[this->plane_axis_1];
+    float linear_travel = end_p[this->plane_axis_2] - start_p[this->plane_axis_2];
     float r_axis0 = -offset[this->plane_axis_0]; // Radius vector from center to start position
     float r_axis1 = -offset[this->plane_axis_1];
-    float rt_axis0 = target[this->plane_axis_0] - this->arc_milestone[this->plane_axis_0] - offset[this->plane_axis_0]; // Radius vector from center to target position
-    float rt_axis1 = target[this->plane_axis_1] - this->arc_milestone[this->plane_axis_1] - offset[this->plane_axis_1];
+    float rt_axis0 = end_p[this->plane_axis_0] - start_p[this->plane_axis_0] - offset[this->plane_axis_0]; // Radius vector from center to target position
+    float rt_axis1 = end_p[this->plane_axis_1] - start_p[this->plane_axis_1] - offset[this->plane_axis_1];
     float angular_travel = 0;
     if (plane_axis_2 == Y_AXIS) { is_clockwise = !is_clockwise; }  //Math for XZ plane is reverse of other 2 planes
     //check for condition where atan2 formula will fail due to everything canceling out exactly
-    if((this->arc_milestone[this->plane_axis_0]==target[this->plane_axis_0]) && (this->arc_milestone[this->plane_axis_1]==target[this->plane_axis_1])) {
+    if((start_p[this->plane_axis_0]==end_p[this->plane_axis_0]) && (start_p[this->plane_axis_1]==end_p[this->plane_axis_1])) {
         if (is_clockwise) { // set angular_travel to -2pi for a clockwise full circle
            angular_travel = (-2 * PI);
         } else { // set angular_travel to 2pi for a counterclockwise full circle
@@ -2359,7 +2438,7 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
 
     bool moved= false;
 
-    if(compensationTransform == nullptr) {
+    if(compensationTransform == nullptr && !tilted) {
         float centre[2]= {center_axis0, center_axis1};
         float error= cfg.mm_max_arc_error > 0.0F ? cfg.mm_max_arc_error : 0.002F;
         float phi= Curve::span_angle(error, radius);
@@ -2493,9 +2572,10 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
 
         // init array for all axis
         memcpy(arc_target, machine_position, n_motors*sizeof(float));
+        if(tilted) memcpy(arc_target, start_p, sizeof(start_p));
 
         // Initialize the linear axis
-        arc_target[this->plane_axis_2] = this->machine_position[this->plane_axis_2];
+        arc_target[this->plane_axis_2] = tilted ? start_p[this->plane_axis_2] : this->machine_position[this->plane_axis_2];
 
         for (i = 1; i < segments; i++) { // Increment (segments-1)
             if(machine_task.interrupted()) return false; // don't queue any more segments
@@ -2525,7 +2605,18 @@ bool Robot::append_arc(Gcode * gcode, const float target[], const float offset[]
             }
 
             // Append this segment to the queue
-            bool b= this->append_milestone(arc_target, rate_mm_s, gcode, cutting);
+            bool b;
+            if(tilted) {
+                float mcs_target[k_max_actuators];
+                memcpy(mcs_target, arc_target, n_motors * sizeof(float));
+                wcs_t mc= wcs2mcs(wcs_t(arc_target[X_AXIS], arc_target[Y_AXIS], arc_target[Z_AXIS]));
+                mcs_target[X_AXIS]= std::get<X_AXIS>(mc);
+                mcs_target[Y_AXIS]= std::get<Y_AXIS>(mc);
+                mcs_target[Z_AXIS]= std::get<Z_AXIS>(mc);
+                b= this->append_milestone(mcs_target, rate_mm_s, gcode, cutting);
+            } else {
+                b= this->append_milestone(arc_target, rate_mm_s, gcode, cutting);
+            }
             if(!gcode->error_text.empty()) return moved;
             moved= moved || b;
         }

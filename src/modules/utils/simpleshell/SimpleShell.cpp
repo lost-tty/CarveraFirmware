@@ -1071,10 +1071,19 @@ void SimpleShell::grblDP_command( string parameters, StreamOutput *stream)
 
     for (int i = 0; i < (int)MAX_WCS; ++i) {
         Robot::wcs_t o= THEROBOT.get_wcs_offset(i);
-        stream->printf("[%s:%1.4f,%1.4f,%1.4f]\n", wcs2gcode(i).c_str(),
-            THEROBOT.from_millimeters(std::get<0>(o)),
-            THEROBOT.from_millimeters(std::get<1>(o)),
-            THEROBOT.from_millimeters(std::get<2>(o)));
+        float rot= THEROBOT.get_wcs_rotation(i);
+        if (rot != 0.0F) {
+            stream->printf("[%s:%1.4f,%1.4f,%1.4f,R%1.4f]\n", wcs2gcode(i).c_str(),
+                THEROBOT.from_millimeters(std::get<0>(o)),
+                THEROBOT.from_millimeters(std::get<1>(o)),
+                THEROBOT.from_millimeters(std::get<2>(o)),
+                rot);
+        } else {
+            stream->printf("[%s:%1.4f,%1.4f,%1.4f]\n", wcs2gcode(i).c_str(),
+                THEROBOT.from_millimeters(std::get<0>(o)),
+                THEROBOT.from_millimeters(std::get<1>(o)),
+                THEROBOT.from_millimeters(std::get<2>(o)));
+        }
     }
 
     const float *rd = endstops.get_g28_position();

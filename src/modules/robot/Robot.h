@@ -110,6 +110,10 @@ class Robot : public Module {
         uint8_t get_stroke_code() const { return keepout_on ? 22 : 23; }
         void set_keepout(bool on) { keepout_on= on; }
         wcs_t get_wcs_offset(uint8_t wcs) const { return wcs_offsets[wcs < MAX_WCS ? wcs : 0]; }
+        float get_wcs_rotation(uint8_t wcs) const;
+        float get_current_wcs_rotation() const { return get_wcs_rotation(current_wcs); }
+        void set_wcs_rotation(uint8_t wcs, float deg);
+        void rotate_wcs_delta(float &dx, float &dy) const;
         wcs_t get_g92_offset() const { return g92_offset; }
         wcs_t get_tool_offset() const { return tool_offset; }
         std::tuple<float, float, float, uint8_t> get_last_probe_position() const { return last_probe_position; }
@@ -151,10 +155,12 @@ class Robot : public Module {
         BaseSolution* arm_solution;                           // Selected Arm solution ( millimeters to step calculation )
 
         // Workspace coordinate systems
-        wcs_t mcs2wcs(const wcs_t &pos) const;
-        wcs_t mcs2wcs(const float *pos) const { return mcs2wcs(wcs_t(pos[X_AXIS], pos[Y_AXIS], pos[Z_AXIS])); }
-        wcs_t wcs2mcs(const wcs_t &pos) const;
-        wcs_t wcs2mcs(const float *pos) const { return wcs2mcs(wcs_t(pos[X_AXIS], pos[Y_AXIS], pos[Z_AXIS])); }
+        wcs_t mcs2wcs(const wcs_t &pos, uint8_t wcs) const;
+        wcs_t mcs2wcs(const wcs_t &pos) const { return mcs2wcs(pos, current_wcs); }
+        wcs_t mcs2wcs(const float *pos) const { return mcs2wcs(wcs_t(pos[X_AXIS], pos[Y_AXIS], pos[Z_AXIS]), current_wcs); }
+        wcs_t wcs2mcs(const wcs_t &pos, uint8_t wcs) const;
+        wcs_t wcs2mcs(const wcs_t &pos) const { return wcs2mcs(pos, current_wcs); }
+        wcs_t wcs2mcs(const float *pos) const { return wcs2mcs(wcs_t(pos[X_AXIS], pos[Y_AXIS], pos[Z_AXIS]), current_wcs); }
 
         void reset_modal_state();
 
@@ -241,6 +247,9 @@ class Robot : public Module {
         float head_offset(uint8_t axis) const;
 
         std::array<wcs_t, MAX_WCS> wcs_offsets; // these are persistent once saved with M500
+        float wcs_cos{1.0F}, wcs_sin{0.0F};     // cached cos/sin of current_wcs rotation
+        void wcs_trig(uint8_t wcs, float &c, float &s) const;
+        void update_wcs_trig();
         uint8_t current_wcs{0}; // 0 means G54 is enabled this is persistent once saved with M500
         wcs_t g92_offset;
         wcs_t tool_offset; // used for multiple extruders, sets the tool offset for the current extruder applied first

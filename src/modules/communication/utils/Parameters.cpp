@@ -133,6 +133,7 @@ static float metric(void *) { return THEROBOT.get_units_code() == 21; }
 static float imperial(void *) { return THEROBOT.get_units_code() == 20; }
 static float feed_mode(void *) { return THEROBOT.get_feed_mode_code(); }
 static float motion_mode(void *) { return gcode_dispatch.get_modal_command(); }
+static float wcs_rot(void *)     { return THEROBOT.get_current_wcs_rotation(); }
 
 static constexpr Parameters::Named BUILTIN[] = {
     {"_laser_mode",  laser_mode,    true},
@@ -149,6 +150,7 @@ static constexpr Parameters::Named BUILTIN[] = {
     {"_metric",      metric,        true},
     {"_imperial",    imperial,      true},
     {"_feed_mode",   feed_mode,     true},
+    {"_wcs_rot",     wcs_rot,       true},
 };
 
 void Parameters::init()
