@@ -90,6 +90,7 @@ void Player::optional_stop(Gcode *)
 // M333, M334: whether M1 stops the program
 void Player::optional_stop_mode(Gcode *gcode)
 {
+    if (gcode->subcode() != 0) return;
     m1_stops= gcode->m() == 334;
     printk("turning optional stop mode %s\r\n", m1_stops ? "on" : "off");
 }

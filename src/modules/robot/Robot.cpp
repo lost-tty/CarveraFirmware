@@ -1286,6 +1286,7 @@ void Robot::speed_override(Gcode *gcode)
 // M331, M332: the vacuum follows the spindle, or it does not
 void Robot::vacuum_mode(Gcode *gcode)
 {
+    if (gcode->subcode() != 0) return;
     bool on= gcode->m() == 331;
     THEKERNEL->set_vacuum_mode(on);
 
