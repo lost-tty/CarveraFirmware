@@ -58,8 +58,15 @@ export function Console() {
 
   useEffect(() => {
     const onKey = e => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const a = document.activeElement;
+      if (e.key === 'Tab') {
+        if (a === inRef.current) return;
+        e.preventDefault();
+        inRef.current && inRef.current.focus();
+        return;
+      }
+      if (e.key !== '/') return;
       if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT')) return;
       e.preventDefault();
       inRef.current && inRef.current.focus();

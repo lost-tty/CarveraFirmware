@@ -15,15 +15,17 @@ import { NumInput } from './num.js';
 const STEPS = [0.01, 0.1, 1, 10, 50];
 const WCS_LIST = ['G54', 'G55', 'G56', 'G57', 'G58', 'G59'];
 
+const stopJog = () => send('$J -s');
+
 function Key({ label, axis, dir, cls, disabled }) {
   const timer = useRef(0);
   const jog = S.ui.jog;
-  const rate = () => (jog.rate / 100).toFixed(2);
+  const rate = () => (Math.min(jog.rate, 50) / 100).toFixed(2);
   const stop = () => {
     if (!timer.current) return;
     clearInterval(timer.current);
     timer.current = 0;
-    send('$J -s', true);
+    stopJog();
   };
   useEffect(() => {
     addEventListener('blur', stop);
@@ -124,14 +126,14 @@ export function Jog() {
                                             onClick: () => set({ step: i }) }, String(v))),
           h('span', { class: 'dim' }, 'mm'))),
       h('label', { class: 'rate' },
-        h('input', { type: 'range', min: 2, max: 100, value: jog.rate,
+        h('input', { type: 'range', min: 2, max: 50, value: Math.min(jog.rate, 50),
                      onInput: e => set({ rate: +e.target.value }) }),
-        `Speed ${jog.rate}%`),
+        `Speed ${Math.min(jog.rate, 50)}%`),
       h('div', { class: 'pad' },
         h('div', { class: 'cross' },
           h('span'), h(Key, { label: 'Y+', axis: 'Y', dir: 1, disabled: busy }), h('span'),
           h(Key, { label: 'X-', axis: 'X', dir: -1, disabled: busy }),
-          h('button', { class: 'key stop', disabled: offline, onClick: () => send('$J -s') }, 'Stop'),
+          h('button', { class: 'key stop', disabled: offline, onClick: stopJog }, 'Stop'),
           h(Key, { label: 'X+', axis: 'X', dir: 1, disabled: busy }),
           h('span'), h(Key, { label: 'Y-', axis: 'Y', dir: -1, disabled: busy }), h('span')),
         h('div', null,
