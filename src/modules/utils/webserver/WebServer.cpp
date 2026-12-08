@@ -6,6 +6,7 @@
 #include "libs/Logging.h"
 #include "libs/Frame.h"
 #include "libs/SharedBuffer.h"
+#include "modules/utils/simpleshell/FileTransfer.h"
 #include "libs/StreamOutput.h"
 #include "libs/Watchdog.h"
 #include "modules/communication/ConsoleWatch.h"
@@ -553,7 +554,7 @@ void WebServer::attach(WifiLink* link, uint8_t link_no)
 
 SharedBuffer& WebServer::shared()
 {
-    return simpleshell.transfer_buffer();
+    return file_transfer.shared;
 }
 
 int WebServer::stream_count() const

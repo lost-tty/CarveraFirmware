@@ -55,4 +55,6 @@ private:
     SoftTimer ticker{"Transfer", 100, true, this, &FileTransfer::tick};
 };
 
+extern FileTransfer file_transfer;
+
 #endif

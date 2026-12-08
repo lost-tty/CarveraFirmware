@@ -4,6 +4,7 @@
 #include "libs/Logging.h"
 #include "libs/MainWake.h"
 #include "SimpleShell.h"
+#include "FileTransfer.h"
 
 #include <cstring>
 #include <string>
@@ -84,7 +85,7 @@ void FrameConsole::on_frame()
 void FrameConsole::console_frame(uint8_t type, const uint8_t *p, uint16_t len)
 {
     if (type >= Frame::FILE_MD5 && type <= Frame::FILE_RETRY) {
-        SimpleShell::transfer_frame(this, type, p, len);
+        file_transfer.take_frame(this, type, p, len);
         return;
     }
     if (type != Frame::CTRL_SINGLE) {

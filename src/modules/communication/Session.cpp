@@ -1,7 +1,7 @@
 #include "Session.h"
 
 #include "modules/utils/wifi/WifiLink.h"
-#include "SimpleShell.h"
+#include "FileTransfer.h"
 #include "ConsoleWatch.h"
 #include "libs/Kernel.h"
 
@@ -9,7 +9,7 @@
 
 void Session::bind(WifiLink* owner, uint8_t link, const uint8_t ip[4], uint16_t port)
 {
-    SimpleShell::cancel_transfer(this);
+    file_transfer.cancel_if(this);
     console_watch.remove(this);
     // what still waits went to the slot's last client
     owner->forget(this);
@@ -27,7 +27,7 @@ void Session::bind(WifiLink* owner, uint8_t link, const uint8_t ip[4], uint16_t 
 void Session::release()
 {
     THEKERNEL->streams.remove_stream(this);
-    SimpleShell::cancel_transfer(this);
+    file_transfer.cancel_if(this);
     console_watch.remove(this);
     drop_queued();
     if (owner)

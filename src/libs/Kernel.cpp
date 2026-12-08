@@ -38,7 +38,7 @@
 #include "modules/robot/Robot.h"
 #include "StepperMotor.h"
 #include "BaseSolution.h"
-#include "SimpleShell.h"
+#include "FileTransfer.h"
 #include "TemperatureControlPublicAccess.h"
 #include "TemperatureControlPool.h"
 #include "LaserPublicAccess.h"
@@ -440,7 +440,7 @@ void Kernel::serve_io()
     usb_host.service();
     wifi_provider.service();
     wireless_probe.service();
-    simpleshell.service_transfer();
+    file_transfer.service();
 }
 
 void Kernel::serve_main()

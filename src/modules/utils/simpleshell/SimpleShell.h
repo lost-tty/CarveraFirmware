@@ -8,20 +8,13 @@
 #pragma once
 
 #include "Module.h"
+#include "StreamOutput.h"
 #include "utils.h"
-#include "FileTransfer.h"
-#include "SoftTimer.h"
 
-#include <functional>
 #include <string>
 #include <cstdint>
 
-#include "FreeRTOS.h"
-#include "timers.h"
-
 using std::string;
-
-class StreamOutput;
 
 class SimpleShell : public Module
 {
@@ -76,38 +69,16 @@ public:
 
     void on_module_loaded();
 
-    void service_transfer() { transfer.service(); }
-    SharedBuffer& transfer_buffer() { return transfer.shared; }
-    static void cancel_transfer(StreamOutput* s);
-    static void transfer_frame(StreamOutput* s, uint8_t type, const uint8_t* p, uint16_t len);
     bool parse_command(const char *cmd, string args, StreamOutput *stream);
     static void *context_of(const char *cmd);   // the module a registered command belongs to
     void version_command(string parameters, StreamOutput *stream );
-        void model_command(std::string parameters, StreamOutput *stream );
+    void model_command(std::string parameters, StreamOutput *stream );
     void ftype_command( string parameters, StreamOutput *stream );
 
 private:
-
-    bool being_played(const string &path, StreamOutput *stream);
-
-    void ls_command(string parameters, StreamOutput *stream );
-    void cd_command(string parameters, StreamOutput *stream );
-    void delete_file_command(string parameters, StreamOutput *stream );
-    void pwd_command(string parameters, StreamOutput *stream );
-    void upload_command(string parameters, StreamOutput *stream);
-    void download_command(string parameters, StreamOutput *stream);
-    void compute_md5sum_command(string parameters, StreamOutput *stream);
-    void cat_command(string parameters, StreamOutput *stream );
     void echo_command(string parameters, StreamOutput *stream );
-    void rm_command(string parameters, StreamOutput *stream );
-    void mv_command(string parameters, StreamOutput *stream );
-    void mkdir_command(string parameters, StreamOutput *stream );
     void help_command(string parameters, StreamOutput *stream );
-    void md5sum_command( string parameters, StreamOutput *stream);
 
-    void remount_command( string parameters, StreamOutput *stream);
-
-    typedef void (*PFUNC)(string parameters, StreamOutput *stream);
     typedef struct {
         const char* name;
         void (SimpleShell::*command)(std::string parameters, StreamOutput* stream);
@@ -118,6 +89,4 @@ private:
     static const ptentry_t commands_table[];
 
     static RegisteredTable *registered_tables;
-
-    FileTransfer transfer;
 };
