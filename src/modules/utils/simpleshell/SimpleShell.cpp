@@ -7,8 +7,6 @@
 
 
 #include "SimpleShell.h"
-#include "libs/Profile.h"
-#include "Persist.h"
 
 #include "rtc_time.h"
 #include "libs/Kernel.h"
@@ -32,18 +30,7 @@
 #include "Gcode.h"
 #include "Robot.h"
 #include "GcodeDispatch.h"
-#include "BaseSolution.h"
-#include "StepperMotor.h"
 #include "ConfigTable.h"
-#include "Block.h"
-#include "TemperatureControlPublicAccess.h"
-#include "TemperatureControlPool.h"
-#include "TemperatureControl.h"
-#include "Endstops.h"
-#include "WirelessProbe.h"
-// #include "NetworkPublicAccess.h"
-#include "SwitchPublicAccess.h"
-#include "SwitchPool.h"
 #include "SDFAT.h"
 #include "md5.h"
 #include "utils.h"
@@ -96,12 +83,9 @@ const SimpleShell::ptentry_t SimpleShell::commands_table[] = {
     {"?",         &SimpleShell::help_command,      "? - display available commands", QUERY},
     {"ftype",     &SimpleShell::ftype_command,     "ftype file - display file type", QUERY},
     {"version",   &SimpleShell::version_command,   "version - display firmware version", QUERY},
-    {"motion",    &SimpleShell::motion_command,    "motion [on|off] - trace the step ticker's state changes"},
-    {"prof",      &SimpleShell::prof_command,      "prof [on|off] - planner timings since the last prof"},
     {"model",     &SimpleShell::model_command,     "model - display machine model", QUERY},
     {"mem",       &SimpleShell::mem_command,       "mem [-v] - display memory usage", QUERY},
     {"task",      &SimpleShell::task_command,      "task - display task information", QUERY},
-    {"get",       &SimpleShell::get_command,       "get [pos|wcs|state|status|fk|ik] - get system info", QUERY},
     {"diagnose",  &SimpleShell::diagnose_command,  "diagnose - run system diagnostics", QUERY},
     {"remount",   &SimpleShell::remount_command,   "remount - remount the filesystem"},
     {"md5sum",    &SimpleShell::md5sum_command,    "md5sum file - compute MD5 checksum", QUERY},
@@ -289,13 +273,8 @@ void SimpleShell::run_command(const std::string &line, StreamOutput *stream)
     if(possible_command[0] == '$' && possible_command.size() >= 2) {
         switch(possible_command[1]) {
             case 'G':
-                // issue get state
-                get_command("state", new_message.stream);
-                break;
-
             case 'I':
-                // issue get state for smoopi
-                get_command("state", new_message.stream);
+                parse_command("get", "state", new_message.stream);
                 break;
 
             case 'X':
@@ -303,7 +282,7 @@ void SimpleShell::run_command(const std::string &line, StreamOutput *stream)
                 break;
 
             case '#':
-                grblDP_command("", new_message.stream);
+                parse_command("$#", "", new_message.stream);
                 break;
 
             case 'H':
@@ -315,8 +294,8 @@ void SimpleShell::run_command(const std::string &line, StreamOutput *stream)
                 break;
 
             case 'J':
-                // instant jog command
-                jog(possible_command, new_message.stream);
+                shift_parameter(possible_command);
+                parse_command("$J", possible_command, new_message.stream);
                 break;
 
             default:
@@ -797,43 +776,6 @@ void SimpleShell::ftype_command( string parameters, StreamOutput *stream )
 {
 	stream->printf("ftype = %s\n", FILETYPE);
 }
-// print out build version
-void SimpleShell::prof_command( string parameters, StreamOutput *stream )
-{
-    if(parameters.find("on") != string::npos || parameters.find("off") != string::npos) {
-        bool on= parameters.find("off") == string::npos;
-        THEKERNEL->step_ticker.count(on);
-        stream->printf("step isr counting %s\n", on ? "on" : "off");
-        return;
-    }
-    {
-        StepTicker &t= THEKERNEL->step_ticker;
-        static uint32_t last_cycles= 0, last_ticks= 0, last_us= 0;
-        uint32_t cycles= t.isr_cycles - last_cycles, ticks= t.isr_ticks - last_ticks;
-        uint32_t now= us_ticker_read(), span_us= now - last_us;
-        last_cycles= t.isr_cycles; last_ticks= t.isr_ticks; last_us= now;
-        if(ticks > 0 && span_us > 0) {
-            uint32_t per_tick= cycles / ticks;
-            uint32_t share_tenths= (uint32_t)(((uint64_t)cycles * 1000) / ((uint64_t)span_us * (SystemCoreClock / 1000000)));
-            stream->printf("%-20s ticks %8lu  mean %5lu cycles  share %lu.%lu%%\n", "step isr", (unsigned long)ticks,
-                           (unsigned long)per_tick, (unsigned long)(share_tenths / 10), (unsigned long)(share_tenths % 10));
-        }
-    }
-    for (uint8_t i = 0; i < Profile::used; i++) {
-        const Profile::Slot &s= Profile::slots[i];
-        stream->printf("%-20s calls %6lu  mean %5lu us  worst %5lu us  total %6lu ms\n", s.name,
-                       (unsigned long)s.calls, (unsigned long)(s.calls ? s.us / s.calls : 0),
-                       (unsigned long)s.worst, (unsigned long)(s.us / 1000));
-    }
-    Profile::reset();
-}
-
-void SimpleShell::motion_command( string parameters, StreamOutput *stream )
-{
-    bool on= parameters.find("off") == string::npos;
-    machine_task.trace_motion(on);
-    stream->printf("motion trace %s\n", on ? "on" : "off");
-}
 
 void SimpleShell::version_command( string parameters, StreamOutput *stream )
 {
@@ -875,229 +817,6 @@ void SimpleShell::break_command( string parameters, StreamOutput *stream)
 {
     stream->printf("Entering MRI debug mode...\r\n");
     __debugbreak();
-}
-
-static bool get_switch_state(const char *sw)
-{
-    // get sw switch state
-    struct pad_switch pad;
-    bool ok = SwitchPool::get_state(get_checksum(sw), &pad);
-    if (!ok) {
-        return false;
-    }
-    return pad.state;
-}
-
-void SimpleShell::grblDP_command( string parameters, StreamOutput *stream)
-{
-    /*
-    [G54:95.000,40.000,-23.600]
-    [G55:0.000,0.000,0.000]
-    [G56:0.000,0.000,0.000]
-    [G57:0.000,0.000,0.000]
-    [G58:0.000,0.000,0.000]
-    [G59:0.000,0.000,0.000]
-    [G28:0.000,0.000,0.000]
-    [G30:0.000,0.000,0.000]
-    [G92:0.000,0.000,0.000]
-    [TLO:0.000]
-    [PRB:0.000,0.000,0.000:0]
-    */
-
-    bool verbose = shift_parameter( parameters ).find_first_of("Vv") != string::npos;
-
-    if(verbose) {
-        stream->printf("[current WCS: %s]\n", wcs2gcode(THEROBOT.get_current_wcs()).c_str());
-    }
-
-    for (int i = 0; i < (int)MAX_WCS; ++i) {
-        Robot::wcs_t o= THEROBOT.get_wcs_offset(i);
-        float rot= THEROBOT.get_wcs_rotation(i);
-        if (rot != 0.0F) {
-            stream->printf("[%s:%1.4f,%1.4f,%1.4f,R%1.4f]\n", wcs2gcode(i).c_str(),
-                THEROBOT.from_millimeters(std::get<0>(o)),
-                THEROBOT.from_millimeters(std::get<1>(o)),
-                THEROBOT.from_millimeters(std::get<2>(o)),
-                rot);
-        } else {
-            stream->printf("[%s:%1.4f,%1.4f,%1.4f]\n", wcs2gcode(i).c_str(),
-                THEROBOT.from_millimeters(std::get<0>(o)),
-                THEROBOT.from_millimeters(std::get<1>(o)),
-                THEROBOT.from_millimeters(std::get<2>(o)));
-        }
-    }
-
-    const float *rd = endstops.get_g28_position();
-    stream->printf("[G28:%1.4f,%1.4f,%1.4f]\n",
-        THEROBOT.from_millimeters(rd[0]),
-        THEROBOT.from_millimeters(rd[1]),
-        THEROBOT.from_millimeters(rd[2]));
-
-    stream->printf("[G30:%1.4f,%1.4f,%1.4f]\n", 0.0, 0.0, 0.0); // not supported
-
-    Robot::wcs_t g92= THEROBOT.get_g92_offset();
-    stream->printf("[G92:%1.4f,%1.4f,%1.4f]\n",
-        THEROBOT.from_millimeters(std::get<0>(g92)),
-        THEROBOT.from_millimeters(std::get<1>(g92)),
-        THEROBOT.from_millimeters(std::get<2>(g92)));
-
-    Robot::wcs_t to= THEROBOT.get_tool_offset();
-    if(verbose) {
-        stream->printf("[Tool Offset:%1.4f,%1.4f,%1.4f]\n",
-            THEROBOT.from_millimeters(std::get<0>(to)),
-            THEROBOT.from_millimeters(std::get<1>(to)),
-            THEROBOT.from_millimeters(std::get<2>(to)));
-    }else{
-        stream->printf("[TL0:%1.4f]\n", THEROBOT.from_millimeters(std::get<2>(to)));
-    }
-
-    // this is the last probe position, updated when a probe completes, also stores the number of steps moved after a homing cycle
-    float px, py, pz;
-    uint8_t ps;
-    std::tie(px, py, pz, ps) = THEROBOT.get_last_probe_position();
-    stream->printf("[PRB:%1.4f,%1.4f,%1.4f:%d]\n", THEROBOT.from_millimeters(px), THEROBOT.from_millimeters(py), THEROBOT.from_millimeters(pz), ps);
-}
-
-void SimpleShell::get_command( string parameters, StreamOutput *stream)
-{
-    string what = shift_parameter( parameters );
-
-    if (what == "temp") {
-        struct pad_temperature temp;
-        string type = shift_parameter( parameters );
-        if(type == "history") {
-            string dev = shift_parameter( parameters );
-            TemperatureControl *tc = TemperatureControlPool::find(get_checksum(dev.empty() ? "spindle" : dev));
-            if(tc != nullptr) tc->dump_history(stream);
-            else stream->printf("error:unknown temperature device\n");
-        }else if(type.empty()) {
-            // scan all temperature controls
-            std::vector<struct pad_temperature> controllers;
-            TemperatureControlPool::poll(controllers);
-            if (controllers.empty()) stream->printf("no heaters found\r\n");
-            for (auto &c : controllers) {
-                stream->printf("%s (%d) temp: %f/%f @%d\r\n", c.designator.c_str(), c.id, c.current_temperature, c.target_temperature, c.pwm);
-            }
-
-        }else{
-            bool ok = TemperatureControlPool::get_temperature(get_checksum(type), &temp);
-
-            if (ok) {
-                stream->printf("%s temp: %f/%f @%d\r\n", type.c_str(), temp.current_temperature, temp.target_temperature, temp.pwm);
-            } else {
-                stream->printf("%s is not a known temperature device\r\n", type.c_str());
-            }
-        }
-
-    } else if (what == "fk" || what == "ik") {
-        string p= shift_parameter( parameters );
-        bool move= false;
-        if(p == "-m") {
-            move= true;
-            p= shift_parameter( parameters );
-        }
-
-        std::vector<float> v= parse_number_list(p.c_str());
-        if(p.empty() || v.size() < 1) {
-            stream->printf("error:usage: get [fk|ik] [-m] x[,y,z]\n");
-            return;
-        }
-
-        float x= v[0];
-        float y= (v.size() > 1) ? v[1] : x;
-        float z= (v.size() > 2) ? v[2] : y;
-
-        if(what == "fk") {
-            // do forward kinematics on the given actuator position and display the cartesian coordinates
-            ActuatorCoordinates apos{x, y, z};
-            float pos[3];
-            THEROBOT.arm_solution->actuator_to_cartesian(apos, pos);
-            stream->printf("cartesian= X %f, Y %f, Z %f\n", pos[0], pos[1], pos[2]);
-            x= pos[0];
-            y= pos[1];
-            z= pos[2];
-
-        }else{
-            // do inverse kinematics on the given cartesian position and display the actuator coordinates
-            float pos[3]{x, y, z};
-            ActuatorCoordinates apos;
-            THEROBOT.arm_solution->cartesian_to_actuator(pos, apos);
-            stream->printf("actuator= X %f, Y %f, Z %f\n", apos[0], apos[1], apos[2]);
-        }
-
-        if(move) {
-            const float pos[3]{x, y, z};
-            if(!THEROBOT.move_to_machine_position(pos)) stream->printf("error:move refused\n");
-        }
-
-   } else if (what == "pos") {
-        // convenience to call all the various M114 variants, shows ABC axis where relevant
-        static const struct { Robot::position_source src; const char *tag, *prefix; } views[]{
-            {Robot::WCS_POS, "C", "last "}, {Robot::REALTIME_WCS, "WCS", "realtime "},
-            {Robot::REALTIME_MCS, "MCS", ""}, {Robot::ACTUATOR, "APOS", ""},
-            {Robot::LAST_MILESTONE, "MP", ""}, {Robot::COMPENSATED, "CMP", ""},
-        };
-        char buf[80];
-        for(auto &v : views) {
-            THEROBOT.format_position(v.src, v.tag, buf, sizeof(buf));
-            stream->printf("%s%s\n", v.prefix, buf);
-        }
-
-    } else if (what == "wcs") {
-        // print the wcs state
-        grblDP_command("-v", stream);
-
-    } else if (what == "state") {
-        // also $G and $I
-        print_state(stream);
-
-    } else if (what == "status") {
-        // also ? on serial and usb
-        THEKERNEL->send_query(stream, Frame::INFO);
-
-    } else if (what == "compensation") {
-    	float mpos[3];
-    	THEROBOT.get_current_machine_position(mpos);
-    	float old_mpos[3];
-    	memcpy(old_mpos, mpos, sizeof(mpos));
-		THEROBOT.get_real_machine_position(mpos, true);
-		stream->printf("Curr: %1.3f,%1.3f,%1.3f, Comp: %1.3f,%1.3f,%1.3f\n", old_mpos[0], old_mpos[1], old_mpos[2], mpos[0], mpos[1], mpos[2]);
-    } else if (what == "wp" || what == "wp_state") {
-    	wireless_probe.request_state();
-    } else {
-        stream->printf("error: unknown option %s\n", what.c_str());
-    }
-}
-
-// [G0 G54 G17 G21 G22 G90 G94 G64 P0.02 M0 M5 M9 T0 F0. S0.]
-void SimpleShell::print_state(StreamOutput *stream)
-{
-    char path[20];
-    float tol = THEKERNEL->planner.path_tolerance();
-    if (tol > 0.0F)
-        snprintf(path, sizeof(path), "G64 P%g", (double)THEROBOT.from_millimeters(tol));
-    else
-        strcpy(path, "G61");
-
-    uint8_t modal = gcode_dispatch.get_modal_command();
-    float f = (THEROBOT.is_inverse_time_mode() && modal != 0)
-        ? THEROBOT.get_inverse_feed_rate()
-        : THEROBOT.from_millimeters(THEROBOT.get_feed_rate(modal));
-
-    stream->printf("[G%d %s G%d G%d G%d G%d G%d %s M0 M%c M%c T%d F%1.4f S%1.4f]\n",
-        modal,
-        wcs2gcode(THEROBOT.get_current_wcs()).c_str(),
-        THEROBOT.get_plane_code(),
-        THEROBOT.get_units_code(),
-        THEROBOT.get_stroke_code(),
-        THEROBOT.get_distance_code(),
-        THEROBOT.get_feed_mode_code(),
-        path,
-        get_switch_state("spindle") ? '3' : '5',
-        get_switch_state("mist") ? '7' : get_switch_state("flood") ? '8' : '9',
-        persist.tool(),
-        f,
-        THEROBOT.get_s_value());
 }
 
 void SimpleShell::md5sum_command( string parameters, StreamOutput *stream )
@@ -1156,68 +875,6 @@ void SimpleShell::test_command( string parameters, StreamOutput *stream)
     }
 }
 
-void SimpleShell::jog(string parameters, StreamOutput *stream)
-{
-    // $J X0.1 [Y0.2] [F0.5]
-    int n_motors= THEROBOT.get_number_registered_motors();
-
-    // get axis to move and amount (X0.1)
-    // may specify multiple axis
-
-    enum { STEP, HELD, STOP } want= STEP;
-    float scale= 1.0F;
-    float delta[n_motors];
-    for (int i = 0; i < n_motors; ++i) {
-        delta[i]= 0;
-    }
-
-    // $J is first parameter
-    shift_parameter(parameters);
-    if(parameters.empty()) {
-        stream->printf("usage: $J [-c] X0.01 [F0.5] - axis can be XYZABC, optional speed is a "
-                       "scale of max_rate. -c runs until -s stops it or it reaches a limit\n");
-        return;
-    }
-
-    while(!parameters.empty()) {
-        string p= shift_parameter(parameters);
-
-        if(p == "-c" || p == "-s") {
-            if(want != STEP) { stream->printf("error:-c and -s are opposites\n"); return; }
-            want= p == "-c" ? HELD : STOP;
-            continue;
-        }
-
-        char ax= toupper(p[0]);
-        if(ax == 'F') {
-            // get speed scale
-            scale= strtof(p.substr(1).c_str(), NULL);
-            continue;
-        }
-
-        if(!((ax >= 'X' && ax <= 'Z') || (ax >= 'A' && ax <= 'C'))) {
-            stream->printf("error:bad axis %c\n", ax);
-            return;
-        }
-
-        uint8_t a= ax >= 'X' ? ax - 'X' : ax - 'A' + 3;
-        if(a >= n_motors) {
-            stream->printf("error:axis out of range %c\n", ax);
-            return;
-        }
-
-        delta[a]= strtof(p.substr(1).c_str(), NULL);
-    }
-
-    bool ok= true;
-    switch(want) {
-        case STOP: machine_task.abort_jog(); break;
-        case HELD: ok= machine_task.post_jog(delta, n_motors, scale, true, 300); break;
-        case STEP: ok= THEROBOT.jog(delta, scale); break;
-    }
-    if(!ok) stream->printf("error:jog refused\n");
-}
-
 void SimpleShell::help_command(string parameters, StreamOutput *stream)
 {
     stream->printf("Commands:\r\n");
@@ -1225,6 +882,8 @@ void SimpleShell::help_command(string parameters, StreamOutput *stream)
     while (true) {
         const char *name = nullptr, *help = nullptr;
         auto consider = [&](const char *n, const char *h) {
+            if (h == nullptr)
+                return;
             if (strcasecmp(n, last) > 0 && (name == nullptr || strcasecmp(n, name) < 0)) {
                 name = n;
                 help = h;

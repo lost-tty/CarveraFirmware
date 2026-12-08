@@ -30,6 +30,7 @@ class Gcode;
 class Block;
 class BaseSolution;
 class StepperMotor;
+class StreamOutput;
 
 // 9 WCS offsets
 #define MAX_WCS 9UL
@@ -122,6 +123,8 @@ class Robot : public Module {
         bool delta_move_watch(const float delta[], float rate_mm_s, uint8_t naxis, Watch &w);
         bool delta_move_sync(const float delta[], float rate_mm_s, uint8_t naxis);
         bool jog(const float delta[], float scale);
+        void print_state(StreamOutput *stream);
+        void register_shell();
         bool jog_move(const float delta[], uint8_t naxis, float scale);
         bool jog_travel(const float dir[], uint8_t naxis, float out[]) const;
         bool move_to_machine_position(const float pos[3]);

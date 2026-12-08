@@ -174,6 +174,7 @@ void Robot::on_module_loaded()
 {
     GcodeDispatch::add_handler(this);
     Settings::add(settings_slot, &Robot::report_settings, this);
+    register_shell();
 
     ADD_MCODE(m2,     2, BARRIER,   Robot::end_of_program);
     ADD_MCODE(m30,   30, BARRIER,   Robot::end_of_program);

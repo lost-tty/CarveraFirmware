@@ -3,6 +3,7 @@
 #include "ConsoleServer.h"
 #include "Player.h"
 #include "ATCHandler.h"
+#include "Robot.h"
 #include "libs/Kernel.h"
 #include "libs/Frame.h"
 #include "task.h"
@@ -91,7 +92,7 @@ void ConsoleWatch::service()
     push(Frame::STATUS, status, s, n, now);
 
     text.len = 0;
-    simpleshell.print_state(&text);
+    THEROBOT.print_state(&text);
     push(Frame::MODAL, modal, text.buf, text.len, now);
 
     text.len = 0;

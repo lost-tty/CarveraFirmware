@@ -93,18 +93,13 @@ public:
     bool parse_command(const char *cmd, string args, StreamOutput *stream);
     static void *context_of(const char *cmd);   // the module a registered command belongs to
     void print_mem(StreamOutput *stream) { mem_command("", stream); }
-    void print_state(StreamOutput *stream);
     void version_command(string parameters, StreamOutput *stream );
-    void motion_command(string parameters, StreamOutput *stream );
-    void prof_command(string parameters, StreamOutput *stream );
         void model_command(std::string parameters, StreamOutput *stream );
     void ftype_command( string parameters, StreamOutput *stream );
 
 private:
 
     bool being_played(const string &path, StreamOutput *stream);
-
-    void jog(string params, StreamOutput *stream);
 
     void ls_command(string parameters, StreamOutput *stream );
     void cd_command(string parameters, StreamOutput *stream );
@@ -122,9 +117,7 @@ private:
     void reset_command(string parameters, StreamOutput *stream );
     void dfu_command(string parameters, StreamOutput *stream );
     void help_command(string parameters, StreamOutput *stream );
-    void get_command(string parameters, StreamOutput *stream );
     void md5sum_command( string parameters, StreamOutput *stream);
-    void grblDP_command( string parameters, StreamOutput *stream);
 
     void mem_command(string parameters, StreamOutput *stream);
     void task_command(string parameters, StreamOutput *stream);
