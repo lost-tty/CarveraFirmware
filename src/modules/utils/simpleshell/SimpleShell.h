@@ -92,7 +92,6 @@ public:
     static void transfer_frame(StreamOutput* s, uint8_t type, const uint8_t* p, uint16_t len);
     bool parse_command(const char *cmd, string args, StreamOutput *stream);
     static void *context_of(const char *cmd);   // the module a registered command belongs to
-    void print_mem(StreamOutput *stream) { mem_command("", stream); }
     void version_command(string parameters, StreamOutput *stream );
         void model_command(std::string parameters, StreamOutput *stream );
     void ftype_command( string parameters, StreamOutput *stream );
@@ -113,22 +112,10 @@ private:
     void rm_command(string parameters, StreamOutput *stream );
     void mv_command(string parameters, StreamOutput *stream );
     void mkdir_command(string parameters, StreamOutput *stream );
-    void break_command(string parameters, StreamOutput *stream );
-    void reset_command(string parameters, StreamOutput *stream );
-    void dfu_command(string parameters, StreamOutput *stream );
     void help_command(string parameters, StreamOutput *stream );
     void md5sum_command( string parameters, StreamOutput *stream);
 
-    void mem_command(string parameters, StreamOutput *stream);
-    void task_command(string parameters, StreamOutput *stream);
-
-    void diagnose_command( string parameters, StreamOutput *stream);
-
     void remount_command( string parameters, StreamOutput *stream);
-
-    void test_command( string parameters, StreamOutput *stream);
-
-    void time_command( string parameters, StreamOutput *stream);
 
     void config_command(string parameters, StreamOutput *stream );
     void config_get_command(string parameters, StreamOutput *stream );

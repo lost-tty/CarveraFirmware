@@ -56,7 +56,7 @@ class Player : public Module {
             const char *help;
             SimpleShell::Access access;
         } COMMANDS[];
-        SimpleShell::Registered shell_slots[11];
+        SimpleShell::RegisteredTable shell_table;
         static const SimpleShell::Sub<Player> JOB_SUBS[];
         void play_command( string parameters, StreamOutput* stream );
         bool open_job(const string &path, StreamOutput *stream);
