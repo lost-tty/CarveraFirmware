@@ -122,7 +122,11 @@ void Laser::on_module_loaded()
     ADD_MCODE(m323, 323, IMMEDIATE, Laser::test_mode_on);
     ADD_MCODE(m324, 324, IMMEDIATE, Laser::test_mode_off);
     ADD_MCODE(m325, 325, BESIDE_JOB, Laser::set_scale);
-    SimpleShell::add_command(shell_slot, "laser", &Laser::shell, this, "laser on|off|status|test - laser mode");
+    static const SimpleShell::Command k_cmds[] = {
+        { "laser", &Laser::shell, "laser on|off|status|test - laser mode", SimpleShell::ACTION },
+        { nullptr, nullptr, nullptr, SimpleShell::ACTION },
+    };
+    SimpleShell::add_commands(shell_slot, k_cmds, this);
 
     // no point in updating the power more than the PWM frequency, but not faster than 1KHz
     uint32_t tick_hz = std::min<uint32_t>(1000, std::max<uint32_t>(1, 1000000 / period));

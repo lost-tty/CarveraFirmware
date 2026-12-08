@@ -50,7 +50,7 @@ class Laser : public Module, public Killable {
         void sub_off(std::string args, StreamOutput *stream);
         void sub_status(std::string args, StreamOutput *stream);
         void sub_test(std::string args, StreamOutput *stream);
-        SimpleShell::Registered shell_slot;
+        SimpleShell::RegisteredTable shell_slot;
 
         void kill() override;
         void cleanup() override;

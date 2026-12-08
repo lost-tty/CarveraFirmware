@@ -42,10 +42,12 @@ void Program::on_module_loaded()
     library.resolver= &files;
     static script::Runner the_runner(library, gcode_dispatch.parameters());
     runner= &the_runner;
-    SimpleShell::add_command(macro_slot, "macro", &Program::macro_shell, this,
-                             "macro list | params");
-    SimpleShell::add_command(trace_slot, "trace", &Program::trace_shell, this,
-                             "trace on|off - echo every line with its file and number");
+    static const SimpleShell::Command k_cmds[] = {
+        { "macro", &Program::macro_shell, "macro list | params", SimpleShell::ACTION },
+        { "trace", &Program::trace_shell, "trace on|off - echo every line with its file and number", SimpleShell::ACTION },
+        { nullptr, nullptr, nullptr, SimpleShell::ACTION },
+    };
+    SimpleShell::add_commands(shell_slot, k_cmds, this);
 }
 
 bool Program::remap(const char *sub, const gcode::Words &words, std::string &err)

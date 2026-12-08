@@ -75,20 +75,7 @@ void SimpleShell::on_module_loaded()
     register_config_shell();
 }
 
-SimpleShell::Registered *SimpleShell::registered = nullptr;
 SimpleShell::RegisteredTable *SimpleShell::registered_tables = nullptr;
-
-void SimpleShell::add_command(Registered &slot, const char *name, command_fn fn, void *context,
-                              const char *help, Access access)
-{
-    slot.name = name;
-    slot.command = fn;
-    slot.context = context;
-    slot.help = help;
-    slot.access = access;
-    slot.next = registered;
-    registered = &slot;
-}
 
 void SimpleShell::add_commands(RegisteredTable &slot, const Command *cmds, void *context)
 {
@@ -98,36 +85,33 @@ void SimpleShell::add_commands(RegisteredTable &slot, const Command *cmds, void 
     registered_tables = &slot;
 }
 
-void *SimpleShell::context_of(const char *cmd)
+static const SimpleShell::Command *find_registered(const SimpleShell::RegisteredTable *head,
+                                                   const char *cmd, void **ctx = nullptr)
 {
-    for (const Registered *r = registered; r != nullptr; r = r->next) {
-        if (strcasecmp(cmd, r->name) == 0)
-            return r->context;
-    }
-    for (const RegisteredTable *t = registered_tables; t != nullptr; t = t->next) {
-        for (const Command *c = t->cmds; c->name != nullptr; ++c) {
-            if (strcasecmp(cmd, c->name) == 0)
-                return t->context;
+    for (const SimpleShell::RegisteredTable *t = head; t != nullptr; t = t->next) {
+        for (const SimpleShell::Command *c = t->cmds; c->name != nullptr; ++c) {
+            if (strcasecmp(cmd, c->name) == 0) {
+                if (ctx != nullptr)
+                    *ctx = t->context;
+                return c;
+            }
         }
     }
     return nullptr;
 }
 
+void *SimpleShell::context_of(const char *cmd)
+{
+    void *ctx = nullptr;
+    find_registered(registered_tables, cmd, &ctx);
+    return ctx;
+}
+
 bool SimpleShell::find(const char *cmd, Access &access) const
 {
-    for (const Registered *r = registered; r != nullptr; r = r->next) {
-        if (strcasecmp(cmd, r->name) == 0) {
-            access = r->access;
-            return true;
-        }
-    }
-    for (const RegisteredTable *t = registered_tables; t != nullptr; t = t->next) {
-        for (const Command *c = t->cmds; c->name != nullptr; ++c) {
-            if (strcasecmp(cmd, c->name) == 0) {
-                access = c->access;
-                return true;
-            }
-        }
+    if (const Command *c = find_registered(registered_tables, cmd)) {
+        access = c->access;
+        return true;
     }
     for (const ptentry_t *p = commands_table; p->command != nullptr; ++p) {
         if (strcasecmp(cmd, p->name) == 0) {
@@ -140,19 +124,10 @@ bool SimpleShell::find(const char *cmd, Access &access) const
 
 bool SimpleShell::parse_command(const char *cmd, std::string args, StreamOutput *stream)
 {
-    for (const Registered *r = registered; r != nullptr; r = r->next) {
-        if (strcasecmp(cmd, r->name) == 0) {
-            r->command(r->context, r->name, args, stream);
-            return true;
-        }
-    }
-    for (const RegisteredTable *t = registered_tables; t != nullptr; t = t->next) {
-        for (const Command *c = t->cmds; c->name != nullptr; ++c) {
-            if (strcasecmp(cmd, c->name) == 0) {
-                c->command(t->context, c->name, args, stream);
-                return true;
-            }
-        }
+    void *ctx = nullptr;
+    if (const Command *c = find_registered(registered_tables, cmd, &ctx)) {
+        c->command(ctx, c->name, args, stream);
+        return true;
     }
     for (const ptentry_t *p = commands_table; p->command != nullptr; ++p) {
         if (strcasecmp(cmd, p->name) == 0) {
@@ -585,9 +560,6 @@ void SimpleShell::help_command(string parameters, StreamOutput *stream)
         };
         for (const ptentry_t *cmd = commands_table; cmd->name != nullptr; ++cmd) {
             consider(cmd->name, cmd->help);
-        }
-        for (const Registered *r = registered; r != nullptr; r = r->next) {
-            consider(r->name, r->help);
         }
         for (const RegisteredTable *t = registered_tables; t != nullptr; t = t->next) {
             for (const Command *c = t->cmds; c->name != nullptr; ++c) {

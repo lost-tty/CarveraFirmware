@@ -55,14 +55,6 @@ public:
 
     static constexpr const char *CONFIG_PATH = "/sd/config.txt";
 
-    struct Registered {
-        const char *name;
-        command_fn command;
-        void *context;
-        const char *help;
-        Registered *next;
-        Access access;
-    };
     struct Command {
         const char *name;
         command_fn command;
@@ -74,8 +66,6 @@ public:
         void *context;
         RegisteredTable *next;
     };
-    static void add_command(Registered &slot, const char *name, command_fn fn, void *context,
-                            const char *help, Access access = ACTION);
     static void add_commands(RegisteredTable &slot, const Command *cmds, void *context);
     // false: no such command
     bool find(const char *cmd, Access &access) const;
@@ -127,7 +117,6 @@ private:
 
     static const ptentry_t commands_table[];
 
-    static Registered *registered;
     static RegisteredTable *registered_tables;
 
     FileTransfer transfer;

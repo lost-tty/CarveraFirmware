@@ -21,7 +21,7 @@ public:
     static const SimpleShell::Sub<Program> MACRO_SUBS[];
     void macro_list(std::string args, StreamOutput *stream);
     void macro_params(std::string args, StreamOutput *stream);
-    SimpleShell::Registered trace_slot, macro_slot;
+    SimpleShell::RegisteredTable shell_slot;
 
     Macros &macros() { return files; }
     void file_changed(const char *path);

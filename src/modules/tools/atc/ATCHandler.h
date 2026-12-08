@@ -51,7 +51,7 @@ private:
     static const SimpleShell::Sub<ATCHandler> SUBS[];
     void sub_state(std::string args, StreamOutput *stream);
     void sub_rack(std::string args, StreamOutput *stream);
-    SimpleShell::Registered shell_slot;
+    SimpleShell::RegisteredTable shell_slot;
     Parameters::Table params_slot;
     volatile uint8_t atc_state{0};
 

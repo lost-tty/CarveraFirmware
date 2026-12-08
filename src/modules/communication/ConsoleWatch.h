@@ -41,7 +41,7 @@ private:
     StreamOutput *watchers[WATCHERS] = {};
     Pushed job, status, modal, atc;
     volatile bool due = false;
-    SimpleShell::Registered shell_slot;
+    SimpleShell::RegisteredTable shell_slot;
 };
 
 extern ConsoleWatch console_watch;

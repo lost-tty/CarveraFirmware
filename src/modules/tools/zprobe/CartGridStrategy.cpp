@@ -170,8 +170,11 @@ void CartGridStrategy::register_mcodes()
     ADD_MCODE(m561, 561, BARRIER, CartGridStrategy::clear_bed);
     ADD_MCODE(m374, 374, BARRIER, CartGridStrategy::save_grid_gcode);
     ADD_MCODE(m375, 375, BARRIER, CartGridStrategy::load_grid_gcode);
-    SimpleShell::add_command(level_cmd, "level", level_command, this,
-                             "level - show active bed-leveling grid", SimpleShell::QUERY);
+    static const SimpleShell::Command k_cmds[] = {
+        { "level", level_command, "level - show active bed-leveling grid", SimpleShell::QUERY },
+        { nullptr, nullptr, nullptr, SimpleShell::ACTION },
+    };
+    SimpleShell::add_commands(level_cmd, k_cmds, this);
 }
 
 void CartGridStrategy::level_command(void *self, const char *, std::string, StreamOutput *stream)

@@ -32,8 +32,11 @@ static_assert(ConsoleWatch::WATCHERS == MAX_SESSIONS + 2,
 
 void ConsoleWatch::on_module_loaded()
 {
-    SimpleShell::add_command(shell_slot, "watch", &ConsoleWatch::shell, this,
-                             "on|off - push the job, status and modal state as they change");
+    static const SimpleShell::Command k_cmds[] = {
+        { "watch", &ConsoleWatch::shell, "on|off - push the job, status and modal state as they change", SimpleShell::ACTION },
+        { nullptr, nullptr, nullptr, SimpleShell::ACTION },
+    };
+    SimpleShell::add_commands(shell_slot, k_cmds, this);
 }
 
 void ConsoleWatch::shell(void *self, const char *, std::string args, StreamOutput *stream)

@@ -30,7 +30,7 @@ public:
 private:
     static void level_command(void *self, const char *, std::string, StreamOutput *stream);
     McodeRegistry::Mcode m370, m371, m372, m373, m374, m375, m561;
-    SimpleShell::Registered level_cmd;
+    SimpleShell::RegisteredTable level_cmd;
 
     void setAdjustFunction(bool on);
     void print_bed_level();
