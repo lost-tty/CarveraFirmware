@@ -53,8 +53,6 @@ class Player : public Module {
         static const struct Cmd {
             const char *name;
             command_t fn;
-            const char *help;
-            SimpleShell::Access access;
         } COMMANDS[];
         SimpleShell::RegisteredTable shell_table;
         static const SimpleShell::Sub<Player> JOB_SUBS[];
