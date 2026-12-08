@@ -71,22 +71,8 @@ public:
 
     bool parse_command(const char *cmd, string args, StreamOutput *stream);
     static void *context_of(const char *cmd);   // the module a registered command belongs to
-    void version_command(string parameters, StreamOutput *stream );
-    void model_command(std::string parameters, StreamOutput *stream );
-    void ftype_command( string parameters, StreamOutput *stream );
 
 private:
-    void echo_command(string parameters, StreamOutput *stream );
-    void help_command(string parameters, StreamOutput *stream );
-
-    typedef struct {
-        const char* name;
-        void (SimpleShell::*command)(std::string parameters, StreamOutput* stream);
-        const char *help;
-        Access access;
-    } ptentry_t;
-
-    static const ptentry_t commands_table[];
-
+    static void help_cmd(void *, const char *, string, StreamOutput *stream);
     static RegisteredTable *registered_tables;
 };

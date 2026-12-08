@@ -26,18 +26,28 @@
 // support upload file type definition
 #define FILETYPE	"lz"		//compressed by quicklz
 
-// command lookup table
-const SimpleShell::ptentry_t SimpleShell::commands_table[] = {
-    {"echo",      &SimpleShell::echo_command,      "echo text - display a line of text", QUERY},
-    {"help",      &SimpleShell::help_command,      "help - display available commands", QUERY},
-    {"?",         &SimpleShell::help_command,      "? - display available commands", QUERY},
-    {"ftype",     &SimpleShell::ftype_command,     "ftype file - display file type", QUERY},
-    {"version",   &SimpleShell::version_command,   "version - display firmware version", QUERY},
-    {"model",     &SimpleShell::model_command,     "model - display machine model", QUERY},
+static SimpleShell::RegisteredTable core_table;
 
-    // Unknown command sentinel
-    {nullptr, nullptr, nullptr, ACTION}
-};
+static void echo_cmd(void *, const char *, string parameters, StreamOutput *)
+{
+    printk("echo: %s\r\n", parameters.c_str());
+}
+
+static void ftype_cmd(void *, const char *, string, StreamOutput *stream)
+{
+    stream->printf("ftype = %s\n", FILETYPE);
+}
+
+static void version_cmd(void *, const char *, string, StreamOutput *stream)
+{
+    stream->printf("version = %s\n", VERSION);
+}
+
+static void model_cmd(void *, const char *, string, StreamOutput *stream)
+{
+    // model, model id, feature bits (bit 2: ATC), wireless probe address
+    stream->printf("model = %s, %d, %d, %d\n", "C1", 1, 4, 0);
+}
 
 extern void register_file_shell();
 extern void register_system_shell();
@@ -45,6 +55,16 @@ extern void register_config_shell();
 
 void SimpleShell::on_module_loaded()
 {
+    static const Command k_cmds[] = {
+        { "echo",    echo_cmd,    "echo text - display a line of text", QUERY },
+        { "help",    help_cmd,    "help - display available commands",  QUERY },
+        { "?",       help_cmd,    "? - display available commands",     QUERY },
+        { "ftype",   ftype_cmd,   "ftype file - display file type",     QUERY },
+        { "version", version_cmd, "version - display firmware version", QUERY },
+        { "model",   model_cmd,   "model - display machine model",      QUERY },
+        { nullptr, nullptr, nullptr, ACTION },
+    };
+    add_commands(core_table, k_cmds, nullptr);
     register_file_shell();
     register_system_shell();
     register_config_shell();
@@ -88,12 +108,6 @@ bool SimpleShell::find(const char *cmd, Access &access) const
         access = c->access;
         return true;
     }
-    for (const ptentry_t *p = commands_table; p->command != nullptr; ++p) {
-        if (strcasecmp(cmd, p->name) == 0) {
-            access = p->access;
-            return true;
-        }
-    }
     return false;
 }
 
@@ -103,12 +117,6 @@ bool SimpleShell::parse_command(const char *cmd, std::string args, StreamOutput 
     if (const Command *c = find_registered(registered_tables, cmd, &ctx)) {
         c->command(ctx, c->name, args, stream);
         return true;
-    }
-    for (const ptentry_t *p = commands_table; p->command != nullptr; ++p) {
-        if (strcasecmp(cmd, p->name) == 0) {
-            (this->*(p->command))(args, stream);
-            return true;
-        }
     }
     return false;
 }
@@ -231,50 +239,19 @@ void SimpleShell::run_command(const std::string &line, StreamOutput *stream)
     }
 }
 
-// echo commands
-void SimpleShell::echo_command( string parameters, StreamOutput *stream )
-{
-    //send to all streams
-    printk("echo: %s\r\n", parameters.c_str());
-}
-
-// Print the types of files we support for uploading
-void SimpleShell::ftype_command( string parameters, StreamOutput *stream )
-{
-	stream->printf("ftype = %s\n", FILETYPE);
-}
-
-void SimpleShell::version_command( string parameters, StreamOutput *stream )
-{
-	stream->printf("version = %s\n", VERSION);
-}
-
-void SimpleShell::model_command( string parameters, StreamOutput *stream )
-{
-	// model, model id, feature bits (bit 2: ATC), wireless probe address
-	stream->printf("model = %s, %d, %d, %d\n", "C1", 1, 4, 0);
-}
-
-void SimpleShell::help_command(string parameters, StreamOutput *stream)
+void SimpleShell::help_cmd(void *, const char *, string, StreamOutput *stream)
 {
     stream->printf("Commands:\r\n");
     const char *last = "";
     while (true) {
         const char *name = nullptr, *help = nullptr;
-        auto consider = [&](const char *n, const char *h) {
-            if (h == nullptr)
-                return;
-            if (strcasecmp(n, last) > 0 && (name == nullptr || strcasecmp(n, name) < 0)) {
-                name = n;
-                help = h;
-            }
-        };
-        for (const ptentry_t *cmd = commands_table; cmd->name != nullptr; ++cmd) {
-            consider(cmd->name, cmd->help);
-        }
         for (const RegisteredTable *t = registered_tables; t != nullptr; t = t->next) {
             for (const Command *c = t->cmds; c->name != nullptr; ++c) {
-                consider(c->name, c->help);
+                if (c->help != nullptr && strcasecmp(c->name, last) > 0 &&
+                    (name == nullptr || strcasecmp(c->name, name) < 0)) {
+                    name = c->name;
+                    help = c->help;
+                }
             }
         }
         if (name == nullptr)
