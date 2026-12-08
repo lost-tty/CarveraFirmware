@@ -98,7 +98,6 @@ class Kernel {
 
     private:
         mbed::I2C i2c;
-        char report[k_report_size];
 
         struct {
             bool feed_hold:1;
