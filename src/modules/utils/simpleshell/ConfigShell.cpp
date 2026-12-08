@@ -22,26 +22,39 @@ static void skip_long_line(FILE *fp, const char *line)
     while ((c = fgetc(fp)) != '\n' && c != EOF) { }
 }
 
-// Reads key's value from path, tokenized as the loader does. The last line wins.
-static bool file_value(const char *path, const string &key, string &value)
+// Calls fn(key, value) for each key line of path, tokenized as the loader does.
+// Returns false if path could not be opened.
+template<class Fn> static bool each_file_line(const char *path, Fn fn)
 {
     FILE *fp = fopen(path, "r");
     if (fp == nullptr) return false;
     char line[132];
-    bool found = false;
     while (fgets(line, sizeof(line), fp) != nullptr) {
         skip_long_line(fp, line);
         size_t bk = strspn(line, " \t");
-        if (line[bk] == '#') continue;
+        if (line[bk] == '#' || line[bk] == '\0') continue;
         size_t ek = bk + strcspn(line + bk, " \t\r\n");
-        if (key.compare(0, string::npos, line + bk, ek - bk) != 0) continue;
         size_t bv = ek + strspn(line + ek, " \t");
         size_t ev = bv + strcspn(line + bv, " \t\r\n#");
-        if (ev == bv) continue;
-        value.assign(line + bv, ev - bv);
-        found = true;
+        if (ek == bk || ev == bv) continue;
+        line[ek] = '\0';
+        line[ev] = '\0';
+        fn(line + bk, line + bv);
     }
     fclose(fp);
+    return true;
+}
+
+// Reads key's value from path, tokenized as the loader does. The last line wins.
+static bool file_value(const char *path, const string &key, string &value)
+{
+    bool found = false;
+    each_file_line(path, [&](const char *k, const char *v) {
+        if (key == k) {
+            value = v;
+            found = true;
+        }
+    });
     return found;
 }
 
@@ -94,27 +107,6 @@ static void config_set_cmd(void *, const char *, string parameters, StreamOutput
         return;
     }
     stream->printf("sd: %s has been set to %s\r\n", setting.c_str(), value.c_str());
-}
-
-// Calls fn(key, value) for each key line of path, tokenized as the loader does.
-template<class Fn> static void each_file_line(const char *path, Fn fn)
-{
-    FILE *fp = fopen(path, "r");
-    if (fp == nullptr) return;
-    char line[132];
-    while (fgets(line, sizeof(line), fp) != nullptr) {
-        skip_long_line(fp, line);
-        size_t bk = strspn(line, " \t");
-        if (line[bk] == '#' || line[bk] == '\0') continue;
-        size_t ek = bk + strcspn(line + bk, " \t\r\n");
-        size_t bv = ek + strspn(line + ek, " \t");
-        size_t ev = bv + strcspn(line + bv, " \t\r\n#");
-        if (ek == bk || ev == bv) continue;
-        line[ek] = '\0';
-        line[ev] = '\0';
-        fn(line + bk, line + bv);
-    }
-    fclose(fp);
 }
 
 // Prints "key = value", adding " (default: x)" when the value differs from the default.
@@ -222,111 +214,59 @@ static void config_cmd(void *, const char *, string parameters, StreamOutput *st
 // output all configs
 static void config_get_all_cmd(void *, const char *, string parameters, StreamOutput *stream)
 {
-    string filename = "/sd/config.txt";
-    bool send_eof = false;
+    string filename = config_path;
     while (!parameters.empty()) {
         string s = shift_parameter(parameters);
-        if (s == "-e") {
-            send_eof = true;
-        } else if (!s.empty()) {
+        if (s != "-e" && !s.empty())
             filename = s;
-        }
     }
 
-    FILE *lp = fopen(filename.c_str(), "r");
-    if (lp == NULL) {
+    if (!each_file_line(filename.c_str(), [&](const char *key, const char *value) {
+            stream->printf("%s=%s\n", key, value);
+        })) {
         stream->printf("Config file not found: %s\r\n", filename.c_str());
-        return;
     }
-    string buffer;
-    int c;
-    while ((c = fgetc(lp)) != EOF) {
-        buffer.append((char *)&c, 1);
-        if (c == '\n') {
-            if (buffer.length() < 3) {
-                buffer.clear();
-                continue;
-            }
-            size_t begin_key = buffer.find_first_not_of(" \t");
-            if (begin_key == string::npos || buffer[begin_key] == '#') {
-                buffer.clear();
-                continue;
-            }
-            size_t end_key = buffer.find_first_of(" \t", begin_key);
-            if (end_key == string::npos) {
-                buffer.clear();
-                continue;
-            }
-            size_t begin_value = buffer.find_first_not_of(" \t", end_key);
-            if (begin_value == string::npos || buffer[begin_value] == '#') {
-                buffer.clear();
-                continue;
-            }
-            string key = buffer.substr(begin_key, end_key - begin_key);
-            size_t end_value = buffer.find_first_of("\r\n# \t", begin_value + 1);
-            size_t vsize = (end_value == string::npos) ? end_value : end_value - begin_value;
-            string value = buffer.substr(begin_value, vsize);
-
-            stream->printf("%s=%s\n", key.c_str(), value.c_str());
-            buffer.clear();
-        }
-    }
-    fclose(lp);
-    (void)send_eof;
 }
+
+static bool copy_file(const char *from, const char *to, StreamOutput *stream,
+                      const char *src_err, const char *dst_err)
+{
+    FILE *src = fopen(from, "r");
+    if (src == nullptr) {
+        stream->printf("%s: %s\r\n", src_err, from);
+        return false;
+    }
+    FILE *dst = fopen(to, "w");
+    if (dst == nullptr) {
+        fclose(src);
+        stream->printf("%s: %s\r\n", dst_err, to);
+        return false;
+    }
+    int c;
+    while ((c = fgetc(src)) != EOF) {
+        fputc(c, dst);
+    }
+    fclose(dst);
+    fclose(src);
+    return true;
+}
+
+static const char *const default_config_path = "/sd/config.default";
 
 // restore config from default
 static void config_restore_cmd(void *, const char *, string, StreamOutput *stream)
 {
-    const char *current_filename = "/sd/config.txt";
-    const char *default_filename = "/sd/config.default";
-    FILE *default_lp = fopen(default_filename, "r");
-    if (default_lp == NULL) {
-        stream->printf("Default file not found: %s\r\n", default_filename);
-        return;
-    }
-    FILE *current_lp = fopen(current_filename, "w");
-    if (current_lp == NULL) {
-        fclose(default_lp);
-        stream->printf("Config file not found or created fail: %s\r\n", current_filename);
-        return;
-    }
-
-    int c;
-    while ((c = fgetc(default_lp)) != EOF) {
-        fputc(c, current_lp);
-    }
-    fclose(current_lp);
-    fclose(default_lp);
-
-    stream->printf("Settings restored complete.\n");
+    if (copy_file(default_config_path, config_path, stream,
+                  "Default file not found", "Config file not found or created fail"))
+        stream->printf("Settings restored complete.\n");
 }
 
 // save current config file to default
 static void config_default_cmd(void *, const char *, string, StreamOutput *stream)
 {
-    const char *current_filename = "/sd/config.txt";
-    const char *default_filename = "/sd/config.default";
-    FILE *default_lp = fopen(default_filename, "w");
-    if (default_lp == NULL) {
-        stream->printf("Default file not found or created fail: %s\r\n", default_filename);
-        return;
-    }
-    FILE *current_lp = fopen(current_filename, "r");
-    if (current_lp == NULL) {
-        fclose(default_lp);
-        stream->printf("Config file not found: %s\r\n", current_filename);
-        return;
-    }
-
-    int c;
-    while ((c = fgetc(current_lp)) != EOF) {
-        fputc(c, default_lp);
-    }
-    fclose(current_lp);
-    fclose(default_lp);
-
-    stream->printf("Settings save as default complete.\n");
+    if (copy_file(config_path, default_config_path, stream,
+                  "Config file not found", "Default file not found or created fail"))
+        stream->printf("Settings save as default complete.\n");
 }
 
 void register_config_shell()
