@@ -9,6 +9,9 @@
 #include "SwitchPool.h"
 #include "SwitchConfig.h"
 #include "modules/robot/MachineTask.h"
+#include "StreamOutput.h"
+#include "Watchdog.h"
+#include "utils.h"
 
 using namespace std;
 
@@ -69,6 +72,38 @@ void MainButton::configure()
 }
 
 
+static void sleep_cmd(void *self, const char *, std::string, StreamOutput *)
+{
+    static_cast<MainButton *>(self)->sleep();
+}
+
+static void wake_cmd(void *self, const char *, std::string, StreamOutput *stream)
+{
+    if (!static_cast<MainButton *>(self)->wake()) {
+        stream->printf("error:cannot wake (not sleeping, e-stop active, or alarmed)\r\n");
+        return;
+    }
+    for (int i = 0; i < 200 && machine_task.is_halted(); ++i) {
+        delay_ms(5);
+        watchdog.alive();
+    }
+    stream->printf(machine_task.is_halted() ? "error:still halted\r\n" : "ok\r\n");
+}
+
+static void power_cmd(void *self, const char *, std::string parameters, StreamOutput *)
+{
+    std::string s1 = shift_parameter(parameters);
+    std::string s2 = shift_parameter(parameters);
+    if (s1 != "on" && s1 != "off")
+        return;
+    bool on = (s1 == "on");
+    auto *mb = static_cast<MainButton *>(self);
+    if (s2 == "12")
+        mb->set_power_12(on);
+    else if (s2 == "24")
+        mb->set_power_24(on);
+}
+
 void MainButton::on_module_loaded()
 {
     this->using_12v = false;
@@ -114,6 +149,14 @@ void MainButton::on_module_loaded()
 
     e_stop_interrupt_in.rise(this, &MainButton::e_stop_irq);
     e_stop_interrupt_in.fall(this, &MainButton::e_stop_irq);
+
+    static const SimpleShell::Command k_cmds[] = {
+        { "sleep", sleep_cmd, "sleep - enter sleep mode",                 SimpleShell::ACTION },
+        { "wake",  wake_cmd,  "wake - exit sleep mode and restore power", SimpleShell::ACTION },
+        { "power", power_cmd, "power - manage power settings",            SimpleShell::ACTION },
+        { nullptr, nullptr, nullptr, SimpleShell::ACTION },
+    };
+    SimpleShell::add_commands(shell_table, k_cmds, this);
 }
 
 void MainButton::switch_power_12(int state)

@@ -131,9 +131,6 @@ private:
     void task_command(string parameters, StreamOutput *stream);
 
     void diagnose_command( string parameters, StreamOutput *stream);
-    void sleep_command( string parameters, StreamOutput *stream);
-    void wake_command( string parameters, StreamOutput *stream);
-    void power_command( string parameters, StreamOutput *stream);
 
     void remount_command( string parameters, StreamOutput *stream);
 

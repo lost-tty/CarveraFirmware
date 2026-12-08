@@ -47,7 +47,6 @@
 #include "SDFAT.h"
 #include "md5.h"
 #include "utils.h"
-#include "MainButton.h"
 #include "system_LPC17xx.h"
 #include "LPC17xx.h"
 #include "FileTransfer.h"
@@ -106,9 +105,6 @@ const SimpleShell::ptentry_t SimpleShell::commands_table[] = {
     {"get",       &SimpleShell::get_command,       "get [pos|wcs|state|status|fk|ik] - get system info", QUERY},
     {"switch",    &SimpleShell::switch_command,    "switch name [value] - control a switch"},
     {"diagnose",  &SimpleShell::diagnose_command,  "diagnose - run system diagnostics", QUERY},
-    {"sleep",     &SimpleShell::sleep_command,     "sleep - enter sleep mode"},
-    {"wake",      &SimpleShell::wake_command,      "wake - exit sleep mode and restore power"},
-    {"power",     &SimpleShell::power_command,     "power - manage power settings"},
     {"remount",   &SimpleShell::remount_command,   "remount - remount the filesystem"},
     {"md5sum",    &SimpleShell::md5sum_command,    "md5sum file - compute MD5 checksum", QUERY},
     {"time",      &SimpleShell::time_command,      "time - display current time"},
@@ -796,52 +792,6 @@ void SimpleShell::time_command( string parameters, StreamOutput *stream)
 void SimpleShell::diagnose_command( string parameters, StreamOutput *stream)
 {
     THEKERNEL->send_diagnose(stream, Frame::DIAG);
-}
-
-// sleep command
-void SimpleShell::sleep_command(string parameters, StreamOutput *stream)
-{
-	mainbutton.sleep();
-}
-
-void SimpleShell::wake_command(string parameters, StreamOutput *stream)
-{
-	if (!mainbutton.wake()) {
-		stream->printf("error:cannot wake (not sleeping, e-stop active, or alarmed)\r\n");
-		return;
-	}
-	for (int i = 0; i < 200 && machine_task.is_halted(); ++i) {
-		delay_ms(5);
-		watchdog.alive();
-	}
-	stream->printf(machine_task.is_halted() ? "error:still halted\r\n" : "ok\r\n");
-}
-
-// sleep command
-void SimpleShell::power_command(string parameters, StreamOutput *stream)
-{
-	char power_on = 1;
-	char power_off = 0;
-	if (!parameters.empty()) {
-		string s1 = shift_parameter( parameters );
-		string s2 = "";
-		if (!parameters.empty()) {
-			s2 = shift_parameter( parameters );
-		}
-		if (s1 == "on" ) {
-			if (s2 == "12") {
-				mainbutton.set_power_12(true);
-			} else if (s2 == "24") {
-				mainbutton.set_power_24(true);
-			}
-		} else if (s1 == "off") {
-			if (s2 == "12") {
-				mainbutton.set_power_12(false);
-			} else if (s2 == "24") {
-				mainbutton.set_power_24(false);
-			}
-		}
-	}
 }
 
 // Print the types of files we support for uploading
