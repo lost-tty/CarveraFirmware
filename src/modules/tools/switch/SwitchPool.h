@@ -12,6 +12,7 @@
 #include <cstdint>
 
 #include "libs/McodeRegistry.h"
+#include "SimpleShell.h"
 
 class Switch;
 class Gcode;
@@ -38,6 +39,7 @@ class SwitchPool{
         // one slot per code spelling a switch answers to, on and off counted apart
         McodeRegistry::Mcode codes[2 * MAX_SWITCHES];
         size_t used= 0;
+        SimpleShell::RegisteredTable shell_table;
 
         static Switch switches[MAX_SWITCHES];
         static uint8_t n_switches;

@@ -103,7 +103,6 @@ const SimpleShell::ptentry_t SimpleShell::commands_table[] = {
     {"mem",       &SimpleShell::mem_command,       "mem [-v] - display memory usage", QUERY},
     {"task",      &SimpleShell::task_command,      "task - display task information", QUERY},
     {"get",       &SimpleShell::get_command,       "get [pos|wcs|state|status|fk|ik] - get system info", QUERY},
-    {"switch",    &SimpleShell::switch_command,    "switch name [value] - control a switch"},
     {"diagnose",  &SimpleShell::diagnose_command,  "diagnose - run system diagnostics", QUERY},
     {"remount",   &SimpleShell::remount_command,   "remount - remount the filesystem"},
     {"md5sum",    &SimpleShell::md5sum_command,    "md5sum file - compute MD5 checksum", QUERY},
@@ -313,7 +312,7 @@ void SimpleShell::run_command(const std::string &line, StreamOutput *stream)
                 break;
 
             case 'S':
-                switch_command(possible_command, new_message.stream);
+                parse_command("switch", possible_command, new_message.stream);
                 break;
 
             case 'J':
@@ -1140,59 +1139,6 @@ void SimpleShell::print_state(StreamOutput *stream)
         persist.tool(),
         f,
         THEROBOT.get_s_value());
-}
-
-// set or get switch state for a named switch
-void SimpleShell::switch_command( string parameters, StreamOutput *stream)
-{
-    string type;
-    string value;
-
-    if(parameters[0] == '$') {
-        // $S command
-        type = shift_parameter( parameters );
-        while(!type.empty()) {
-            struct pad_switch pad;
-            bool ok = SwitchPool::get_state(get_checksum(type), &pad);
-            if(ok) {
-                stream->printf("switch %s is %d\n", type.c_str(), pad.state);
-            }
-
-            type = shift_parameter( parameters );
-        }
-        return;
-
-    }else{
-        type = shift_parameter( parameters );
-        value = shift_parameter( parameters );
-    }
-
-    bool ok = false;
-    if(value.empty()) {
-        // get switch state
-        struct pad_switch pad;
-        bool ok = SwitchPool::get_state(get_checksum(type), &pad);
-        if (!ok) {
-            stream->printf("unknown switch %s.\n", type.c_str());
-            return;
-        }
-        stream->printf("switch %s is %d\n", type.c_str(), pad.state);
-
-    }else{
-        // set switch state
-        if(value == "on" || value == "off") {
-            bool b = value == "on";
-            ok = SwitchPool::set_state(get_checksum(type), b);
-        } else {
-            stream->printf("must be either on or off\n");
-            return;
-        }
-        if (ok) {
-            stream->printf("switch %s set to: %s\n", type.c_str(), value.c_str());
-        } else {
-            stream->printf("%s is not a known switch device\n", type.c_str());
-        }
-    }
 }
 
 void SimpleShell::md5sum_command( string parameters, StreamOutput *stream )
