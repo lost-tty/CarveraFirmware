@@ -117,15 +117,6 @@ private:
 
     void remount_command( string parameters, StreamOutput *stream);
 
-    void config_command(string parameters, StreamOutput *stream );
-    void config_get_command(string parameters, StreamOutput *stream );
-    void config_set_command(string parameters, StreamOutput *stream );
-    void config_get_all_command(string parameters, StreamOutput *stream );
-
-    void config_restore_command(string parameters, StreamOutput *stream );
-
-    void config_default_command(string parameters, StreamOutput *stream );
-
     typedef void (*PFUNC)(string parameters, StreamOutput *stream);
     typedef struct {
         const char* name;
