@@ -63,8 +63,20 @@ public:
         Registered *next;
         Access access;
     };
+    struct Command {
+        const char *name;
+        command_fn command;
+        const char *help;
+        Access access;
+    };
+    struct RegisteredTable {
+        const Command *cmds;
+        void *context;
+        RegisteredTable *next;
+    };
     static void add_command(Registered &slot, const char *name, command_fn fn, void *context,
                             const char *help, Access access = ACTION);
+    static void add_commands(RegisteredTable &slot, const Command *cmds, void *context);
     // false: no such command
     bool find(const char *cmd, Access &access) const;
     static void run(const std::string &line, StreamOutput *stream);
@@ -118,9 +130,6 @@ private:
     void mem_command(string parameters, StreamOutput *stream);
     void task_command(string parameters, StreamOutput *stream);
 
-    void net_command( string parameters, StreamOutput *stream);
-    void ap_command( string parameters, StreamOutput *stream);
-    void wlan_command( string parameters, StreamOutput *stream);
     void diagnose_command( string parameters, StreamOutput *stream);
     void sleep_command( string parameters, StreamOutput *stream);
     void wake_command( string parameters, StreamOutput *stream);
@@ -156,6 +165,7 @@ private:
     static const ptentry_t commands_table[];
 
     static Registered *registered;
+    static RegisteredTable *registered_tables;
 
     FileTransfer transfer;
 };

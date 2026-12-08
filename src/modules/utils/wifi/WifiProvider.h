@@ -83,7 +83,7 @@ private:
     struct FlashTransfer;
     FlashTransfer* flash_transfer = nullptr;
     static const SimpleShell::Sub<WifiProvider> SUBS[];
-    SimpleShell::Registered shell_slot;
+    SimpleShell::RegisteredTable shell_table;
 
     u16 list_status = 0;                // the module's last client list: 0 or why it failed
     u8 list_count = 0;

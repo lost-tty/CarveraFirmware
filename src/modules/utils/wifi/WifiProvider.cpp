@@ -81,6 +81,10 @@ void WifiProvider::configure(const void *cfg)
 }
 
 
+static void net_cmd(void*, const char*, std::string, StreamOutput*) {}
+static void ap_cmd(void* self, const char*, std::string parameters, StreamOutput* stream);
+static void wlan_cmd(void* self, const char*, std::string parameters, StreamOutput* stream);
+
 void WifiProvider::on_module_loaded()
 {
     udp_link_no = 0;
@@ -114,8 +118,14 @@ void WifiProvider::on_module_loaded()
     if (wifi_init_ok)
         link.start(tcp_link_no, data_pin);
 
-    SimpleShell::add_command(shell_slot, "wifi", &WifiProvider::shell, this,
-                             "wifi webserver|tcp|clients|flashread|flashwrite|ota");
+    static const SimpleShell::Command k_cmds[] = {
+        { "wifi", &WifiProvider::shell, "wifi webserver|tcp|clients|flashread|flashwrite|ota", SimpleShell::ACTION },
+        { "net",  net_cmd,              "net - display network status",                        SimpleShell::ACTION },
+        { "ap",   ap_cmd,               "ap [channel] - configure access point",               SimpleShell::ACTION },
+        { "wlan", wlan_cmd,             "wlan [ssid] [password] [-d] [-e] - configure WLAN",   SimpleShell::ACTION },
+        { nullptr, nullptr, nullptr, SimpleShell::ACTION },
+    };
+    SimpleShell::add_commands(shell_table, k_cmds, this);
 
     // Register for events
     ADD_MCODE(m482, 482, IMMEDIATE, WifiProvider::query_sta_param);
@@ -222,6 +232,99 @@ const SimpleShell::Sub<WifiProvider> WifiProvider::SUBS[] = {
 void WifiProvider::shell(void* self, const char* cmd, std::string args, StreamOutput* stream)
 {
     SimpleShell::dispatch(static_cast<WifiProvider*>(self), SUBS, cmd, args, stream);
+}
+
+static void ap_cmd(void* self, const char*, std::string parameters, StreamOutput* stream)
+{
+    if (parameters.empty())
+        return;
+
+    auto *wifi = static_cast<WifiProvider*>(self);
+    std::string s = shift_parameter(parameters);
+    if (s == "channel") {
+        if (!parameters.empty()) {
+            long channel = strtol(parameters.c_str(), nullptr, 10);
+            if (channel < 1 || channel > 14) {
+                stream->printf("WiFi AP Channel should between 1 to 14\n");
+            } else {
+                wifi->set_ap_channel(channel);
+            }
+        }
+    } else if (s == "ssid") {
+        if (!parameters.empty()) {
+            if (parameters.length() > 27) {
+                stream->printf("WiFi AP SSID length should between 1 to 27\n");
+            } else {
+                wifi->set_ap_ssid(parameters.c_str());
+            }
+        }
+    } else if (s == "password") {
+        if (!parameters.empty() && parameters.length() < 8) {
+            stream->printf("WiFi AP password length should more than 7\n");
+            return;
+        }
+        wifi->set_ap_password(parameters.c_str());
+    } else if (s == "enable") {
+        wifi->set_ap_enabled(true);
+    } else if (s == "disable") {
+        wifi->set_ap_enabled(false);
+    } else {
+        stream->printf("ERROR: Invalid AP Command!\n");
+    }
+}
+
+static void wlan_cmd(void* self, const char*, std::string parameters, StreamOutput* stream)
+{
+    auto *wifi = static_cast<WifiProvider*>(self);
+    bool disconnect = false;
+    std::string ssid, password;
+
+    while (!parameters.empty()) {
+        std::string s = shift_parameter(parameters);
+        if (s == "-e") {
+        } else if (s == "-d") {
+            disconnect = true;
+        } else {
+            if (ssid.empty()) {
+                ssid = s;
+            } else if (password.empty()) {
+                password = s;
+            }
+        }
+    }
+
+    if (ssid.empty()) {
+        std::string str = wifi->scan_wlans();
+        if (!str.empty()) {
+            stream->send(Frame::LOAD_INFO, str.data(), str.size());
+            stream->send(Frame::LOAD_FINISH, "ok\r\n", 4);
+        } else {
+            stream->send(Frame::LOAD_ERROR, "No wlan detected\r\n", 18);
+        }
+    } else {
+        ap_conn_info t;
+        t.disconnect = disconnect;
+        if (!t.disconnect) {
+            snprintf(t.ssid, sizeof(t.ssid), "%s", ssid.c_str());
+            snprintf(t.password, sizeof(t.password), "%s", password.c_str());
+        }
+        wifi->connect_ap(&t);
+        if (t.has_error) {
+            char msg[80];
+            int n = snprintf(msg, sizeof(msg), "Error: %s\n", t.error_info);
+            stream->send(Frame::LOAD_INFO, msg, n);
+            stream->send(Frame::LOAD_ERROR, "Connect or Disconnect error.\r\n", 30);
+        } else {
+            if (t.disconnect) {
+                stream->send(Frame::LOAD_INFO, "Wifi Disconnected!\n", 19);
+            } else {
+                char msg[80];
+                int n = snprintf(msg, sizeof(msg), "Wifi connected, ip: %s\n", t.ip_address);
+                stream->send(Frame::LOAD_INFO, msg, n);
+            }
+            stream->send(Frame::LOAD_FINISH, "ok\r\n", 4);
+        }
+    }
 }
 
 struct WifiProvider::FlashTransfer {

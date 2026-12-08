@@ -50,7 +50,6 @@
 #include "MainButton.h"
 #include "system_LPC17xx.h"
 #include "LPC17xx.h"
-#include "WifiProvider.h"
 #include "FileTransfer.h"
 #include "Frame.h"
 #include "utils.h"
@@ -106,9 +105,6 @@ const SimpleShell::ptentry_t SimpleShell::commands_table[] = {
     {"task",      &SimpleShell::task_command,      "task - display task information", QUERY},
     {"get",       &SimpleShell::get_command,       "get [pos|wcs|state|status|fk|ik] - get system info", QUERY},
     {"switch",    &SimpleShell::switch_command,    "switch name [value] - control a switch"},
-    {"net",       &SimpleShell::net_command,       "net - display network status"},
-    {"ap",        &SimpleShell::ap_command,        "ap [channel] - configure access point"},
-    {"wlan",      &SimpleShell::wlan_command,      "wlan [ssid] [password] [-d] [-e] - configure WLAN"},
     {"diagnose",  &SimpleShell::diagnose_command,  "diagnose - run system diagnostics", QUERY},
     {"sleep",     &SimpleShell::sleep_command,     "sleep - enter sleep mode"},
     {"wake",      &SimpleShell::wake_command,      "wake - exit sleep mode and restore power"},
@@ -138,6 +134,7 @@ void SimpleShell::on_module_loaded()
 }
 
 SimpleShell::Registered *SimpleShell::registered = nullptr;
+SimpleShell::RegisteredTable *SimpleShell::registered_tables = nullptr;
 
 void SimpleShell::add_command(Registered &slot, const char *name, command_fn fn, void *context,
                               const char *help, Access access)
@@ -151,11 +148,25 @@ void SimpleShell::add_command(Registered &slot, const char *name, command_fn fn,
     registered = &slot;
 }
 
+void SimpleShell::add_commands(RegisteredTable &slot, const Command *cmds, void *context)
+{
+    slot.cmds = cmds;
+    slot.context = context;
+    slot.next = registered_tables;
+    registered_tables = &slot;
+}
+
 void *SimpleShell::context_of(const char *cmd)
 {
     for (const Registered *r = registered; r != nullptr; r = r->next) {
         if (strcasecmp(cmd, r->name) == 0)
             return r->context;
+    }
+    for (const RegisteredTable *t = registered_tables; t != nullptr; t = t->next) {
+        for (const Command *c = t->cmds; c->name != nullptr; ++c) {
+            if (strcasecmp(cmd, c->name) == 0)
+                return t->context;
+        }
     }
     return nullptr;
 }
@@ -166,6 +177,14 @@ bool SimpleShell::find(const char *cmd, Access &access) const
         if (strcasecmp(cmd, r->name) == 0) {
             access = r->access;
             return true;
+        }
+    }
+    for (const RegisteredTable *t = registered_tables; t != nullptr; t = t->next) {
+        for (const Command *c = t->cmds; c->name != nullptr; ++c) {
+            if (strcasecmp(cmd, c->name) == 0) {
+                access = c->access;
+                return true;
+            }
         }
     }
     for (const ptentry_t *p = commands_table; p->command != nullptr; ++p) {
@@ -183,6 +202,14 @@ bool SimpleShell::parse_command(const char *cmd, std::string args, StreamOutput 
         if (strcasecmp(cmd, r->name) == 0) {
             r->command(r->context, r->name, args, stream);
             return true;
+        }
+    }
+    for (const RegisteredTable *t = registered_tables; t != nullptr; t = t->next) {
+        for (const Command *c = t->cmds; c->name != nullptr; ++c) {
+            if (strcasecmp(cmd, c->name) == 0) {
+                c->command(t->context, c->name, args, stream);
+                return true;
+            }
         }
     }
     for (const ptentry_t *p = commands_table; p->command != nullptr; ++p) {
@@ -765,115 +792,7 @@ void SimpleShell::time_command( string parameters, StreamOutput *stream)
     }
 }
 
-// get network config
-void SimpleShell::net_command( string parameters, StreamOutput *stream)
-{
-}
-
-// get or set ap channel config
-void SimpleShell::ap_command( string parameters, StreamOutput *stream)
-{
-	uint8_t channel;
-	char buff[32];
-	memset(buff, 0, sizeof(buff));
-    if (!parameters.empty() ) {
-    	string s = shift_parameter( parameters );
-    	if (s == "channel") {
-    		if (!parameters.empty()) {
-    			channel = strtol(parameters.c_str(), NULL, 10);
-    	    	if (channel < 1 || channel > 14) {
-    	    		stream->printf("WiFi AP Channel should between 1 to 14\n");
-    	    	} else {
-    	            wifi_provider.set_ap_channel(channel);
-    	    	}
-    		}
-    	} else if (s == "ssid") {
-    		if (!parameters.empty()) {
-    	    	if (parameters.length() > 27) {
-    	    		stream->printf("WiFi AP SSID length should between 1 to 27\n");
-    	    	} else {
-    	    		strcpy(buff, parameters.c_str());
-    	            wifi_provider.set_ap_ssid(buff);
-    	    	}
-    		}
-    	} else if (s == "password") {
-    		if (!parameters.empty()) {
-    	    	if (parameters.length() < 8) {
-    	    		stream->printf("WiFi AP password length should more than 7\n");
-    	    		return;
-    	    	} else {
-    	    		strcpy(buff, parameters.c_str());
-    	    	}
-    		}
-	        wifi_provider.set_ap_password(buff);
-    	} else if (s == "enable") {
-    		bool b = true;
-	        wifi_provider.set_ap_enabled(b);
-    	} else if (s == "disable") {
-    		bool b = false;
-	        wifi_provider.set_ap_enabled(b);
-    	} else {
-    		stream->printf("ERROR: Invalid AP Command!\n");
-    	}
-    }
-}
-
-
-// wlan config
-void SimpleShell::wlan_command( string parameters, StreamOutput *stream)
-{
-	bool disconnect = false;
-    string ssid, password;
-
-    while (!parameters.empty()) {
-        string s = shift_parameter( parameters );
-        if(s == "-e") {
-        } else if (s == "-d") {
-        	disconnect = true;
-        } else {
-        	if (ssid.empty()) {
-            	ssid = s;
-            } else if (password.empty()) {
-            	password = s;
-            }
-        }
-    }
-
-    if (ssid.empty()) {
-        std::string str = wifi_provider.scan_wlans();
-        if (!str.empty()) {
-            stream->send(Frame::LOAD_INFO, str.data(), str.size());
-            stream->send(Frame::LOAD_FINISH, "ok\r\n", 4);
-        } else {
-        	stream->send(Frame::LOAD_ERROR, "No wlan detected\r\n", 18);
-        }
-    } else {
-    	ap_conn_info t;
-    	t.disconnect = disconnect;
-    	if (!t.disconnect) {
-        	snprintf(t.ssid, sizeof(t.ssid), "%s", ssid.c_str());
-        	snprintf(t.password, sizeof(t.password), "%s", password.c_str());
-    	}
-        wifi_provider.connect_ap(&t);
-        if (t.has_error) {
-        	char msg[80];
-        	int n = snprintf(msg, sizeof(msg), "Error: %s\n", t.error_info);
-        	stream->send(Frame::LOAD_INFO, msg, n);
-        	stream->send(Frame::LOAD_ERROR, "Connect or Disconnect error.\r\n", 30);
-        } else {
-        	if (t.disconnect) {
-        		stream->send(Frame::LOAD_INFO, "Wifi Disconnected!\n", 19);
-        	} else {
-        		char msg[80];
-        		int n = snprintf(msg, sizeof(msg), "Wifi connected, ip: %s\n", t.ip_address);
-        		stream->send(Frame::LOAD_INFO, msg, n);
-        	}
-        	stream->send(Frame::LOAD_FINISH, "ok\r\n", 4);
-        }
-    }
-}
-
-// wlan config
+// diagnose command
 void SimpleShell::diagnose_command( string parameters, StreamOutput *stream)
 {
     THEKERNEL->send_diagnose(stream, Frame::DIAG);
@@ -1461,6 +1380,11 @@ void SimpleShell::help_command(string parameters, StreamOutput *stream)
         }
         for (const Registered *r = registered; r != nullptr; r = r->next) {
             consider(r->name, r->help);
+        }
+        for (const RegisteredTable *t = registered_tables; t != nullptr; t = t->next) {
+            for (const Command *c = t->cmds; c->name != nullptr; ++c) {
+                consider(c->name, c->help);
+            }
         }
         if (name == nullptr)
             return;
