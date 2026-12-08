@@ -145,10 +145,6 @@ private:
     void config_restore_command(string parameters, StreamOutput *stream );
 
     void config_default_command(string parameters, StreamOutput *stream );
-    void eeprom_command(string parameters, StreamOutput *stream );
-    void eeprom_show(string parameters, StreamOutput *stream );
-    void eeprom_clear(string parameters, StreamOutput *stream );
-    static const Sub<SimpleShell> EEPROM_SUBS[];
 
     typedef void (*PFUNC)(string parameters, StreamOutput *stream);
     typedef struct {

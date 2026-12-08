@@ -90,7 +90,6 @@ const SimpleShell::ptentry_t SimpleShell::commands_table[] = {
     {"upload",    &SimpleShell::upload_command,    "upload filename - save incoming text to a file", SHELL},
     {"download",  &SimpleShell::download_command,  "download filename - download a file", SHELL},
     {"reset",     &SimpleShell::reset_command,     "reset [-f] - reboot the system, -f reboots at once"},
-    {"eeprom",    &SimpleShell::eeprom_command,    "eeprom [clear] - show the saved tool, offsets and #501-520; clear wipes them"},
     {"dfu",       &SimpleShell::dfu_command,       "dfu - enter DFU boot loader mode"},
     {"break",     &SimpleShell::break_command,     "break - enter debugger"},
     {"help",      &SimpleShell::help_command,      "help - display available commands", QUERY},
@@ -848,46 +847,6 @@ void SimpleShell::model_command( string parameters, StreamOutput *stream )
 }
 
 // Reset the system
-// tool number, tool length, the G54 offset and #501-520 all live in one EEPROM struct
-const SimpleShell::Sub<SimpleShell> SimpleShell::EEPROM_SUBS[] = {
-    {"",      &SimpleShell::eeprom_show,  "the saved tool, offsets and #501-520"},
-    {"clear", &SimpleShell::eeprom_clear, "wipe them, needs the word yes"},
-    {nullptr, nullptr, nullptr},
-};
-
-void SimpleShell::eeprom_command( string parameters, StreamOutput *stream)
-{
-    dispatch(this, EEPROM_SUBS, "eeprom", parameters, stream);
-}
-
-void SimpleShell::eeprom_show( string parameters, StreamOutput *stream)
-{
-    stream->printf("tool: %d\r\n", persist.tool());
-    stream->printf("tool length offset: %1.3f\r\n", persist.tool_length());
-    stream->printf("reference tool Z: %1.3f, current tool Z: %1.3f\r\n", persist.reference_z(), persist.tool_z());
-    static const char *wcs_name[Persist::k_work_offsets] = {"G54","G55","G56","G57","G58","G59","G59.1","G59.2","G59.3"};
-    for (uint8_t n = 0; n < Persist::k_work_offsets; n++) {
-        stream->printf("%s: %1.3f, %1.3f, %1.3f\r\n", wcs_name[n],
-                       persist.work_offset(n, 0), persist.work_offset(n, 1), persist.work_offset(n, 2));
-    }
-    for (uint8_t i = 0; i < Persist::k_user_vars; i++) {
-        if (!std::isnan(persist.user_var(i))) stream->printf("#%u: %1.4f\r\n", 501 + i, persist.user_var(i));
-    }
-}
-
-void SimpleShell::eeprom_clear( string parameters, StreamOutput *stream)
-{
-    if (shift_parameter(parameters) != "yes") {
-        stream->printf("error:this loses the tool number, the tool length, every work offset and #501-#520; say: eeprom clear yes\r\n");
-        return;
-    }
-    if(!persist.erase()) {
-        stream->printf("error:erase failed\r\n");
-        return;
-    }
-    stream->printf("erased\r\nok\r\n");
-}
-
 void SimpleShell::reset_command( string parameters, StreamOutput *stream)
 {
     if(parameters.find("-f") == string::npos) {

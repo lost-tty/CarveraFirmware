@@ -3,6 +3,9 @@
 #include "I2C.h"
 #include "wait_api.h"
 #include "Logging.h"
+#include "SimpleShell.h"
+#include "StreamOutput.h"
+#include "utils.h"
 #include "task.h"
 
 #include <cstring>
@@ -33,6 +36,43 @@ static void write_wait()
         wait(0.01);
 }
 
+static SimpleShell::RegisteredTable shell_table;
+
+static void eeprom_cmd(void *self, const char *, std::string parameters, StreamOutput *stream)
+{
+    auto *p = static_cast<Persist *>(self);
+    std::string sub = shift_parameter(parameters);
+    if (sub.empty()) {
+        stream->printf("tool: %d\r\n", p->tool());
+        stream->printf("tool length offset: %1.3f\r\n", p->tool_length());
+        stream->printf("reference tool Z: %1.3f, current tool Z: %1.3f\r\n", p->reference_z(), p->tool_z());
+        static const char *const wcs_name[Persist::k_work_offsets] = {
+            "G54", "G55", "G56", "G57", "G58", "G59", "G59.1", "G59.2", "G59.3"
+        };
+        for (uint8_t n = 0; n < Persist::k_work_offsets; n++) {
+            stream->printf("%s: %1.3f, %1.3f, %1.3f\r\n", wcs_name[n],
+                           p->work_offset(n, 0), p->work_offset(n, 1), p->work_offset(n, 2));
+        }
+        for (uint8_t i = 0; i < Persist::k_user_vars; i++) {
+            if (!std::isnan(p->user_var(i)))
+                stream->printf("#%u: %1.4f\r\n", 501 + i, p->user_var(i));
+        }
+    } else if (sub == "clear") {
+        if (shift_parameter(parameters) != "yes") {
+            stream->printf("error:this loses the tool number, the tool length, every work offset and #501-#520; say: eeprom clear yes\r\n");
+            return;
+        }
+        if (!p->erase()) {
+            stream->printf("error:erase failed\r\n");
+            return;
+        }
+        stream->printf("erased\r\nok\r\n");
+    } else {
+        stream->printf("eeprom  - the saved tool, offsets and #501-520\r\n");
+        stream->printf("eeprom clear - wipe them, needs the word yes\r\n");
+    }
+}
+
 void Persist::init(mbed::I2C *bus)
 {
     static_assert(RECORD_ADDR + sizeof(Record) <= k_grid_addr, "Record overlaps k_grid_addr");
@@ -40,6 +80,12 @@ void Persist::init(mbed::I2C *bus)
     Lock g(lock);
     i2c = bus;
     read_raw(RECORD_ADDR, &record, sizeof(Record));
+
+    static const SimpleShell::Command k_cmds[] = {
+        { "eeprom", eeprom_cmd, "eeprom [clear] - show the saved tool, offsets and #501-520; clear wipes them", SimpleShell::ACTION },
+        { nullptr, nullptr, nullptr, SimpleShell::ACTION },
+    };
+    SimpleShell::add_commands(shell_table, k_cmds, this);
 }
 
 // a chip written before this field existed reads as NaN there, which is no offset at all
