@@ -32,6 +32,9 @@ void SerialConsole::on_module_loaded() {
 
     // Add to the pack of streams kernel can call to, for example for broadcasting
     THEKERNEL->streams.append_stream(this);
+
+    static Kernel::Service io_svc;
+    Kernel::add_io_service(io_svc, [](void *p) { static_cast<SerialConsole *>(p)->service(); }, this);
 }
 
 

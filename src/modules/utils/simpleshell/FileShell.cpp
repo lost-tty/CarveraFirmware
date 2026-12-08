@@ -1,5 +1,6 @@
 #include "SimpleShell.h"
 #include "FileTransfer.h"
+#include "libs/Kernel.h"
 #include "DirHandle.h"
 #include "SDFAT.h"
 #include "Program.h"
@@ -281,4 +282,7 @@ void register_file_shell()
         { nullptr, nullptr, nullptr, SimpleShell::ACTION },
     };
     SimpleShell::add_commands(shell_table, k_cmds, nullptr);
+
+    static Kernel::Service io_svc;
+    Kernel::add_io_service(io_svc, [](void *) { file_transfer.service(); }, nullptr);
 }

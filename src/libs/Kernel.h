@@ -59,6 +59,14 @@ class Kernel {
 
         void add_module(Module* module);
 
+        struct Service {
+            void (*fn)(void *);
+            void *ctx;
+            Service *next;
+        };
+        static void add_io_service(Service &slot, void (*fn)(void *), void *ctx);
+        static void add_main_service(Service &slot, void (*fn)(void *), void *ctx);
+
         bool is_using_leds() const { return use_leds; }
         void configure(const void *cfg);
         // safe from an interrupt
@@ -98,6 +106,8 @@ class Kernel {
 
     private:
         mbed::I2C i2c;
+        static Service *io_services;
+        static Service *main_services;
 
         struct {
             bool feed_hold:1;

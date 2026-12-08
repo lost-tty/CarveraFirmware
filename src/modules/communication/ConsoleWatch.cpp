@@ -37,6 +37,9 @@ void ConsoleWatch::on_module_loaded()
         { nullptr, nullptr, nullptr, SimpleShell::ACTION },
     };
     SimpleShell::add_commands(shell_slot, k_cmds, this);
+
+    static Kernel::Service main_svc;
+    Kernel::add_main_service(main_svc, [](void *p) { static_cast<ConsoleWatch *>(p)->service(); }, this);
 }
 
 void ConsoleWatch::shell(void *self, const char *, std::string args, StreamOutput *stream)
