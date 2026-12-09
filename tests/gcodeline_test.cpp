@@ -129,11 +129,11 @@ int main() {
     CHECK(l.parse("X[1 AND 0]", &p) && word(l, 'X')->value == 0);
 
     Gcode g1("G32 X1.2 Y2.3");
-    CHECK(g1.has_g && !g1.has_m && g1.g == 32 && g1.subcode == 0);
+    CHECK(g1.has_g() && !g1.has_m() && g1.g() == 32 && g1.subcode() == 0);
     CHECK(g1.get_num_args() == 2 && NEAR(g1.get_value('X'), 1.2f) && NEAR(g1.get_value('Y'), 2.3f));
 
     Gcode g2("M6 T3");
-    CHECK(g2.has_m && g2.m == 6 && g2.get_num_args() == 0 && g2.get_int('T') == 3);
+    CHECK(g2.has_m() && g2.m() == 6 && g2.get_num_args() == 0 && g2.get_int('T') == 3);
 
     Gcode g3("G10 L20 P0 X-1.5");
     CHECK(g3.get_int('L') == 20 && g3.get_uint('P') == 0 && g3.get_uint('X') == 0 && NEAR(g3.get_value('X'), -1.5f));
@@ -142,14 +142,30 @@ int main() {
     CHECK(g3.get_args().size() == 3 && g3.get_args().count('G') == 0);
 
     Gcode g4 = g3;
-    CHECK(g4.g == 10 && g4.has_letter('X'));
+    CHECK(g4.g() == 10 && g4.has_letter('X'));
 
     gcode::Line ml;
     CHECK(ml.parse("G90 G0 X1 M3 S100", &p));
     Gcode g5(ml.words(), 1, 7);
-    CHECK(g5.has_g && g5.g == 0 && !g5.has_m && g5.line == 7 && g5.has_letter('S') && g5.get_num_args() == 2);
+    CHECK(g5.has_g() && g5.g() == 0 && !g5.has_m() && g5.mark == 7 && g5.has_letter('S') && g5.get_num_args() == 2);
     Gcode g6(ml.words(), ml.words().size(), 0);
-    CHECK(!g6.has_g && !g6.has_m);
+    CHECK(!g6.has_g() && !g6.has_m());
+
+    // Literal vs expression vs parameter equivalence preserves exact IEEE-754 float values
+    p.v[103] = 0.0000004f;
+    gcode::Line lit, expr, param;
+    CHECK(lit.parse("G1 X0.0000004 Y-0.000000125 F0.000001", &p));
+    CHECK(expr.parse("G1 X[0.0000004] Y[-0.000000125] F[0.000001]", &p));
+    CHECK(param.parse("G1 X#103", &p));
+    CHECK(lit.words().size() == expr.words().size());
+    for (size_t i = 0; i < lit.words().size(); i++) {
+        CHECK(lit.words()[i].letter == expr.words()[i].letter);
+        CHECK(lit.words()[i].subcode == expr.words()[i].subcode);
+        CHECK(lit.words()[i].has_value == expr.words()[i].has_value);
+        CHECK(lit.words()[i].value == expr.words()[i].value);
+    }
+    CHECK(word(lit, 'X')->value == 0.0000004f && word(lit, 'X')->value != 0.0f);
+    CHECK(word(param, 'X')->value == word(lit, 'X')->value);
 
     printf(failures ? "%d failures\n" : "all passed\n", failures);
     return failures != 0;
