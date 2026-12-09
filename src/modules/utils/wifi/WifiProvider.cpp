@@ -20,7 +20,7 @@ static_assert(WIFI_TX_PEERS >= MAX_SESSIONS + WEB_PEERS,
 #include "M8266HostIf.h"
 
 #include "libs/Module.h"
-#include "libs/Kernel.h"
+#include "libs/Pin.h"
 #include "ConfigTable.h"
 #include "checksumm.h"
 #include "Gcode.h"
@@ -132,9 +132,6 @@ void WifiProvider::on_module_loaded()
     ADD_MCODE(m483, 483, IMMEDIATE, WifiProvider::query_ap_param);
     ADD_MCODE(m489, 489, IMMEDIATE, WifiProvider::report_status);
     beacon.start();
-
-    static Kernel::Service io_svc;
-    Kernel::add_io_service(io_svc, [](void *p) { static_cast<WifiProvider *>(p)->service(); }, this);
 }
 
 void WifiProvider::get_broadcast_from_ip_and_netmask(char* broadcast_addr, char* ip_addr,

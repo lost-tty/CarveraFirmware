@@ -10,7 +10,7 @@
 class UsbHost : public Module {
     public:
         void on_module_loaded();
-        void service() { pendant.serve(); }
+        void service() { if (running) pendant.serve(); }
         void on_hid_report(uint8_t dev_addr, uint8_t idx, const uint8_t* report, uint16_t len);
         void on_hid_mount(uint8_t dev_addr, uint8_t idx, bool present);
         void on_hid_protocol(uint8_t idx, uint8_t protocol);

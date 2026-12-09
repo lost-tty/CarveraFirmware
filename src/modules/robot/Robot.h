@@ -329,5 +329,6 @@ class Robot : public Module {
         friend class Planner;
 };
 
+extern Robot THEROBOT;
 
 #endif

@@ -28,19 +28,8 @@ class Kernel {
 
         void init();
 
-        struct Service {
-            void (*fn)(void *);
-            void *ctx;
-            Service *next;
-        };
-        static void add_io_service(Service &slot, void (*fn)(void *), void *ctx);
-        static void add_main_service(Service &slot, void (*fn)(void *), void *ctx);
-
         bool is_using_leds() const { return use_leds; }
         void configure(const void *cfg);
-        // safe from an interrupt
-        void serve_main();
-        void serve_io();
 
         void set_feed_hold(bool f) { feed_hold= f; }
         bool get_feed_hold() const { return feed_hold; }
@@ -72,8 +61,6 @@ class Kernel {
 
     private:
         mbed::I2C i2c;
-        static Service *io_services;
-        static Service *main_services;
 
         volatile uint8_t job_flags{JOB_CONSOLE};
 

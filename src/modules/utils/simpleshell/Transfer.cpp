@@ -3,7 +3,6 @@
 #include "FileTransfer.h"
 #include "Qlz.h"
 #include "libs/Frame.h"
-#include "libs/Kernel.h"
 #include "utils.h"
 #include "us_ticker_api.h"
 #include "Program.h"

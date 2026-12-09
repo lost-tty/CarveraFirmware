@@ -9,7 +9,6 @@
 #include <stdarg.h>
 using std::string;
 #include "libs/Module.h"
-#include "libs/Kernel.h"
 #include "GcodeDispatch.h"
 #include "Gcode.h"
 #include "libs/nuts_bolts.h"
@@ -73,9 +72,6 @@ void WirelessProbe::on_module_loaded() {
     ADD_MCODE(m472, 472, BESIDE_JOB, WirelessProbe::laser_on);
     ADD_MCODE(m881, 881, IMMEDIATE, WirelessProbe::set_channel);
     ADD_MCODE(m882, 882, IMMEDIATE, WirelessProbe::stop_transmission);
-
-    static Kernel::Service io_svc;
-    Kernel::add_io_service(io_svc, [](void *p) { static_cast<WirelessProbe *>(p)->service(); }, this);
 }
 
 

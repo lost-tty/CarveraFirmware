@@ -7,6 +7,7 @@
 
 #include "libs/Kernel.h"
 #include "libs/MainWake.h"
+#include "modules/utils/simpleshell/FileTransfer.h"
 
 #include "modules/tools/laser/Laser.h"
 #include "modules/tools/ToolHead.h"
@@ -306,7 +307,14 @@ void vTaskMainLoop(void *pvParameters) {
             leds[1]= (xTaskGetTickCount() & 0x1000) ? 1 : 0;
         }
 
-        THEKERNEL->serve_main();
+        machine_task.trace();
+        watchdog.alive();
+        serial_console.service();
+        file_transfer.service();
+        wireless_probe.service();
+        usb_host.service();
+        wifi_provider.service();
+        console_watch.service();
         wait_main(pdMS_TO_TICKS(1000));
     }
 }

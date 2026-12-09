@@ -10,7 +10,6 @@
 
 #include "libs/Module.h"
 #include "Serial.h" // mbed.h lib
-#include "libs/Kernel.h"
 #include <vector>
 #include <string>
 using std::string;

@@ -11,7 +11,6 @@
 
 #include "libs/StepTicker.h"
 #include "libs/DeferredWake.h"
-#include "libs/Watchdog.h"
 #include "modules/robot/MachineTask.h"
 #include "modules/robot/Planner.h"
 #include "modules/robot/Conveyor.h"
@@ -118,47 +117,5 @@ uint8_t Kernel::get_state()
     } else {
         return RUN;
     }
-}
-
-Kernel::Service *Kernel::io_services = nullptr;
-Kernel::Service *Kernel::main_services = nullptr;
-
-static void append_service(Kernel::Service *&head, Kernel::Service &slot, void (*fn)(void *), void *ctx)
-{
-    slot.fn = fn;
-    slot.ctx = ctx;
-    Kernel::Service **tail = &head;
-    while (*tail != nullptr) {
-        if (*tail == &slot)
-            return;
-        tail = &(*tail)->next;
-    }
-    slot.next = nullptr;
-    *tail = &slot;
-}
-
-void Kernel::add_io_service(Service &slot, void (*fn)(void *), void *ctx)
-{
-    append_service(io_services, slot, fn, ctx);
-}
-
-void Kernel::add_main_service(Service &slot, void (*fn)(void *), void *ctx)
-{
-    append_service(main_services, slot, fn, ctx);
-}
-
-void Kernel::serve_io()
-{
-    watchdog.alive();
-    for (Service *s = io_services; s != nullptr; s = s->next)
-        s->fn(s->ctx);
-}
-
-void Kernel::serve_main()
-{
-    machine_task.trace();
-    serve_io();
-    for (Service *s = main_services; s != nullptr; s = s->next)
-        s->fn(s->ctx);
 }
 

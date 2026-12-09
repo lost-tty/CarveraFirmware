@@ -1,6 +1,5 @@
 #include "UsbHost.h"
 #include "FreeRTOS.h"
-#include "libs/Kernel.h"
 #include "libs/Logging.h"
 #include "libs/Pin.h"
 #include "libs/SerialMessage.h"
@@ -61,9 +60,6 @@ void UsbHost::on_module_loaded()
     if (hcd_port_connect_status(0)) hcd_event_device_attach(0, false);
 
     handle= xTaskCreateStatic(run, "USB", k_stack_words, this, tskIDLE_PRIORITY + 1, stack, &task);
-
-    static Kernel::Service io_svc;
-    Kernel::add_io_service(io_svc, [](void *p) { static_cast<UsbHost *>(p)->service(); }, this);
 }
 
 // LPC1768 USB block as OHCI host on port 1 (P0.29/P0.30)
