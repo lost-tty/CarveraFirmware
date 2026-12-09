@@ -30,14 +30,21 @@ struct ExecProgress {
     uint32_t fenced_mark;     // source mark paused at a conveyor fence (0: none)
     uint32_t motion_mark;     // monotonic motion queue mark for drain/stop fences
     uint32_t motion_finished; // monotonic motion mark completed by conveyor
+    uint8_t state;            // Kernel state enum (IDLE/RUN/HOLD/HOME/ALARM/JOG/SUSPEND/SLEEP)
+    uint8_t axes;             // registered motion axes (X, Y, Z, [A], [B])
     bool ready;               // ready to accept another submitted command
     bool idle;                // motion queue empty and machine quiet
     bool work_pending;        // tickets queued ahead of the conveyor
     bool halted;              // alarm / halt active
     bool feed_hold;           // feed hold active
+    bool feed_hold_enabled;   // feed hold mode enabled
     bool jogging;             // jog motion active
     bool homed;               // all axes homed
     bool homed_check;         // M887/M888 homing check enabled
+    bool spindle_on;          // spindle currently running
+    bool spindle_ready;       // spindle configured with non-zero target RPM
+    bool vacuum_on;           // vacuum switch currently on
+    bool light_on;            // work light switch currently on
     bool fence_any;           // a fenced block exists
     bool fence_settled;       // pending fence request has settled
     bool fence_reached;       // machine stopped at the fence
@@ -48,6 +55,7 @@ struct ExecProgress {
 class MachineExec {
 public:
     enum Fence : uint8_t { FENCE_LIFT, FENCE_LINE, FENCE_PASS, FENCE_MARK };
+    static constexpr int HALT_MANUAL = 1;
     static constexpr int HALT_SCRIPT = 16;
 
     // Execution feedback (machine -> host)

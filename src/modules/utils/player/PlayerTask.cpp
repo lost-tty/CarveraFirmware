@@ -144,5 +144,13 @@ void PlayerTask::command(char *text, StreamOutput *stream)
         program.home(stream);
         return;
     }
+    if(strcasecmp(cmd, "$X") == 0) {
+        program.unlock();
+        return;
+    }
+    if(strcasecmp(cmd, "toggle_pause") == 0) {
+        simpleshell.parse_command(program.suspended() ? "resume" : "suspend", "", stream);
+        return;
+    }
     simpleshell.parse_command(cmd, p, stream);
 }

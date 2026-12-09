@@ -4,6 +4,7 @@
 
 #include "libs/Kernel.h"
 #include "libs/Persist.h"
+#include "libs/checksumm.h"
 #include "modules/communication/GcodeDispatch.h"
 #include "modules/robot/Conveyor.h"
 #include "modules/robot/MachineTask.h"
@@ -11,6 +12,8 @@
 #include "modules/tools/atc/ATCHandler.h"
 #include "modules/tools/spindle/SpindleControl.h"
 #include "modules/tools/spindle/SpindlePublicAccess.h"
+#include "modules/tools/switch/SwitchPool.h"
+#include "modules/tools/switch/SwitchPublicAccess.h"
 #include "modules/tools/ToolHead.h"
 
 #include <atomic>
@@ -18,6 +21,7 @@
 #include <cstring>
 
 MachineExec machine_exec;
+static_assert(MachineExec::HALT_MANUAL == MANUAL, "HALT_MANUAL must match HaltReason::MANUAL");
 static_assert(MachineExec::HALT_SCRIPT == SCRIPT, "HALT_SCRIPT must match HaltReason::SCRIPT");
 
 bool MachineExec::homes_on_boot() const
@@ -28,19 +32,32 @@ bool MachineExec::homes_on_boot() const
 ExecProgress MachineExec::progress() const
 {
     Conveyor::Fenced f = THECONVEYOR.fenced();
+    struct spindle_status ss{};
+    bool has_spindle = spindle_control != nullptr;
+    if (has_spindle) spindle_control->get_status(&ss);
+    struct pad_switch vac{}, lit{};
+    bool vac_on = SwitchPool::get_state(CHECKSUM("vacuum"), &vac) && vac.state;
+    bool lit_on = SwitchPool::get_state(CHECKSUM("light"), &lit) && lit.state;
     return ExecProgress{
         machine_task.where().mark,
         f.mark,
         machine_task.motion_mark(),
         THECONVEYOR.finished_mark(),
+        THEKERNEL->get_state(),
+        THEROBOT.get_number_registered_motors(),
         gcode_dispatch.ready(),
         machine_task.idle(),
         machine_task.work_pending(),
         machine_task.is_halted(),
         THEKERNEL->get_feed_hold(),
+        THEKERNEL->is_feed_hold_enabled(),
         machine_task.is_jogging(),
         machine_task.homed(),
         gcode_dispatch.homed_check_enabled(),
+        has_spindle && ss.state,
+        has_spindle && ss.target_rpm > 0,
+        vac_on,
+        lit_on,
         f.any,
         THECONVEYOR.fence_settled(),
         THECONVEYOR.fence_reached(),

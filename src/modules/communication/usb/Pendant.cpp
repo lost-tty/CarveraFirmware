@@ -1,30 +1,16 @@
 #include "Pendant.h"
 #include "UsbHost.h"
 #include "libs/Kernel.h"
-#include "libs/StatusSummary.h"
-#include "Program.h"
 #include "libs/Logging.h"
-#include "Robot.h"
-#include "StepperMotor.h"
-#include "utils.h"
-#include "SpindlePublicAccess.h"
-#include "SpindleControl.h"
-#include "SwitchPublicAccess.h"
-#include "SwitchPool.h"
-#include "checksumm.h"
-#include "mbed.h"
+#include "libs/MachineExec.h"
+#include "libs/MainWake.h"
+#include "libs/SerialMessage.h"
+#include "libs/StatusSummary.h"
+#include "modules/utils/player/Player.h"
+#include "modules/utils/player/PlayerTask.h"
+#include "us_ticker_api.h"
 #include "tusb.h"
 #include <cstdio>
-#include <cstring>
-#include "modules/robot/MachineTask.h"
-#include "GcodeDispatch.h"
-#include "Player.h"
-#include "SerialMessage.h"
-#include "libs/MainWake.h"
-#include "PlayerTask.h"
-
-#define switch_checksum CHECKSUM("switch")
-#define state_checksum  CHECKSUM("state")
 
 static const float step_sizes[]  = { 0.01f, 0.1f, 1.0f, 10.0f };
 static const float cont_speeds[] = { 0.02f, 0.05f, 0.1f, 0.25f, 0.5f };   // of max rate
@@ -98,7 +84,7 @@ void Pendant::set_device(uint8_t addr, uint8_t idx, bool is_present)
     // so this is a fault rather than a tidy stop.
     bool was_jogging = jogging != nullptr;
     jogging = nullptr;
-    if (was_jogging && !is_present) machine_task.halt(MANUAL, "pendant unplugged while jogging");
+    if (was_jogging && !is_present) machine_exec.halt(MachineExec::HALT_MANUAL, "pendant unplugged while jogging");
 }
 
 // TinyUSB assumes boot protocol after its own request even if the keyboard stalled it (still
@@ -143,7 +129,7 @@ bool Pendant::t_chord(uint8_t key)
     if (key != HID_KEY_O && key != HID_KEY_C && !tool_of(key, tool))
         return false;
 
-    if (machine_task.is_halted())
+    if (machine_exec.progress().halted)
         return true;
 
     if (key == HID_KEY_O)
@@ -161,7 +147,7 @@ void Pendant::set_jog(const Key *k)
     jogging = k;
 
     if (k == nullptr) {
-        machine_task.abort_jog();
+        machine_exec.abort_jog();
         return;
     }
 
@@ -171,14 +157,14 @@ void Pendant::set_jog(const Key *k)
 
 bool Pendant::jog_axis(char axis, float delta, float scale, bool held)
 {
-    uint8_t n = THEROBOT.get_number_registered_motors();
+    uint8_t n = machine_exec.progress().axes;
     int i = axis >= 'X' ? axis - 'X' : axis - 'A' + 3;
-    if (i < 0 || i >= n)
+    if (i < 0 || i >= n || n > 5)
         return false;
 
-    float deltas[k_max_actuators] = {0};
+    float deltas[5] = {0};
     deltas[i] = delta;
-    return machine_task.post_jog(deltas, n, scale, held);
+    return machine_exec.submit_jog(deltas, n, scale, held);
 }
 
 void Pendant::step(char axis, int8_t dir)
@@ -217,7 +203,7 @@ void Pendant::serve()
     StreamOutput *all = &THEKERNEL->streams;
     switch (r.what) {
         case Request::UNLOCK:
-            machine_task.unlock(all);
+            player_task.run_command("$X", all);
             break;
         case Request::HOME:
             player_task.run_command("$H", all);
@@ -225,14 +211,14 @@ void Pendant::serve()
         case Request::PARK:
             mdi("G28");
             break;
-        case Request::SUSPEND:
-            player_task.run_command("suspend", all);
+        case Request::HOLD_TOGGLE:
+            player_task.run_command("toggle_pause", all);
             break;
         case Request::RESUME:
             player_task.run_command("resume", all);
             break;
         case Request::SPINDLE_ON:
-            mdi("M3 S%d", r.value);
+            mdi("M3");
             break;
         case Request::SPINDLE_OFF:
             mdi("M5");
@@ -249,6 +235,18 @@ void Pendant::serve()
         case Request::TOOL:
             mdi("M6 T%d", r.value);
             break;
+        case Request::VACUUM_ON:
+            mdi("M801");
+            break;
+        case Request::VACUUM_OFF:
+            mdi("M802");
+            break;
+        case Request::LIGHT_ON:
+            mdi("M821");
+            break;
+        case Request::LIGHT_OFF:
+            mdi("M822");
+            break;
     }
 }
 
@@ -256,7 +254,7 @@ void Pendant::key_down(uint8_t key, bool shifted)
 {
     for (auto& k : keys) {
         if (k.key != key || k.shifted != shifted) continue;
-        if (machine_task.is_halted() && k.action != UNLOCK && k.action != HOME) return;
+        if (machine_exec.progress().halted && k.action != UNLOCK && k.action != HOME) return;
         switch (k.action) {
             case JOG:
                 if (cont == shifted) step(k.axis, k.dir);
@@ -286,41 +284,34 @@ void Pendant::key_down(uint8_t key, bool shifted)
                 if (feed_pct > 200) feed_pct = 200;
                 post(Request::FEED, feed_pct);
                 break;
-            case HOLD:
-                if (THEKERNEL->is_feed_hold_enabled()) machine_task.hold(!THEKERNEL->get_feed_hold());
-                else post(program.suspended() ? Request::RESUME : Request::SUSPEND);
+            case HOLD: {
+                ExecProgress p = machine_exec.progress();
+                if (p.feed_hold_enabled) machine_exec.hold(!p.feed_hold);
+                else post(Request::HOLD_TOGGLE);
                 break;
+            }
             case ABORT:
-                machine_task.halt(MANUAL, "stopped from pendant");
+                machine_exec.halt(MachineExec::HALT_MANUAL, "stopped from pendant");
                 break;
             case UNLOCK:  post(Request::UNLOCK); break;
             case HOME:    post(Request::HOME); break;
             case PARK:    post(Request::PARK); break;
             case RESUME:  post(Request::RESUME); break;
-            case VACUUM:  toggle_switch("vacuum"); break;
-            case LIGHT:   toggle_switch("light"); break;
+            case VACUUM:
+                post(machine_exec.progress().vacuum_on ? Request::VACUUM_OFF : Request::VACUUM_ON);
+                break;
+            case LIGHT:
+                post(machine_exec.progress().light_on ? Request::LIGHT_OFF : Request::LIGHT_ON);
+                break;
             case SPINDLE: {
-                struct spindle_status ss;
-                if (spindle_control == nullptr) break;
-                spindle_control->get_status(&ss);
-                if (ss.state)
-                    post(Request::SPINDLE_OFF);
-                else if (ss.target_rpm > 0)
-                    post(Request::SPINDLE_ON, (int32_t)ss.target_rpm);
+                ExecProgress p = machine_exec.progress();
+                if (p.spindle_on) post(Request::SPINDLE_OFF);
+                else if (p.spindle_ready) post(Request::SPINDLE_ON);
                 break;
             }
         }
         return;
     }
-}
-
-
-void Pendant::toggle_switch(const char* name)
-{
-    struct pad_switch pad;
-    if (!SwitchPool::get_state(get_checksum(name), &pad)) return;
-    bool on = !pad.state;
-    SwitchPool::set_state(get_checksum(name), on);
 }
 
 void Pendant::tick()
@@ -344,12 +335,13 @@ void Pendant::update_leds(uint32_t now)
 {
     if (!present) return;
     bool fast = (now / 250000) & 1, slow = (now / 1000000) & 1, pulse = (now % 1000000) < 200000;
-    uint8_t state = status_merge_state(THEKERNEL->get_state(), player.host_state());
+    ExecProgress p = machine_exec.progress();
+    uint8_t state = status_merge_state(p.state, player.host_state());
     uint8_t v = 0;
-    if (state == ALARM)                       v |= fast ? KEYBOARD_LED_NUMLOCK : 0;
-    else if (state == HOLD || state == SUSPEND) v |= slow ? KEYBOARD_LED_NUMLOCK : 0;
+    if (state == ALARM)                           v |= fast ? KEYBOARD_LED_NUMLOCK : 0;
+    else if (state == HOLD || state == SUSPEND)   v |= slow ? KEYBOARD_LED_NUMLOCK : 0;
     else if (state == RUN || state == HOME || state == JOG) v |= KEYBOARD_LED_NUMLOCK;
-    else if (!THEROBOT.is_homed_all_axes())   v |= pulse ? KEYBOARD_LED_NUMLOCK : 0;
+    else if (!p.homed)                            v |= pulse ? KEYBOARD_LED_NUMLOCK : 0;
     if (cont) v |= KEYBOARD_LED_CAPSLOCK;
     if (state == ALARM && fast) v |= KEYBOARD_LED_SCROLLLOCK;
     if (v == leds) return;

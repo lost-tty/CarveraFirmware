@@ -30,13 +30,12 @@ class Pendant {
         void set_jog(const Key *k);
         bool jog_axis(char axis, float delta, float scale, bool held);
         void step(char axis, int8_t dir);
-        void toggle_switch(const char* name);
         void update_leds(uint32_t now);
 
         struct Request {
             enum What : uint8_t {
-                UNLOCK, HOME, PARK, SUSPEND, RESUME, SPINDLE_ON, SPINDLE_OFF, FEED, CLAMP, LOOSEN,
-                TOOL
+                UNLOCK, HOME, PARK, HOLD_TOGGLE, RESUME, SPINDLE_ON, SPINDLE_OFF, FEED, CLAMP,
+                LOOSEN, TOOL, VACUUM_ON, VACUUM_OFF, LIGHT_ON, LIGHT_OFF
             } what;
             int32_t value;
         };
