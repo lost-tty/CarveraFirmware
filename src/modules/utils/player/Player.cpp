@@ -8,7 +8,7 @@
 #include "Player.h"
 
 #include "SimpleShell.h"
-#include "libs/Kernel.h"
+#include "libs/StatusSummary.h"
 #include "libs/StreamOutputPool.h"
 #include "libs/nuts_bolts.h"
 #include "libs/utils.h"

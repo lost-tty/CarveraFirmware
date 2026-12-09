@@ -213,7 +213,7 @@ static void get_cmd(void *self, const char *, string parameters, StreamOutput *s
         static_cast<Robot *>(self)->print_state(stream);
 
     } else if (what == "status") {
-        THEKERNEL->send_query(stream, Frame::INFO);
+        status_send_query(stream, Frame::INFO);
 
     } else if (what == "compensation") {
         float mpos[3], old_mpos[3];

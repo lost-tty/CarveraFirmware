@@ -187,7 +187,7 @@ static void time_cmd(void *, const char *, string parameters, StreamOutput *stre
 
 static void diagnose_cmd(void *, const char *, string, StreamOutput *stream)
 {
-    THEKERNEL->send_diagnose(stream, Frame::DIAG);
+    status_send_diagnose(stream, Frame::DIAG);
 }
 
 static void reset_cmd(void *, const char *, string parameters, StreamOutput *stream)

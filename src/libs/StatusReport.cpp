@@ -29,7 +29,8 @@
 
 namespace {
 
-char report[Kernel::k_report_size];
+constexpr size_t k_report_size = 384;
+char report[k_report_size];
 
 // Appends to a bounded report buffer; a field that no longer fits is cut, the end always fits
 struct Report {
@@ -181,10 +182,10 @@ size_t MachineExec::status_fields(char *buf, size_t cap) const
     return r.n;
 }
 
-const char *Kernel::get_query_string(size_t &len)
+const char *status_query_string(size_t &len)
 {
-    uint8_t state = status_merge_state(this->get_state(), player.host_state());
-    Report r(report, Kernel::k_report_size - Report::k_end);
+    uint8_t state = status_merge_state(THEKERNEL->get_state(), player.host_state());
+    Report r(report, k_report_size - Report::k_end);
     r.put("<%s", state_name(state));
     r.n += machine_exec.status_fields(r.buf + r.n, r.cap - r.n);
     r.n += player.status_fields(r.buf + r.n, r.cap - r.n);
@@ -192,9 +193,9 @@ const char *Kernel::get_query_string(size_t &len)
 }
 
 // return a Diagnose string
-const char *Kernel::get_diagnose_string(size_t &len)
+static const char *status_diagnose_string(size_t &len)
 {
-    Report r(report, Kernel::k_report_size - Report::k_end);
+    Report r(report, k_report_size - Report::k_end);
 
     r.put("{");
 
@@ -237,16 +238,16 @@ const char *Kernel::get_diagnose_string(size_t &len)
     return r.end("}\n", len);
 }
 
-void Kernel::send_query(StreamOutput *to, uint8_t type)
+void status_send_query(StreamOutput *to, uint8_t type)
 {
     size_t n;
-    const char *s = get_query_string(n);
+    const char *s = status_query_string(n);
     to->send(type, s, n);
 }
 
-void Kernel::send_diagnose(StreamOutput *to, uint8_t type)
+void status_send_diagnose(StreamOutput *to, uint8_t type)
 {
     size_t n;
-    const char *s = get_diagnose_string(n);
+    const char *s = status_diagnose_string(n);
     to->send(type, s, n);
 }

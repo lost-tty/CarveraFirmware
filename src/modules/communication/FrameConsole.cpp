@@ -1,6 +1,6 @@
 #include "FrameConsole.h"
 
-#include "libs/Kernel.h"
+#include "libs/StatusSummary.h"
 #include "libs/Logging.h"
 #include "libs/MainWake.h"
 #include "SimpleShell.h"
@@ -100,10 +100,10 @@ void FrameConsole::handle_key(uint8_t c)
 {
     switch (c) {
         case '?':
-            THEKERNEL->send_query(this, Frame::STATUS);
+            status_send_query(this, Frame::STATUS);
             break;
         case '*':
-            THEKERNEL->send_diagnose(this, Frame::DIAG);
+            status_send_diagnose(this, Frame::DIAG);
             break;
         default:
             SimpleShell::control_char(c, this);

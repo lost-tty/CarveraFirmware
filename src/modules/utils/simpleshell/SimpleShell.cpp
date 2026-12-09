@@ -8,7 +8,7 @@
 
 #include "SimpleShell.h"
 
-#include "libs/Kernel.h"
+#include "libs/StatusSummary.h"
 #include "libs/utils.h"
 #include "libs/SerialMessage.h"
 #include "modules/robot/MachineTask.h"
@@ -127,10 +127,10 @@ bool SimpleShell::control_char(char c, StreamOutput *stream)
 {
     switch (c) {
         case '?':
-            THEKERNEL->send_query(stream, Frame::INFO);
+            status_send_query(stream, Frame::INFO);
             return true;
         case '*':
-            THEKERNEL->send_diagnose(stream, Frame::INFO);
+            status_send_diagnose(stream, Frame::INFO);
             return true;
         case 'X' - 'A' + 1: // ^X
             machine_task.abort(MANUAL, "stopped");

@@ -13,6 +13,7 @@
 #include "Planner.h"
 #include "Adc.h"
 #include "JobFlags.h"
+#include "StatusSummary.h"
 #include "I2C.h" // mbed.h lib
 #include <array>
 #include <vector>
@@ -25,32 +26,10 @@
 #define MAX_WCS 9UL
 //Module manager
 class Module;
-class StreamOutput;
 class Conveyor;
 class SerialConsole;
 class GcodeDispatch;
 class Robot;
-class SimpleShell;
-
-enum STATE {
-	IDLE    = 0,
-	RUN     = 1,
-	HOLD    = 2,
-	HOME    = 3,
-	ALARM   = 4,
-	SLEEP   = 5,
-	SUSPEND = 6,
-	WAIT    = 7,
-	JOG     = 8
-};
-
-inline const char *state_name(uint8_t state)
-{
-    static const char *const names[] = {"Idle", "Run", "Hold", "Home", "Alarm", "Sleep", "Pause",
-                                        "Wait", "Jog"};
-    return state < sizeof(names) / sizeof(names[0]) ? names[state] : "";
-}
-
 
 class Kernel {
     public:
@@ -97,12 +76,6 @@ class Kernel {
         bool job_takes_console() const { return job_flags_takes_console(job_flags); }
         bool job_waits_for_blocks() const { return (job_flags & JOB_WAIT) != 0; }
 
-        const char *get_query_string(size_t &len);
-        const char *get_diagnose_string(size_t &len);
-        void send_query(StreamOutput *to, uint8_t type);
-        void send_diagnose(StreamOutput *to, uint8_t type);
-        static const size_t k_report_size= 384;
-
         // These modules are available to all other modules
         SerialConsole*    serial;
         Planner           planner;
@@ -134,7 +107,6 @@ class Kernel {
 extern Kernel* THEKERNEL;
 extern Conveyor THECONVEYOR;
 extern Robot THEROBOT;
-extern SimpleShell simpleshell;
-extern GcodeDispatch gcode_dispatch;    
+extern GcodeDispatch gcode_dispatch;
 
 #endif

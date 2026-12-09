@@ -1,6 +1,5 @@
 #include "Pendant.h"
 #include "UsbHost.h"
-#include "libs/Kernel.h"
 #include "libs/Logging.h"
 #include "libs/StreamOutputPool.h"
 #include "libs/MachineExec.h"

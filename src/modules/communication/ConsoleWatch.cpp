@@ -94,7 +94,7 @@ void ConsoleWatch::service()
     push(Frame::JOB, job, text.buf, text.len, now);
 
     size_t n;
-    const char *s = THEKERNEL->get_query_string(n);
+    const char *s = status_query_string(n);
     push(Frame::STATUS, status, s, n, now);
 
     text.len = 0;
