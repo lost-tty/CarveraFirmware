@@ -6,7 +6,7 @@
 */
 
 #include "libs/Module.h"
-#include "libs/Kernel.h"
+#include "libs/StepTicker.h"
 #include "GcodeDispatch.h"
 #include "modules/communication/utils/Gcode.h"
 #include "modules/robot/Conveyor.h"
@@ -242,12 +242,12 @@ void Endstops::service()
         // every limit has to stay released, not just the one that tripped
         if(limit_clear_ms++ >= LIMIT_RELEASE_MS) {
             status= NOT_HOMING;
-            THEKERNEL->step_ticker.clear_limit();
+            step_ticker.clear_limit();
         }
         return;
     }
 
-    if(!THEKERNEL->step_ticker.limit_hit()) return;
+    if(!step_ticker.limit_hit()) return;
     status= LIMIT_TRIGGERED;
 }
 
@@ -278,7 +278,7 @@ void Endstops::arm_limits(const endstop_info_t *approaching)
         uint16_t s= hysteresis_steps(e->axis_index);
         if(s > steps) steps= s;
     }
-    THEKERNEL->step_ticker.set_limits(l, n, steps);
+    step_ticker.set_limits(l, n, steps);
 }
 
 void Endstops::unhome_all()
@@ -312,7 +312,7 @@ bool Endstops::approach(uint8_t axis, float distance, float rate)
     bool ok= THEROBOT.delta_move_watch(delta, rate, HOMED_AXES, approach_watch);
     bool hit= approach_watch.hit;
     float steps_per_mm= THEROBOT.motor_steps_per_mm(axis);
-    h.past_edge= hit && steps_per_mm != 0 ? (THEROBOT.motor_step(axis) - THEKERNEL->step_ticker.latch().steps[axis]) / steps_per_mm : 0;
+    h.past_edge= hit && steps_per_mm != 0 ? (THEROBOT.motor_step(axis) - step_ticker.latch().steps[axis]) / steps_per_mm : 0;
     approach_watch.inputs.clear();
     arm_limits();
     return ok && hit;

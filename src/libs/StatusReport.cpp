@@ -1,4 +1,3 @@
-#include "libs/Kernel.h"
 #include "libs/MachineExec.h"
 #include "libs/StatusSummary.h"
 #include "libs/checksumm.h"
@@ -91,7 +90,7 @@ size_t MachineExec::status_fields(char *buf, size_t cap) const
 {
     Report r(buf, cap);
 
-    uint8_t state = THEKERNEL->get_state();
+    uint8_t state = machine_task.get_state();
     bool running = (state == RUN || state == HOME || state == JOG) && !THECONVEYOR.fenced().any;
 
     // at rest the milestone is the position; in motion, held or paused only the actuators know
@@ -184,7 +183,7 @@ size_t MachineExec::status_fields(char *buf, size_t cap) const
 
 const char *status_query_string(size_t &len)
 {
-    uint8_t state = status_merge_state(THEKERNEL->get_state(), player.host_state());
+    uint8_t state = status_merge_state(machine_task.get_state(), player.host_state());
     Report r(report, k_report_size - Report::k_end);
     r.put("<%s", state_name(state));
     r.n += machine_exec.status_fields(r.buf + r.n, r.cap - r.n);

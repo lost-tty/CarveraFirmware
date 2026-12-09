@@ -9,7 +9,7 @@ uint8_t Profile::used= 0;
 #include "Robot.h"
 #include "Endstops.h"
 #include "modules/utils/mainbutton/MainButton.h"
-#include "libs/Kernel.h"
+#include "libs/StatusSummary.h"
 #include "libs/MainWake.h"
 #include "libs/StepTicker.h"
 #include "libs/Watchdog.h"
@@ -164,7 +164,7 @@ bool MachineTask::post_jog(const float delta[], uint8_t naxis, float scale, bool
     if(xTaskGetCurrentTaskHandle() == handle) return false;
     if(naxis > k_max_actuators || is_halted()) return false;
 
-    if(THEKERNEL->job_running())
+    if(job_running())
         return false;
 
     if(held && jog_leased) {
@@ -214,12 +214,12 @@ void MachineTask::abort_jog()
 
     jog_leased= false;
     if(jog_moving)
-        THEKERNEL->step_ticker.stop_jog();
+        step_ticker.stop_jog();
 }
 
 bool MachineTask::post_move(const float delta[], float rate_mm_s)
 {
-    if(!THEKERNEL->job_takes_console())
+    if(!job_takes_console())
         return false;
 
     uint8_t slot;
@@ -315,10 +315,9 @@ void MachineTask::trace()
 {
     if(!tracing) return;
     static const char *names[]= {"IDLE", "MOVING", "BRAKING", "HELD"};
-    StepTicker &t= THEKERNEL->step_ticker;
     int used= 0;
     THECONVEYOR.each_slot([&](Conveyor::Planned p) { if(!p.free) used++; });
-    uint8_t m= t.motion();
+    uint8_t m= step_ticker.motion();
     bool hold= is_feed_hold();
     if(m == traced_motion && used == traced_used && hold == traced_hold) return;
     traced_motion= m; traced_used= used; traced_hold= hold;
@@ -326,14 +325,14 @@ void MachineTask::trace()
     uint32_t ms= (now - traced_at) / 1000;
     traced_at= now;
 
-    const Block *b= t.get_current_block();
+    const Block *b= step_ticker.get_current_block();
     if(m == StepTicker::IDLE || b == nullptr) {
-        printk("[motion] +%lums %s feed_hold=%d paused=%d slots=%d\n", (unsigned long)ms, names[m], hold, t.paused(), used);
+        printk("[motion] +%lums %s feed_hold=%d paused=%d slots=%d\n", (unsigned long)ms, names[m], hold, step_ticker.paused(), used);
         return;
     }
-    float cap= t.path_rate(); // steps/s, longest axis
+    float cap= step_ticker.path_rate(); // steps/s, longest axis
     printk("[motion] +%lums %s feed_hold=%d paused=%d resumable=%d slots=%d cap=%.0f | %.3fmm feed=%.2f junction=%.2f\n",
-           (unsigned long)ms, names[m], hold, t.paused(), t.resumable(), used, cap,
+           (unsigned long)ms, names[m], hold, step_ticker.paused(), step_ticker.resumable(), used, cap,
            b->millimeters, b->nominal_speed, b->max_entry_speed);
 }
 
@@ -351,12 +350,11 @@ void MachineTask::tick()
         jog_leased= jog_moving= false;
 
     // here, not in the loop: a wait for the queue runs the tick itself and cannot end before this
-    StepTicker &ticker= THEKERNEL->step_ticker;
-    StepTicker::Motion m= ticker.motion();
-    if(m == StepTicker::HELD && !ticker.resumable()) {
+    StepTicker::Motion m= step_ticker.motion();
+    if(m == StepTicker::HELD && !step_ticker.resumable()) {
         spindle_hold= SPINDLE_RUN;
         THECONVEYOR.flush_queue();
-        ticker.release(false);
+        step_ticker.release(false);
     } else if(m == StepTicker::HELD || m == StepTicker::IDLE) {
         if(is_feed_hold() && spindle_hold == SPINDLE_WANT_PAUSE) {
             spindle_hold= (spindle_control != nullptr && spindle_control->pause())
@@ -366,7 +364,7 @@ void MachineTask::tick()
                 return;
             if(m == StepTicker::HELD) {
                 THECONVEYOR.resume_held();
-                ticker.release(true);
+                step_ticker.release(true);
             }
         }
     }
@@ -376,9 +374,9 @@ void MachineTask::tick()
     if(THECONVEYOR.is_idle()) {
         rested_at= now;
     } else if(!is_halted() && !stopping && !clearing && !draining && !THECONVEYOR.flushing() &&
-              ticker.motion() == StepTicker::MOVING && !is_feed_hold() &&
+              step_ticker.motion() == StepTicker::MOVING && !is_feed_hold() &&
               now - rested_at >= pdMS_TO_TICKS(k_rest_ms) &&
-              ticker.steps().ticks_queued() >= (uint32_t)(ticker.rate() * (k_rest_cushion_ms / 1000.0F))) {
+              step_ticker.steps().ticks_queued() >= (uint32_t)(step_ticker.rate() * (k_rest_cushion_ms / 1000.0F))) {
         vTaskDelay(k_rest_ticks);
         rested_at= xTaskGetTickCount();
         return;
@@ -398,7 +396,7 @@ void MachineTask::halt(uint8_t why, const char *what)
         strncpy(msg, what != nullptr ? what : "halted", sizeof(msg) - 1);
         msg[sizeof(msg) - 1]= '\0';
         // a halt mid-move cuts the drivers at speed; a limit, e-stop or driver fault means the position is unknown
-        StepTicker::Motion m= THEKERNEL->step_ticker.motion();
+        StepTicker::Motion m= step_ticker.motion();
         bool fault= why == HARD_LIMIT || why == E_STOP || (why >= MOTOR_ERROR_X && why <= MOTOR_ERROR_Z);
         position_lost= fault || m == StepTicker::MOVING || m == StepTicker::BRAKING;
     }
@@ -461,17 +459,16 @@ bool MachineTask::spin_up_paused_spindle()
 
 void MachineTask::stop_motion()
 {
-    StepTicker &ticker= THEKERNEL->step_ticker;
-    ticker.stop();
-    while(!is_halted() && (ticker.motion() == StepTicker::MOVING ||
-                      ticker.motion() == StepTicker::BRAKING)) {
+    step_ticker.stop();
+    while(!is_halted() && (step_ticker.motion() == StepTicker::MOVING ||
+                      step_ticker.motion() == StepTicker::BRAKING)) {
         tick();
     }
     if(is_halted()) return;
 
     THECONVEYOR.flush_queue();
     THEROBOT.reset_feed_mode();
-    ticker.release(false);
+    step_ticker.release(false);
     while(!is_halted() && THECONVEYOR.flushing()) tick();
     spindle_hold= SPINDLE_RUN;
     if(is_feed_hold())
@@ -481,7 +478,7 @@ void MachineTask::stop_motion()
 void MachineTask::set_hold(bool on)
 {
     feed_hold.store(on, std::memory_order_release);
-    THEKERNEL->step_ticker.hold(on);
+    step_ticker.hold(on);
     if(tracing) {
         uint32_t now= us_ticker_read();
         printk("[hold] +%lums %s\n", (unsigned long)((now - traced_at) / 1000), on ? "on" : "off");
@@ -506,7 +503,7 @@ void MachineTask::clear_halt()
 {
     mainbutton.set_sleeping(false);
     feed_hold.store(false, std::memory_order_release);
-    THEKERNEL->step_ticker.hold(false);   // a hold from before the halt would keep the ticker from fetching
+    step_ticker.hold(false);   // a hold from before the halt would keep the ticker from fetching
     Killable::restore_all();
 
     vTaskSuspendAll();
@@ -580,11 +577,31 @@ void MachineTask::loop()
         else xEventGroupClearBits(state, k_held);
         bool changed= (xEventGroupGetBits(state) ^ was) & (k_idle | k_held);
         xTaskResumeAll();
-        if(changed || tracing || THEKERNEL->job_waits_for_blocks()) {
+        if(changed || tracing || job_waits_for_blocks()) {
             notify_host();
             wake_main();
         }
 
         tick();
+    }
+}
+
+// current machine/hardware state (host job state is merged via StatusSummary)
+uint8_t MachineTask::get_state() const
+{
+    if (mainbutton.is_sleeping() && (!is_halted() || halt_reason() == MANUAL)) {
+        return SLEEP;
+    } else if (is_halted()) {
+        return ALARM;
+    } else if (endstops.is_homing()) {
+        return HOME;
+    } else if (is_feed_hold()) {
+        return HOLD;
+    } else if (is_jogging()) {
+        return JOG;
+    } else if (THECONVEYOR.is_idle()) {
+        return IDLE;
+    } else {
+        return RUN;
     }
 }

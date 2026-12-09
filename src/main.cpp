@@ -5,8 +5,13 @@
       You should have received a copy of the GNU General Public License along with Smoothie. If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include "libs/Kernel.h"
+#include "libs/StepTicker.h"
+#include "libs/Adc.h"
+#include "libs/DeferredWake.h"
+#include "libs/Persist.h"
 #include "libs/MainWake.h"
+#include "modules/robot/Planner.h"
+#include "I2C.h"
 #include "modules/utils/simpleshell/FileTransfer.h"
 
 #include "modules/tools/laser/Laser.h"
@@ -68,11 +73,24 @@
 #define second_usb_serial_enable_checksum  CHECKSUM("second_usb_serial_enable")
 
 #define MAIN_CONFIG(X) \
-    X(float, watchdog_timeout, "watchdog_timeout", 30.0f)
+    X(float, watchdog_timeout, "watchdog_timeout", 30.0f) \
+    X(float, base_stepping_frequency, "base_stepping_frequency", 100000.0f) \
+    X(float, microseconds_per_step_pulse, "microseconds_per_step_pulse", 1.0f) \
+    X(float, jog_brake_limit, "jog_brake_limit", 2.0f) \
+    X(bool, leds_disable, "leds_disable", false) \
+    X(bool, enable_feed_hold, "enable_feed_hold", true)
 CONFIG_STRUCT(MainConfig, MAIN_CONFIG);
 CONFIG_KEYS(main_config_keys, MainConfig, MAIN_CONFIG);
+volatile bool use_leds = true;
+static void main_config_changed(const ConfigTable::Group *, const void *cfg)
+{
+    const MainConfig &c = *(const MainConfig *)cfg;
+    machine_task.set_feed_hold_enabled(c.enable_feed_hold);
+    step_ticker.set_jog_limit(c.jog_brake_limit);
+    use_leds = !c.leds_disable;
+}
 CONFIG_GROUPS(main_config_groups,
-    CFG_GROUP("", main_config_keys, MainConfig, nullptr));
+    CFG_GROUP("", main_config_keys, MainConfig, main_config_changed));
 
 
 extern "C" void vPortSVCHandler(void);
@@ -131,7 +149,9 @@ GPIO leds[4] = {
 
 Watchdog watchdog (10000, WDT_RESET);  // 10 seconds default, WDT_RESET
 SerialConsole serial_console(P2_8, P2_9, DEFAULT_SERIAL_BAUD_RATE);
-Kernel kernel;
+Planner planner;
+StepTicker step_ticker;
+Adc adc;
 Conveyor THECONVEYOR;
 Robot THEROBOT;
 GcodeDispatch gcode_dispatch;
@@ -155,9 +175,50 @@ ZProbe zprobe;
 UsbHost usb_host;
 ConsoleWatch console_watch;
 
-Kernel* THEKERNEL = &kernel;
-
 serial_t console;
+
+static void board_init()
+{
+    const MainConfig &mc = ConfigTable::config<MainConfig>(main_config_groups);
+    main_config_changed(nullptr, &mc);
+
+    adc.init();
+
+    // LPC17xx-specific interrupt priorities
+    NVIC_SetPriorityGrouping(0);
+    NVIC_SetPriority(TIMER0_IRQn, 2);
+    NVIC_SetPriority(TIMER1_IRQn, 1);
+    NVIC_SetPriority(TIMER2_IRQn, 4);
+    NVIC_SetPriority(TIMER3_IRQn, 4);
+    NVIC_SetPriority(ADC_IRQn, 5);
+
+    // NVIC_SetPriority shifts by the chip's bits, FreeRTOS compares the raw register
+    NVIC_SetVector(RIT_IRQn, (uintptr_t)&RIT_IRQHandler);
+    NVIC_SetPriority(RIT_IRQn, configMAX_SYSCALL_INTERRUPT_PRIORITY >> (8 - __NVIC_PRIO_BITS));
+    NVIC_EnableIRQ(RIT_IRQn);
+
+    if( MRI_ENABLE ) {
+        if( NVIC_GetPriority(UART0_IRQn) > 0 ) { NVIC_SetPriority(UART0_IRQn, 5); }
+        if( NVIC_GetPriority(UART1_IRQn) > 0 ) { NVIC_SetPriority(UART1_IRQn, 5); }
+        if( NVIC_GetPriority(UART2_IRQn) > 0 ) { NVIC_SetPriority(UART2_IRQn, 5); }
+        if( NVIC_GetPriority(UART3_IRQn) > 0 ) { NVIC_SetPriority(UART3_IRQn, 5); }
+    } else {
+        NVIC_SetPriority(UART0_IRQn, 5);
+        NVIC_SetPriority(UART1_IRQn, 5);
+        NVIC_SetPriority(UART2_IRQn, 5);
+        NVIC_SetPriority(UART3_IRQn, 5);
+    }
+
+    step_ticker.init();
+    step_ticker.set_frequency(mc.base_stepping_frequency);
+    step_ticker.set_unstep_time(mc.microseconds_per_step_pulse);
+
+    static mbed::I2C i2c(P0_27, P0_28);
+    i2c.frequency(200000);
+    persist.init(&i2c);
+
+    planner.init();
+}
 
 void init() {
     // Default pins to low status
@@ -169,7 +230,7 @@ void init() {
     ConfigStore::recover(ConfigStore::DEFAULT_PATH);
     ConfigTable::build(ConfigStore::source(ConfigStore::DEFAULT_PATH));
 
-    THEKERNEL->init();
+    board_init();
     serial_console.on_module_loaded();
 
     THECONVEYOR.init();
@@ -245,7 +306,7 @@ void init() {
     // Every module has copied its runtime settings, so the config structs can be freed.
     ConfigTable::release();
 
-    if(THEKERNEL->is_using_leds()) {
+    if(use_leds) {
         // set some leds to indicate status... led0 init done, led1 mainloop running, led2 idle loop running, led3 sdcard ok
         leds[0]= 1; // indicate we are done with init
         leds[3]= sdok?1:0; // 4th led indicates sdcard is available (TODO maye should indicate config was found)
@@ -254,7 +315,7 @@ void init() {
     // start the timers and interrupts
     THECONVEYOR.start(THEROBOT.get_number_registered_motors());
     
-    THEKERNEL->step_ticker.start();
+    step_ticker.start();
     machine_task.start();
 }
 
@@ -302,7 +363,7 @@ void vTaskMainLoop(void *pvParameters) {
     printk("Mainloop started\n");
 
     while (true) {
-        if(THEKERNEL->is_using_leds()) {
+        if(use_leds) {
             // flash led 2 to show we are alive
             leds[1]= (xTaskGetTickCount() & 0x1000) ? 1 : 0;
         }

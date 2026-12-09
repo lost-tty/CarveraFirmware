@@ -2,7 +2,6 @@
 #include "HostHooks.h"
 #include "MachineParams.h"
 
-#include "libs/Kernel.h"
 #include "libs/Persist.h"
 #include "libs/checksumm.h"
 #include "modules/communication/GcodeDispatch.h"
@@ -44,7 +43,7 @@ ExecProgress MachineExec::progress() const
         f.mark,
         machine_task.motion_mark(),
         THECONVEYOR.finished_mark(),
-        THEKERNEL->get_state(),
+        machine_task.get_state(),
         THEROBOT.get_number_registered_motors(),
         gcode_dispatch.ready(),
         machine_task.idle(),
@@ -103,7 +102,7 @@ void MachineExec::abort_jog()
 
 void MachineExec::set_job_flags(uint8_t flags)
 {
-    THEKERNEL->set_job_flags(flags);
+    machine_task.set_job_flags(flags);
 }
 
 static std::atomic<void (*)()> host_wake_fn{nullptr};

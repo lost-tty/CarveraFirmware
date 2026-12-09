@@ -10,7 +10,7 @@
 #include "checksumm.h"
 #include <cstring>
 #include <math.h>
-#include "libs/Kernel.h"
+#include "libs/StepTicker.h"
 #include "GcodeDispatch.h"
 #include "ConfigTable.h"
 #include "ATCConfig.h"
@@ -185,7 +185,7 @@ void ATCHandler::home_clamp()
     	THEROBOT.reset_position_from_current_actuator_position();
     }
 
-	float past_edge = (THEROBOT.motor_step(ATC_AXIS) - THEKERNEL->step_ticker.latch().steps[ATC_AXIS]) / steps_per_mm;
+	float past_edge = (THEROBOT.motor_step(ATC_AXIS) - step_ticker.latch().steps[ATC_AXIS]) / steps_per_mm;
 	delta[ATC_AXIS] = -atc_config.homing_retract_mm - past_edge;
 	if(!THEROBOT.delta_move_sync(delta, atc_config.homing_rate_mm_s, ATC_AXIS + 1)) return;
 

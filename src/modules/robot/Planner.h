@@ -44,6 +44,6 @@ private:
     float minimum_cruise_ratio;  // Setting
 };
 
-
+extern Planner planner;
 
 #endif

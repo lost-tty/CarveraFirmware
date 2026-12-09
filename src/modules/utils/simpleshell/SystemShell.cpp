@@ -1,5 +1,5 @@
 #include "SimpleShell.h"
-#include "libs/Kernel.h"
+#include "libs/StatusSummary.h"
 #include "libs/StreamOutput.h"
 #include "libs/Frame.h"
 #include "libs/utils.h"
@@ -193,9 +193,9 @@ static void diagnose_cmd(void *, const char *, string, StreamOutput *stream)
 static void reset_cmd(void *, const char *, string parameters, StreamOutput *stream)
 {
     if (parameters.find("-f") == string::npos) {
-        uint8_t state = THEKERNEL->get_state();
-        bool job_busy = THEKERNEL->job_running();
-        bool job_paused = THEKERNEL->job_playing() && !job_busy;
+        uint8_t state = machine_task.get_state();
+        bool job_busy = machine_task.job_running();
+        bool job_paused = machine_task.job_playing() && !job_busy;
         bool safe = (state == IDLE && !job_busy && !job_paused) || state == ALARM || state == SLEEP;
         if (!safe) {
             stream->printf("error:machine is %s, abort it first or reset -f\r\n",

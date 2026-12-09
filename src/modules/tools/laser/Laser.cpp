@@ -7,7 +7,7 @@
 
 #include "Laser.h"
 #include "Module.h"
-#include "Kernel.h"
+#include "libs/StepTicker.h"
 #include "GcodeDispatch.h"
 #include "SimpleShell.h"
 #include "nuts_bolts.h"
@@ -256,7 +256,7 @@ float Laser::current_speed_ratio(const Block *block) const
 {
     // figure out the ratio of its speed, from 0 to 1 based on where it is on the trapezoid,
     // this is based on the fraction it is of the requested rate (nominal rate)
-    float ratio = THEKERNEL->step_ticker.path_rate() / block->nominal_rate();
+    float ratio = step_ticker.path_rate() / block->nominal_rate();
 
     return ratio;
 
@@ -275,7 +275,7 @@ float Laser::current_speed_ratio(const Block *block) const
 // get laser power for the currently executing block, returns false if nothing running or a G0
 bool Laser::get_laser_power(float& power) const
 {
-    const Block *block = THEKERNEL->step_ticker.get_current_block();
+    const Block *block = step_ticker.get_current_block();
 
     // Note to avoid a race condition where the block is being cleared we check the is_ready flag which gets cleared first,
     // as this is an interrupt if that flag is not clear then it cannot be cleared while this is running and the block will still be valid (albeit it may have finished)

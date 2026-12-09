@@ -6,7 +6,7 @@
 */
 
 #include "Thermistor.h"
-#include "libs/Kernel.h"
+#include "libs/Adc.h"
 #include "libs/Pin.h"
 #include "SpindleTempConfig.h"
 #include "libs/Median.h"
@@ -48,7 +48,7 @@ void Thermistor::UpdateConfig()
     this->use_steinhart_hart= false;
 
     this->thermistor_pin.from_spec(spindle_temp_config.thermistor_pin);
-    THEKERNEL->adc.enable_pin(&thermistor_pin);
+    adc.enable_pin(&thermistor_pin);
 
     calc_jk();
 }
@@ -86,7 +86,7 @@ void Thermistor::get_raw()
     }
 
     int adc_value= new_thermistor_reading();
-    const uint32_t max_adc_value= THEKERNEL->adc.get_max_value();
+    const uint32_t max_adc_value= adc.get_max_value();
 
      // resistance of the thermistor in ohms
     float r = r2 / (((float)max_adc_value / adc_value) - 1.0F);
@@ -117,7 +117,7 @@ void Thermistor::get_raw()
 
 float Thermistor::adc_value_to_temperature(uint32_t adc_value)
 {
-    const uint32_t max_adc_value= THEKERNEL->adc.get_max_value();
+    const uint32_t max_adc_value= adc.get_max_value();
     if ((adc_value >= max_adc_value) || (adc_value == 0))
         return infinityf();
 
@@ -142,7 +142,7 @@ float Thermistor::adc_value_to_temperature(uint32_t adc_value)
 int Thermistor::new_thermistor_reading()
 {
     // filtering now done in ADC
-    return THEKERNEL->adc.read(&thermistor_pin);
+    return adc.read(&thermistor_pin);
 }
 
 bool Thermistor::set_optional(const sensor_options_t& options) {

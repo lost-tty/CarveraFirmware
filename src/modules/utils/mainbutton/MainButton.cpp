@@ -1,5 +1,5 @@
-#include "libs/Kernel.h"
 #include "MainButton.h"
+#include "libs/StatusSummary.h"
 #include "modules/robot/Conveyor.h"
 #include "checksumm.h"
 #include "libs/utils.h"
@@ -338,10 +338,10 @@ void MainButton::update_led(uint8_t state)
 
 static uint8_t button_machine_state()
 {
-    uint8_t s = THEKERNEL->get_state();
-    if(s == IDLE && THEKERNEL->job_running()) return RUN;
+    uint8_t s = machine_task.get_state();
+    if(s == IDLE && machine_task.job_running()) return RUN;
     if((s == IDLE || (s == RUN && THECONVEYOR.fenced().any))
-       && THEKERNEL->job_playing() && !THEKERNEL->job_running())
+       && machine_task.job_playing() && !machine_task.job_running())
         return SUSPEND;
     return s;
 }
@@ -354,7 +354,7 @@ void MainButton::handle_button()
     uint8_t state = button_machine_state();
 
     bool cover_open = cfg.stop_on_cover_open && !endstops.cover_closed();
-    if(cover_open && !machine_task.is_halted() && THEKERNEL->job_running()) {
+    if(cover_open && !machine_task.is_halted() && machine_task.job_running()) {
         if(!machine_task.is_feed_hold_enabled()) {
             machine_task.halt(COVER_OPEN, "cover open");
         } else {

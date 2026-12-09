@@ -6,12 +6,10 @@
 */
 
 #include "libs/Module.h"
-#include "libs/Kernel.h"
 #include "libs/nuts_bolts.h"
 #include <cmath>
 #include <string>
 #include "Block.h"
-#include "StepTicker.h"
 #include "libs/Profile.h"
 #include "Conveyor.h"
 #include "Gcode.h"
@@ -22,8 +20,6 @@
 
 using std::string;
 using std::min;
-
-#define STEP_TICKER_FREQUENCY THEKERNEL->step_ticker.get_frequency()
 
 uint8_t Block::n_actuators= 0;
 

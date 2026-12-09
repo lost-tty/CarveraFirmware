@@ -10,6 +10,7 @@ class StreamOutput;
 
 #include "Gcode.h"
 #include "ActuatorCoordinates.h"
+#include "libs/JobFlags.h"
 
 #include <atomic>
 #include <stdint.h>
@@ -120,6 +121,15 @@ public:
     bool unlock(StreamOutput *stream);
     void clear_halt();
 
+    // Execution-side view of job playback state, published by the host player.
+    void set_job_flags(uint8_t flags) { job_flags = flags; }
+    bool job_playing() const { return (job_flags & JOB_PLAYING) != 0; }
+    bool job_running() const { return (job_flags & JOB_RUNNING) != 0; }
+    bool job_takes_console() const { return job_flags_takes_console(job_flags); }
+    bool job_waits_for_blocks() const { return (job_flags & JOB_WAIT) != 0; }
+
+    uint8_t get_state() const;
+
 private:
     // every wait on this task goes through here, so there is one place that sleeps
     void tick();
@@ -192,6 +202,7 @@ private:
     std::atomic<bool> stopping{false};
     std::atomic<bool> feed_hold{false};
     std::atomic<bool> enable_feed_hold{true};
+    volatile uint8_t job_flags{JOB_CONSOLE};
     enum SpindleHold : uint8_t { SPINDLE_RUN, SPINDLE_WANT_PAUSE, SPINDLE_PAUSED };
     volatile SpindleHold spindle_hold{SPINDLE_RUN};
     volatile bool tracing{false};

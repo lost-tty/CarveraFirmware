@@ -1,5 +1,4 @@
 #include "Watchdog.h"
-#include "Kernel.h"
 
 #include <lpc17xx_wdt.h>
 
@@ -7,6 +6,7 @@
 
 #include "gpio.h"
 extern GPIO leds[];
+extern volatile bool use_leds;
 
 // TODO : comment this
 // Basically, when stuff stop answering, reset, or enter MRI mode, or something
@@ -63,7 +63,7 @@ void Watchdog::on_module_loaded()
 // TODO handle when MRI is disabled
 extern "C" void WDT_IRQHandler(void)
 {
-    if(THEKERNEL->is_using_leds()) {
+    if(use_leds) {
         // set led pattern to show we are in watchdog timeout
         leds[0]= 0;
         leds[1]= 1;

@@ -2,11 +2,11 @@
 #include "MachineTask.h"
 #include "BaseSolution.h"
 #include "Planner.h"
-#include "libs/Kernel.h"
 #include "libs/MachineExec.h"
 #include "libs/Profile.h"
 #include "libs/Persist.h"
 #include "libs/StepTicker.h"
+#include "libs/StatusSummary.h"
 #include "libs/StreamOutput.h"
 #include "libs/Frame.h"
 #include "libs/checksumm.h"
@@ -45,7 +45,7 @@ static bool get_switch_state(const char *sw)
 void Robot::print_state(StreamOutput *stream)
 {
     char path[20];
-    float tol = THEKERNEL->planner.path_tolerance();
+    float tol = planner.path_tolerance();
     if (tol > 0.0F)
         snprintf(path, sizeof(path), "G64 P%g", (double)from_millimeters(tol));
     else
@@ -298,16 +298,15 @@ static void prof_cmd(void *, const char *, string parameters, StreamOutput *stre
 {
     if (parameters.find("on") != string::npos || parameters.find("off") != string::npos) {
         bool on = parameters.find("off") == string::npos;
-        THEKERNEL->step_ticker.count(on);
+        step_ticker.count(on);
         stream->printf("step isr counting %s\n", on ? "on" : "off");
         return;
     }
     {
-        StepTicker &t = THEKERNEL->step_ticker;
         static uint32_t last_cycles = 0, last_ticks = 0, last_us = 0;
-        uint32_t cycles = t.isr_cycles - last_cycles, ticks = t.isr_ticks - last_ticks;
+        uint32_t cycles = step_ticker.isr_cycles - last_cycles, ticks = step_ticker.isr_ticks - last_ticks;
         uint32_t now = us_ticker_read(), span_us = now - last_us;
-        last_cycles = t.isr_cycles; last_ticks = t.isr_ticks; last_us = now;
+        last_cycles = step_ticker.isr_cycles; last_ticks = step_ticker.isr_ticks; last_us = now;
         if (ticks > 0 && span_us > 0) {
             uint32_t per_tick = cycles / ticks;
             uint32_t share_tenths = (uint32_t)(((uint64_t)cycles * 1000) / ((uint64_t)span_us * (SystemCoreClock / 1000000)));

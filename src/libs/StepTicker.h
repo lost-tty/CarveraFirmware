@@ -188,3 +188,5 @@ class StepTicker{
 
         uint8_t num_motors;
 };
+
+extern StepTicker step_ticker;

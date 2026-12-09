@@ -8,7 +8,8 @@
 #include "nuts_bolts.h"
 #include "Gcode.h"
 #include "Module.h"
-#include "Kernel.h"
+#include "libs/StepTicker.h"
+#include "Planner.h"
 #include "Watchdog.h"
 #include "Timer.h" // mbed.h lib
 #include "wait_api.h" // mbed.h lib
@@ -89,14 +90,13 @@ void Conveyor::cleanup()
 
 void Conveyor::resume_held()
 {
-    StepTicker &ticker= THEKERNEL->step_ticker;
-    if(ticker.motion() != StepTicker::HELD || queue.isr_tail_i == queue.head_i) return;
+    if(step_ticker.motion() != StepTicker::HELD || queue.isr_tail_i == queue.head_i) return;
 
-    ticker.steps().clear();
+    step_ticker.steps().clear();
     StepCompress::rewind();
     fed_i= queue.isr_tail_i;
     swept= false;
-    fed_from= ticker.held_path();
+    fed_from= step_ticker.held_path();
     fed_steps= 0;
     fed_started= false;
     entry2= 0.0F;
@@ -263,7 +263,7 @@ static void solve(const Block *b, float top2, float entry2, float &exit2, StepCo
             dp= c.dist(peak2);
         }
         // up and down leave the cruise ratio of the block to the plateau
-        float dp_most= 0.5F * (de + dx + (1.0F - THEKERNEL->planner.cruise_ratio()) * d);
+        float dp_most= 0.5F * (de + dx + (1.0F - planner.cruise_ratio()) * d);
         if(dp > dp_most) {
             dp= dp_most;
             peak2= c.speed2(dp);
@@ -381,7 +381,7 @@ bool Conveyor::span_of(unsigned int i, uint32_t from, float top2, float entry2, 
 // reverse pass, in squared speeds; it stops at the first old block whose limit is unchanged
 void Conveyor::sweep()
 {
-    float rest= THEKERNEL->planner.rest_speed();
+    float rest= planner.rest_speed();
     float next2= rest * rest;
     unsigned int end= end_i();
     if(end == fed_i)
@@ -439,8 +439,7 @@ void Conveyor::feed_stream()
 
 void Conveyor::feed_blocks(unsigned int end)
 {
-    StepTicker &ticker= THEKERNEL->step_ticker;
-    float rest= THEKERNEL->planner.rest_speed();
+    float rest= planner.rest_speed();
     float rest2= rest * rest;
 
     while(fed_i != end) {
@@ -479,13 +478,13 @@ void Conveyor::feed_blocks(unsigned int end)
 
         // enough queued to brake from the block's speed with margin: a late machine task then
         // costs a controlled stop at worst, never a stand at speed
-        float hz= ticker.rate();
+        float hz= step_ticker.rate();
         uint32_t margin= (uint32_t)(hz * feed_ahead(s));
-        if(!fed_started && ticker.steps().ticks_queued() >= margin) {
+        if(!fed_started && step_ticker.steps().ticks_queued() >= margin) {
             break;
         }
 
-        if(ticker.steps().full()) {
+        if(step_ticker.steps().full()) {
             break;
         }
 
@@ -493,7 +492,7 @@ void Conveyor::feed_blocks(unsigned int end)
             // the planner's acceleration is the mean; a brake decelerates at the profile's peak
             int32_t decel= (int32_t)(s.accel * StepCompress::k_peak_over_mean / s.ds);
             if(decel < 1) decel= 1;
-            if(!ticker.steps().push_mark(fed_i, decel)) {
+            if(!step_ticker.steps().push_mark(fed_i, decel)) {
                 break;
             }
             fed_started= true;
@@ -530,7 +529,7 @@ void Conveyor::feed_blocks(unsigned int end)
 
         if(fed_steps < up) {
             StepCompress::Target t= StepCompress::target(StepCompress::ACCEL, fed_steps, s, next);
-            fed_steps= StepCompress::ramp(ticker.steps(), t, s, 0, up, fed_steps);
+            fed_steps= StepCompress::ramp(step_ticker.steps(), t, s, 0, up, fed_steps);
             if(fed_steps < up) {
                 break;                   // the ring filled inside the ramp
             }
@@ -539,18 +538,18 @@ void Conveyor::feed_blocks(unsigned int end)
         if(fed_steps >= up && fed_steps < plateau_end) {
             uint32_t steps= plateau_end - fed_steps;
             // only as far ahead as the margin, so a new exit speed or override still takes effect
-            uint32_t queued= ticker.steps().ticks_queued();
+            uint32_t queued= step_ticker.steps().ticks_queued();
             if(queued >= margin) {
                 break;
             }
             float room= (float)(margin - queued) * s.v_flat / (hz * s.step(fed_steps));
             if(room < (float)steps) steps= (uint32_t)room + 1;
-            fed_steps+= StepCompress::plateau(ticker.steps(), s.v_flat, s, fed_steps, steps);
+            fed_steps+= StepCompress::plateau(step_ticker.steps(), s.v_flat, s, fed_steps, steps);
         }
 
         if(fed_steps >= plateau_end && fed_steps < total) {
             StepCompress::Target t= StepCompress::target(StepCompress::DECEL, fed_steps, s, next);
-            uint32_t into= StepCompress::ramp(ticker.steps(), t, s, plateau_end, s.down,
+            uint32_t into= StepCompress::ramp(step_ticker.steps(), t, s, plateau_end, s.down,
                                               fed_steps - plateau_end);
             fed_steps= plateau_end + into;
         }
@@ -581,21 +580,20 @@ void Conveyor::flush_smoothing()
        queue.is_full() || machine_task.is_feed_hold() || machine_task.interrupted())
         return;
 
-    StepTicker &ticker= THEKERNEL->step_ticker;
     bool now= false;
     if(queue.is_empty()) {
-        if(!machine_task.work_pending() && !THEKERNEL->job_playing()) {
+        if(!machine_task.work_pending() && !machine_task.job_playing()) {
             now= true;
         } else {
-            now= ticker.motion() == StepTicker::IDLE && ticker.steps().ticks_queued() == 0
+            now= step_ticker.motion() == StepTicker::IDLE && step_ticker.steps().ticks_queued() == 0
                  && us_ticker_read() - THEROBOT.smoothing_since() > k_pending_ms * 1000U;
         }
     } else if(fed_i == queue.head_i) {
         now= true;
     } else if(queue.next(fed_i) == queue.head_i) {
         if(!fed_started) {
-            uint32_t margin= (uint32_t)(ticker.rate() * (k_feed_ahead_ms / 1000.0F));
-            now= ticker.steps().ticks_queued() < margin;
+            uint32_t margin= (uint32_t)(step_ticker.rate() * (k_feed_ahead_ms / 1000.0F));
+            now= step_ticker.steps().ticks_queued() < margin;
         } else if(fed_steps >= fed.up + fed.flat) {
             now= true;
         } else {
@@ -764,8 +762,7 @@ void Conveyor::fence_at_mark(uint32_t mark)
 // false while braking: a held block is written again on resume, an idle one is not written yet
 bool Conveyor::fence_after_playing()
 {
-    StepTicker &ticker= THEKERNEL->step_ticker;
-    StepTicker::Motion m= ticker.motion();
+    StepTicker::Motion m= step_ticker.motion();
     bool unwritten= m == StepTicker::IDLE && fed_i == queue.isr_tail_i && !fed_started;
     if(m != StepTicker::HELD && !unwritten)
         return false;
@@ -944,7 +941,7 @@ void Conveyor::flush_queue()
 void Conveyor::drop_queue()
 {
     if(flush) {
-        THEKERNEL->step_ticker.steps().clear();
+        step_ticker.steps().clear();
         queue.isr_tail_i= queue.head_i;   // the feeder's own place is reset when the flush completes
     }
 }

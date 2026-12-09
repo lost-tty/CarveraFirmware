@@ -12,7 +12,6 @@ using namespace std;
 #include "RingBuffer.h"
 #include "Gcode.h"
 #include "Module.h"
-#include "Kernel.h"
 #include "Block.h"
 #include "Planner.h"
 #include "libs/Profile.h"
@@ -37,7 +36,7 @@ CONFIG_STRUCT(PlannerConfig, PLANNER_CONFIG);
 CONFIG_KEYS(planner_config_keys, PlannerConfig, PLANNER_CONFIG);
 static void planner_config_changed(const ConfigTable::Group *, const void *c)
 {
-    THEKERNEL->planner.config_load(c);
+    planner.config_load(c);
 }
 CONFIG_GROUPS(planner_config_groups,
     CFG_GROUP("", planner_config_keys, PlannerConfig, planner_config_changed));

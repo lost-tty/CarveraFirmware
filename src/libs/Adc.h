@@ -49,4 +49,6 @@ private:
     uint8_t filled[num_channels];   // read() has nothing to say until the first ones are in
 };
 
+extern Adc adc;
+
 #endif

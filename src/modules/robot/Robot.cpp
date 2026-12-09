@@ -10,7 +10,8 @@
 #include "task.h"
 #include "Persist.h"
 #include "SwitchPool.h"
-#include "libs/Kernel.h"
+#include "libs/StepTicker.h"
+#include "Planner.h"
 #include "us_ticker_api.h"
 #include "libs/Watchdog.h"
 
@@ -364,7 +365,7 @@ void Robot::set_torque(size_t axis, float knee, float end, float floor)
 uint8_t Robot::register_motor(StepperMotor *motor)
 {
     // register this motor with the step ticker
-    THEKERNEL->step_ticker.register_motor(motor);
+    step_ticker.register_motor(motor);
     if(n_motors >= k_max_actuators) {
         // this is a fatal error
         printk("FATAL: too many motors, increase k_max_actuators\n");
@@ -754,7 +755,7 @@ Robot::wcs_t Robot::wcs2mcs(const Robot::wcs_t& pos, uint8_t wcs) const
 // we will override the actuator max_rate if the combination of max_rate and steps/sec exceeds base_stepping_frequency
 void Robot::check_max_actuator_speeds()
 {
-    float base_freq = THEKERNEL->step_ticker.get_frequency();
+    float base_freq = step_ticker.get_frequency();
     for (size_t i = 0; i < n_motors; i++) {
         float step_freq = actuators[i]->get_max_rate() * actuators[i]->get_steps_per_mm();
         if (step_freq > base_freq) {
@@ -789,7 +790,7 @@ void Robot::report_settings()
                 }
                 printk("\n");
 
-                printk(";X- Junction Deviation, Z- Z junction deviation, S - Minimum Planner speed mm/sec:\nM205 X%1.5f Z%1.5f S%1.5f\n", THEKERNEL->planner.junction_deviation, isnan(THEKERNEL->planner.z_junction_deviation)?-1:THEKERNEL->planner.z_junction_deviation, THEKERNEL->planner.minimum_planner_speed);
+                printk(";X- Junction Deviation, Z- Z junction deviation, S - Minimum Planner speed mm/sec:\nM205 X%1.5f Z%1.5f S%1.5f\n", planner.junction_deviation, isnan(planner.z_junction_deviation)?-1:planner.z_junction_deviation, planner.minimum_planner_speed);
 
                 printk(";Max cartesian feedrates in mm/sec:\nM203 X%1.5f Y%1.5f Z%1.5f S%1.5f\n", this->max_speeds[X_AXIS], this->max_speeds[Y_AXIS], this->max_speeds[Z_AXIS], this->max_speed);
 
@@ -962,12 +963,12 @@ void Robot::on_gcode_received(Gcode *argument)
             }
             case 23: flush_smoothing(); keepout_on= false; break;
 
-            case 61: flush_smoothing(); THEKERNEL->planner.tolerance = 0.0F; break;
+            case 61: flush_smoothing(); planner.tolerance = 0.0F; break;
             case 64:
                 if(gcode->has_letter('P')) {
-                    THEKERNEL->planner.tolerance = to_millimeters(gcode->get_value('P'));
+                    planner.tolerance = to_millimeters(gcode->get_value('P'));
                 } else {
-                    THEKERNEL->planner.tolerance = THEKERNEL->planner.default_tolerance;
+                    planner.tolerance = planner.default_tolerance;
                 }
                 break;
 
@@ -1207,21 +1208,21 @@ void Robot::set_planner_limits(Gcode *gcode)
         // enforce minimum
         if (jd < 0.0F)
             jd = 0.0F;
-        THEKERNEL->planner.junction_deviation = jd;
+        planner.junction_deviation = jd;
     }
     if (gcode->has_letter('Z')) {
         float jd = gcode->get_value('Z');
         // enforce minimum, -1 disables it and uses regular junction deviation
         if (jd <= -1.0F)
             jd = NAN;
-        THEKERNEL->planner.z_junction_deviation = jd;
+        planner.z_junction_deviation = jd;
     }
     if (gcode->has_letter('S')) {
         float mps = gcode->get_value('S');
         // enforce minimum
         if (mps < 0.0F)
             mps = 0.0F;
-        THEKERNEL->planner.minimum_planner_speed = mps;
+        planner.minimum_planner_speed = mps;
     }
 }
 
@@ -2034,7 +2035,7 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
         for (size_t i = X_AXIS; i <= Z_AXIS; i++)
             share[i] = arc != nullptr ? arc->share[i] : travel[i] / distance;
     }
-    if(THEKERNEL->planner.append_block( actuator_pos, n_motors, feed, cap, distance,
+    if(planner.append_block( actuator_pos, n_motors, feed, cap, distance,
                                         auxilliary_move ? nullptr : unit_vec, acceleration,
                                         share, bend_accel, s_value, cutting,
                                         gcode != nullptr ? gcode->mark : mark_override, curve)) {
@@ -2096,10 +2097,10 @@ bool Robot::delta_move_watch(const float *delta, float rate_mm_s, uint8_t naxis,
 {
     if(!THECONVEYOR.wait_for_idle()) return false;   // the watch must not see a block queued before it
     w.arm();
-    THEKERNEL->step_ticker.set_watch(&w);
+    step_ticker.set_watch(&w);
     bool ok= delta_move(delta, rate_mm_s, naxis);
     if(ok) THECONVEYOR.wait_for_idle();
-    THEKERNEL->step_ticker.set_watch(nullptr);
+    step_ticker.set_watch(nullptr);
     return ok && !machine_task.interrupted();
 }
 
@@ -2113,7 +2114,7 @@ bool Robot::delta_move_sync(const float *delta, float rate_mm_s, uint8_t naxis)
 // refuse a target outside the soft limits of a homed axis
 bool Robot::within_soft_limits(const float transformed_target[], Gcode *gcode)
 {
-    if(!soft_endstop_enabled || THEKERNEL->step_ticker.watching()) return true;
+    if(!soft_endstop_enabled || step_ticker.watching()) return true;
     for (int i = 0; i <= Z_AXIS; ++i) {
         if(!is_homed(i)) continue;
         if(!(!isnan(soft_endstop_min[i]) && transformed_target[i] < soft_endstop_min[i]) &&
@@ -2133,7 +2134,7 @@ bool Robot::within_soft_limits(const float transformed_target[], Gcode *gcode)
 // Returns the 0-based index of the first keepout zone hit (inflated by pad), or -1 if clear.
 int Robot::keepout_hit(const float from[], const float to[], float pad) const
 {
-    if(!keepout_on || !is_homed_all_axes() || THEKERNEL->step_ticker.watching()) return -1;
+    if(!keepout_on || !is_homed_all_axes() || step_ticker.watching()) return -1;
 
     // the position is the spindle nose, so the zones shift with how far the tool reaches past it
     float tz= persist.tool_z();
@@ -2176,7 +2177,7 @@ bool Robot::clear_of_keepout(const float from[], const float to[], Gcode *gcode)
 
 bool Robot::smoothable(const float target[], bool cutting, const Gcode *gcode) const
 {
-    if(!cutting || this->inverse_time_mode || compensationTransform != nullptr || THEKERNEL->planner.tolerance <= 0.0F)
+    if(!cutting || this->inverse_time_mode || compensationTransform != nullptr || planner.tolerance <= 0.0F)
         return false;
     if(gcode != nullptr && (gcode->mcs || gcode->no_smooth))
         return false;
@@ -2184,7 +2185,7 @@ bool Robot::smoothable(const float target[], bool cutting, const Gcode *gcode) c
         if(fabsf(target[i] - machine_position[i]) >= 1e-5F)
             return false;
     }
-    if(keepout_hit(machine_position, target, THEKERNEL->planner.tolerance) >= 0)
+    if(keepout_hit(machine_position, target, planner.tolerance) >= 0)
         return false;
     return true;
 }
@@ -2291,7 +2292,7 @@ bool Robot::append_line(Gcode *gcode, const float target[], float rate_mm_s, boo
 
     if(smoothable(target, cutting, gcode)) {
         SmoothSink sink{this};
-        smoother.offer(machine_position, target, rate_mm_s, THEKERNEL->planner.tolerance,
+        smoother.offer(machine_position, target, rate_mm_s, planner.tolerance,
                        gcode != nullptr ? gcode->mark : 0, us_ticker_read(), sink);
         return true;
     }
