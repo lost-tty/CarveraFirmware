@@ -2,8 +2,7 @@
 
 #include "ConsoleServer.h"
 #include "Player.h"
-#include "ATCHandler.h"
-#include "Robot.h"
+#include "libs/MachineExec.h"
 #include "libs/StatusSummary.h"
 #include "libs/Frame.h"
 #include "task.h"
@@ -95,11 +94,11 @@ void ConsoleWatch::service()
     push(Frame::STATUS, status, s, n, now);
 
     text.len = 0;
-    THEROBOT.print_state(&text);
+    machine_exec.print_modal_state(&text);
     push(Frame::MODAL, modal, text.buf, text.len, now);
 
     text.len = 0;
-    atc_handler.print_state(&text);
+    machine_exec.print_atc_state(&text);
     push(Frame::ATC, atc, text.buf, text.len, now);
 }
 

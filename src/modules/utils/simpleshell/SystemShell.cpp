@@ -1,11 +1,10 @@
 #include "SimpleShell.h"
+#include "libs/MachineExec.h"
 #include "libs/StatusSummary.h"
 #include "libs/StreamOutput.h"
 #include "libs/Frame.h"
 #include "libs/utils.h"
-#include "modules/robot/MachineTask.h"
-#include "modules/robot/Robot.h"
-#include "modules/robot/Block.h"
+#include "modules/utils/player/Player.h"
 #include "mri.h"
 #include "mbed.h"
 #include "FreeRTOS.h"
@@ -103,7 +102,6 @@ static void mem_cmd(void *, const char *, string parameters, StreamOutput *strea
         stream->printf("Successful Frees: %lu\r\n", (unsigned long)heapStats.xNumberOfSuccessfulFrees);
     }
 
-    stream->printf("Block size: %u bytes\n", (unsigned)sizeof(Block));
     UBaseType_t count = uxTaskGetNumberOfTasks();
     TaskStatus_t *tasks = (TaskStatus_t *)pvPortMalloc(count * sizeof(TaskStatus_t));
     if (tasks == NULL)
@@ -193,18 +191,16 @@ static void diagnose_cmd(void *, const char *, string, StreamOutput *stream)
 static void reset_cmd(void *, const char *, string parameters, StreamOutput *stream)
 {
     if (parameters.find("-f") == string::npos) {
-        uint8_t state = machine_task.get_state();
-        bool job_busy = machine_task.job_running();
-        bool job_paused = machine_task.job_playing() && !job_busy;
-        bool safe = (state == IDLE && !job_busy && !job_paused) || state == ALARM || state == SLEEP;
+        uint8_t state = status_merge_state(machine_exec.progress().state, player.host_state());
+        bool safe = state == IDLE || state == ALARM || state == SLEEP;
         if (!safe) {
             stream->printf("error:machine is %s, abort it first or reset -f\r\n",
-                           state == HOLD || job_paused ? "paused" : "busy");
+                           state == HOLD || state == SUSPEND ? "paused" : "busy");
             return;
         }
     }
     stream->printf("Rebooting machine...\r\n");
-    machine_task.halt(MANUAL, "reset");
+    machine_exec.halt(MachineExec::HALT_MANUAL, "reset");
     system_reset(false);
 }
 
@@ -220,36 +216,6 @@ static void break_cmd(void *, const char *, string, StreamOutput *stream)
     __debugbreak();
 }
 
-static void test_cmd(void *, const char *, string parameters, StreamOutput *stream)
-{
-    string what = shift_parameter(parameters);
-
-    if (what == "raw") {
-        string axis = shift_parameter(parameters);
-        string stepstr = shift_parameter(parameters);
-        string stepspersec = shift_parameter(parameters);
-        if (axis.empty() || stepstr.empty() || stepspersec.empty()) {
-            stream->printf("error: Need axis steps steps/sec\n");
-            return;
-        }
-
-        char ax = toupper(axis[0]);
-        uint8_t a = ax >= 'X' ? ax - 'X' : ax - 'A' + 3;
-        int steps = strtol(stepstr.c_str(), NULL, 10);
-        bool dir = steps >= 0;
-        steps = std::abs(steps);
-
-        std::string err;
-        if (!THEROBOT.step_motor(a, dir, steps, strtol(stepspersec.c_str(), NULL, 10), err)) {
-            stream->printf("error: %s\n", err.c_str());
-        }
-    } else {
-        stream->printf("usage: test raw axis steps steps/sec\n");
-        stream->printf(" jog, square and circle are macros:"
-                       " o<test_square> call [size] [feed] [times]\n");
-    }
-}
-
 void register_system_shell()
 {
     static const SimpleShell::Command k_cmds[] = {
@@ -260,7 +226,6 @@ void register_system_shell()
         { "task",     task_cmd,     "task - display task information",                    SimpleShell::QUERY  },
         { "diagnose", diagnose_cmd, "diagnose - run system diagnostics",                  SimpleShell::QUERY  },
         { "time",     time_cmd,     "time - display current time",                        SimpleShell::ACTION },
-        { "test",     test_cmd,     "test - run system tests",                            SimpleShell::ACTION },
         { nullptr, nullptr, nullptr, SimpleShell::ACTION },
     };
     SimpleShell::add_commands(shell_table, k_cmds, nullptr);

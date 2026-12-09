@@ -9,7 +9,6 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "Endstops.h"
-#include "SimpleShell.h"
 
 #include "libs/StepTicker.h"
 #include "Robot.h"

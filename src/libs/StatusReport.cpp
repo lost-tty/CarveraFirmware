@@ -1,8 +1,6 @@
 #include "libs/MachineExec.h"
 #include "libs/StatusSummary.h"
 #include "libs/checksumm.h"
-#include "libs/StreamOutput.h"
-#include "modules/utils/player/Player.h"
 #include "modules/robot/MachineTask.h"
 #include "modules/robot/Conveyor.h"
 #include "modules/robot/Robot.h"
@@ -28,10 +26,7 @@
 
 namespace {
 
-constexpr size_t k_report_size = 384;
-char report[k_report_size];
-
-// Appends to a bounded report buffer; a field that no longer fits is cut, the end always fits
+// Appends to a bounded report buffer; a field that no longer fits is cut
 struct Report {
     char *buf;
     size_t cap;
@@ -50,18 +45,6 @@ struct Report {
         if (w > 0)
             n += (size_t)w < room ? (size_t)w : room - 1;
     }
-
-    const char *end(const char *close, size_t &len)
-    {
-        while (*close)
-            buf[n++] = *close++;
-        buf[n] = '\0';
-        len = n;
-        return buf;
-    }
-
-    // the closing pair and the terminator
-    static const size_t k_end = 3;
 };
 
 // rotary axes have no WCS offset, so MPos and WPos carry the same values for them
@@ -181,22 +164,9 @@ size_t MachineExec::status_fields(char *buf, size_t cap) const
     return r.n;
 }
 
-const char *status_query_string(size_t &len)
+size_t MachineExec::diagnose_fields(char *buf, size_t cap) const
 {
-    uint8_t state = status_merge_state(machine_task.get_state(), player.host_state());
-    Report r(report, k_report_size - Report::k_end);
-    r.put("<%s", state_name(state));
-    r.n += machine_exec.status_fields(r.buf + r.n, r.cap - r.n);
-    r.n += player.status_fields(r.buf + r.n, r.cap - r.n);
-    return r.end(">\n", len);
-}
-
-// return a Diagnose string
-static const char *status_diagnose_string(size_t &len)
-{
-    Report r(report, k_report_size - Report::k_end);
-
-    r.put("{");
+    Report r(buf, cap);
 
     // spindle & laser
     struct spindle_status ss;
@@ -234,19 +204,5 @@ static const char *status_diagnose_string(size_t &len)
 
     r.put("|I:%d", (int)mainbutton.e_stop_state());
 
-    return r.end("}\n", len);
-}
-
-void status_send_query(StreamOutput *to, uint8_t type)
-{
-    size_t n;
-    const char *s = status_query_string(n);
-    to->send(type, s, n);
-}
-
-void status_send_diagnose(StreamOutput *to, uint8_t type)
-{
-    size_t n;
-    const char *s = status_diagnose_string(n);
-    to->send(type, s, n);
+    return r.n;
 }

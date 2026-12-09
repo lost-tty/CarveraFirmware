@@ -376,14 +376,6 @@ uint8_t Robot::register_motor(StepperMotor *motor)
     return n_motors++;
 }
 
-bool Robot::jog(const float delta[], float scale)
-{
-    for (uint8_t i = 0; i < n_motors; ++i) {
-        if(delta[i] != 0) return machine_task.post_jog(delta, n_motors, scale);
-    }
-    return false;
-}
-
 float Robot::jog_rate(const float delta[], uint8_t naxis, float scale) const
 {
     float rate_mm_s= NAN;

@@ -371,3 +371,13 @@ bool MachineExec::read_named_param_at(unsigned index, char *name, size_t name_ca
     }
     return false;
 }
+
+void MachineExec::print_modal_state(StreamOutput *stream) const
+{
+    THEROBOT.print_state(stream);
+}
+
+void MachineExec::print_atc_state(StreamOutput *stream) const
+{
+    atc_handler.print_state(stream);
+}

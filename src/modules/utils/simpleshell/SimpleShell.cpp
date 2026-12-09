@@ -49,6 +49,65 @@ static void model_cmd(void *, const char *, string, StreamOutput *stream)
     stream->printf("model = %s, %d, %d, %d\n", "C1", 1, 4, 0);
 }
 
+static void jog_cmd(void *, const char *, string parameters, StreamOutput *stream)
+{
+    uint8_t n_motors = machine_exec.progress().axes;
+    if (n_motors == 0) {
+        stream->printf("error:jog refused\n");
+        return;
+    }
+
+    enum { STEP, HELD, STOP } want = STEP;
+    float scale = 1.0F;
+    float delta[6] = {};
+
+    if (parameters.empty()) {
+        stream->printf("usage: $J [-c] X0.01 [F0.5] - axis can be XYZABC, optional speed is a "
+                       "scale of max_rate. -c runs until -s stops it or it reaches a limit\n");
+        return;
+    }
+
+    bool any_delta = false;
+    while (!parameters.empty()) {
+        string p = shift_parameter(parameters);
+        if (p.empty()) continue;
+
+        if (p == "-c" || p == "-s") {
+            if (want != STEP) { stream->printf("error:-c and -s are opposites\n"); return; }
+            want = p == "-c" ? HELD : STOP;
+            continue;
+        }
+
+        char ax = toupper(p[0]);
+        if (ax == 'F') {
+            scale = strtof(p.substr(1).c_str(), nullptr);
+            continue;
+        }
+
+        if (!((ax >= 'X' && ax <= 'Z') || (ax >= 'A' && ax <= 'C'))) {
+            stream->printf("error:bad axis %c\n", ax);
+            return;
+        }
+
+        uint8_t a = ax >= 'X' ? ax - 'X' : ax - 'A' + 3;
+        if (a >= n_motors || a >= 6) {
+            stream->printf("error:axis out of range %c\n", ax);
+            return;
+        }
+
+        delta[a] = strtof(p.substr(1).c_str(), nullptr);
+        if (delta[a] != 0.0F) any_delta = true;
+    }
+
+    bool ok = true;
+    switch (want) {
+        case STOP: machine_exec.abort_jog(); break;
+        case HELD: ok = machine_exec.submit_jog(delta, n_motors, scale, true, 300); break;
+        case STEP: ok = any_delta && machine_exec.submit_jog(delta, n_motors, scale); break;
+    }
+    if (!ok) stream->printf("error:jog refused\n");
+}
+
 extern void register_file_shell();
 extern void register_system_shell();
 extern void register_config_shell();
@@ -62,6 +121,7 @@ void SimpleShell::on_module_loaded()
         { "ftype",   ftype_cmd,   "ftype file - display file type",     QUERY },
         { "version", version_cmd, "version - display firmware version", QUERY },
         { "model",   model_cmd,   "model - display machine model",      QUERY },
+        { "$J",      jog_cmd,     nullptr,                              SHELL },
         { nullptr, nullptr, nullptr, ACTION },
     };
     add_commands(core_table, k_cmds, nullptr);

@@ -7,7 +7,6 @@
 
 #include "libs/StreamOutputPool.h"
 #include "libs/utils.h"
-#include "SimpleShell.h"
 #include "system_LPC17xx.h"
 #include "LPC17xx.h"
 #include "utils.h"
