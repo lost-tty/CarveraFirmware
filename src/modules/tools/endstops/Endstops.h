@@ -46,7 +46,8 @@ class Endstops : public Module{
 
         void on_module_loaded();
         void on_gcode_received(Gcode *argument);
-        void configure();
+        void configure(int group, const void *cfg);
+        float gamma_max() const { return gamma_max_pos; }
 
     private:
         bool load_old_config();
@@ -67,6 +68,7 @@ class Endstops : public Module{
         float g28_position[3]{0}; // save G28 (in grbl mode)
         uint32_t  limit_clear_ms{0};
         float hysteresis_mm{0};
+        float gamma_max_pos{200.0F};
         bool home_z_first{true};
         static const uint32_t LIMIT_RELEASE_MS = 100;
         axis_bitmap_t axis_to_home;

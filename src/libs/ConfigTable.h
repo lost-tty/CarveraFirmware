@@ -66,12 +66,21 @@ public:
 
     static const size_t MAX_BLOCK = 160;        // Largest group struct, in bytes.
 
-    // Opens a session reading path. Calls nest, so a build/release pair may run while the
-    // boot session is up.
-    static bool build(const char *path);
-    static void release();
+    // Abstract per-group config provider (SD file on single-MCU, host link on two-MCU).
+    struct Source {
+        using ReadGroupFn = bool (*)(const Group *owner, void *out, void *ctx);
+        ReadGroupFn read_group;
+        void *ctx;
+        constexpr Source(ReadGroupFn fn = nullptr, void *c = nullptr) : read_group(fn), ctx(c) {}
+    };
 
-    // The group's struct, built from the defaults and the file. False: out is not its size.
+    // Opens a session reading from src. Calls nest, so a build/release pair may run while the
+    // boot session is up.
+    static bool build(Source src);
+    static void release();
+    static void set_source(Source src);
+
+    // The group's struct, built from the defaults and the source. False: out is not its size.
     static bool read(const Group *group, void *out, size_t size);
     template<class T> static T config(const Group *group) {
         T out;
@@ -82,16 +91,19 @@ public:
     // outside a session.
     static const void *block(const Group *group);
 
-    // Writes the key's line into path and notifies the owning module. Any key may be stored.
-    static bool set(const char *path, const char *name, const char *value);
+    // Feeds one key/value into `out` (used by ConfigSource impls).
+    static void apply_kv(const Group *owner, void *out, const char *key, const char *value);
 
-    // Removes the key's lines from path and notifies the owning module.
-    static bool unset(const char *path, const char *name);
+    // Rebuilds `group` in room[] from defaults + `src` and invokes group->changed if set.
+    static bool apply(const Group *group, Source src);
+
+    // Rebuilds the group owning `name` from the active source and notifies its module.
+    static void notify(const char *name);
 
     // Returns false if no registered group has the key.
     static bool find(const char *name, const Group **group, const Key **key);
 
-    // The value in effect (config.txt or default), spelled as in config.txt. Returns false
+    // The value in effect (source or default), spelled as in config.txt. Returns false
     // if no group has the key.
     static bool get(const char *name, char *buf, size_t bufsize);
 
@@ -102,22 +114,15 @@ public:
     using EachFn = void (*)(const char *name, const Group *group, const Key *key, void *user);
     static void for_each(EachFn fn, void *user, const char *prefix = "");
 
-    // Sets setting's line to "setting value", keeping a trailing comment and dropping later
-    // duplicates. A missing key is appended. Returns false on I/O failure.
-    static bool rewrite(const char *path, const char *setting, const char *value);
-
-    // Removes every line of setting from path. Returns false on I/O failure.
-    static bool remove_key(const char *path, const char *setting);
-
 private:
     static const Group *owner_of(const Group *group);
-    static bool fill(const Group *owner, void *out);
+    static bool fill(const Group *owner, void *out, Source src);
     static bool in_block(const Group *group);
-    static void parse_line(char *line, const Group *owner, void *out);
     static void set_field(void *base, const Key *key, const char *text);
     static void set_value(void *base, const Key *key, Value v);
-    static void notify(const char *name);
 };
+
+using ConfigSource = ConfigTable::Source;
 
 template<> struct ConfigTable::ValueOf<float> {
     static constexpr Value make(float v) { return Value(v); }

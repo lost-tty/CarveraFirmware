@@ -2,6 +2,7 @@
 #include "PlayerTask.h"
 #include "WifiProvider.h"
 #include "ConfigTable.h"
+#include "ConfigStore.h"
 #include "libs/Kernel.h"
 #include "libs/Logging.h"
 #include "libs/Frame.h"
@@ -1070,7 +1071,7 @@ void WebServer::on_body(WebPeer* p)
     p->line[p->line_len] = 0;
     if (strncmp(p->path, "/config/", 8) == 0) {
         // the value as the body, written to the card and to the owning module
-        if (p->line_len == 0 || !ConfigTable::set(SimpleShell::CONFIG_PATH, p->path + 8, p->line))
+        if (p->line_len == 0 || !ConfigStore::set(SimpleShell::CONFIG_PATH, p->path + 8, p->line))
             fail(p, 400);
         else
             head(p, 200, "text/plain", 0, nullptr);
@@ -1185,7 +1186,7 @@ void WebServer::dispatch_config(WebPeer* p)
             break;
 
         case WebPeer::DELETE_:
-            if (!ConfigTable::unset(SimpleShell::CONFIG_PATH, key))
+            if (!ConfigStore::unset(SimpleShell::CONFIG_PATH, key))
                 fail(p, 400);
             else
                 head(p, 200, "text/plain", 0, nullptr);

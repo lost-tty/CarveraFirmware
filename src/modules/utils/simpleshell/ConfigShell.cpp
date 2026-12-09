@@ -1,5 +1,6 @@
 #include "SimpleShell.h"
 #include "ConfigTable.h"
+#include "ConfigStore.h"
 #include "libs/StreamOutput.h"
 #include "libs/utils.h"
 
@@ -12,64 +13,18 @@ using std::string;
 static SimpleShell::RegisteredTable shell_table;
 
 static const char *const config_path = SimpleShell::CONFIG_PATH;
-
-// Skips the rest of a line longer than the read buffer, so its tail is not read as a line.
-static void skip_long_line(FILE *fp, const char *line)
-{
-    size_t n = strlen(line);
-    if (n == 0 || line[n - 1] == '\n') return;
-    int c;
-    while ((c = fgetc(fp)) != '\n' && c != EOF) { }
-}
-
-// Calls fn(key, value) for each key line of path, tokenized as the loader does.
-// Returns false if path could not be opened.
-template<class Fn> static bool each_file_line(const char *path, Fn fn)
-{
-    FILE *fp = fopen(path, "r");
-    if (fp == nullptr) return false;
-    char line[132];
-    while (fgets(line, sizeof(line), fp) != nullptr) {
-        skip_long_line(fp, line);
-        size_t bk = strspn(line, " \t");
-        if (line[bk] == '#' || line[bk] == '\0') continue;
-        size_t ek = bk + strcspn(line + bk, " \t\r\n");
-        size_t bv = ek + strspn(line + ek, " \t");
-        size_t ev = bv + strcspn(line + bv, " \t\r\n#");
-        if (ek == bk || ev == bv) continue;
-        line[ek] = '\0';
-        line[ev] = '\0';
-        fn(line + bk, line + bv);
-    }
-    fclose(fp);
-    return true;
-}
-
-// Reads key's value from path, tokenized as the loader does. The last line wins.
-static bool file_value(const char *path, const string &key, string &value)
-{
-    bool found = false;
-    each_file_line(path, [&](const char *k, const char *v) {
-        if (key == k) {
-            value = v;
-            found = true;
-        }
-    });
-    return found;
-}
+static const char *const default_config_path = "/sd/config.default";
 
 // MakeraStudio's config-get and config-set. MakeraStudio parses these replies verbatim.
 static void config_get_cmd(void *, const char *, string parameters, StreamOutput *stream)
 {
     string source = shift_parameter(parameters);
     string setting = shift_parameter(parameters);
+    char buf[64];
     if (setting.empty()) {
-        char buf[64];
-        string value;
-        if (ConfigTable::get(source.c_str(), buf, sizeof(buf))) {
+        if (ConfigTable::get(source.c_str(), buf, sizeof(buf))
+            || ConfigStore::get_raw(config_path, source.c_str(), buf, sizeof(buf))) {
             stream->printf("cached: %s is set to %s\r\n", source.c_str(), buf);
-        } else if (file_value(config_path, source, value)) {
-            stream->printf("cached: %s is set to %s\r\n", source.c_str(), value.c_str());
         } else {
             stream->printf("cached: %s is not in config\r\n", source.c_str());
         }
@@ -79,9 +34,8 @@ static void config_get_cmd(void *, const char *, string parameters, StreamOutput
         stream->printf("%s source does not exist\r\n", source.c_str());
         return;
     }
-    string value;
-    if (file_value(config_path, setting, value)) {
-        stream->printf("sd: %s is set to %s\r\n", setting.c_str(), value.c_str());
+    if (ConfigStore::get_raw(config_path, setting.c_str(), buf, sizeof(buf))) {
+        stream->printf("sd: %s is set to %s\r\n", setting.c_str(), buf);
     } else {
         stream->printf("sd: %s is not in config\r\n", setting.c_str());
     }
@@ -102,7 +56,7 @@ static void config_set_cmd(void *, const char *, string parameters, StreamOutput
         stream->printf("%s source does not exist\r\n", source.c_str());
         return;
     }
-    if (!ConfigTable::set(config_path, setting.c_str(), value.c_str())) {
+    if (!ConfigStore::set(config_path, setting.c_str(), value.c_str())) {
         stream->printf("sd: %s could not be written\r\n", setting.c_str());
         return;
     }
@@ -131,17 +85,17 @@ static void list_key(const char *name, const ConfigTable::Group *g, const Config
 
 static void config_get(const string &key, StreamOutput *stream)
 {
-    string value;
+    char buf[64];
     const ConfigTable::Group *g; const ConfigTable::Key *k;
     if (ConfigTable::find(key.c_str(), &g, &k)) {
-        if (!ConfigTable::build(config_path)) {
+        if (!ConfigTable::build(ConfigStore::source(config_path))) {
             stream->printf("error:out of memory\n");
             return;
         }
         print_key(stream, key.c_str(), g, k);
         ConfigTable::release();
-    } else if (file_value(config_path, key, value)) {
-        stream->printf("%s = %s\n", key.c_str(), value.c_str());
+    } else if (ConfigStore::get_raw(config_path, key.c_str(), buf, sizeof(buf))) {
+        stream->printf("%s = %s\n", key.c_str(), buf);
     } else {
         stream->printf("%s is not in config\n", key.c_str());
     }
@@ -149,7 +103,7 @@ static void config_get(const string &key, StreamOutput *stream)
 
 static void config_set(const string &key, const string &value, StreamOutput *stream)
 {
-    if (!ConfigTable::set(config_path, key.c_str(), value.c_str())) {
+    if (!ConfigStore::set(config_path, key.c_str(), value.c_str())) {
         stream->printf("%s could not be written\n", key.c_str());
         return;
     }
@@ -158,9 +112,9 @@ static void config_set(const string &key, const string &value, StreamOutput *str
 
 static void config_reset(const string &key, StreamOutput *stream)
 {
-    string value;
-    bool in_file = file_value(config_path, key, value);
-    if (in_file && !ConfigTable::unset(config_path, key.c_str())) {
+    char buf[64];
+    bool in_file = ConfigStore::get_raw(config_path, key.c_str(), buf, sizeof(buf));
+    if (in_file && !ConfigStore::unset(config_path, key.c_str())) {
         stream->printf("%s could not be removed\n", key.c_str());
         return;
     }
@@ -197,18 +151,21 @@ static void config_cmd(void *, const char *, string parameters, StreamOutput *st
                        "config reset <key>\r\n");
         return;
     }
-    if (!ConfigTable::build(config_path)) {
+    if (!ConfigTable::build(ConfigStore::source(config_path))) {
         stream->printf("error:out of memory\n");
         return;
     }
     ConfigTable::for_each(list_key, stream, key.c_str());
     ConfigTable::release();
-    each_file_line(config_path, [&](const char *name, const char *val) {
-        if (strncmp(name, key.c_str(), key.size()) != 0) return;
+    struct UnknownCtx { StreamOutput *stream; const char *prefix; size_t plen; }
+        uctx{stream, key.c_str(), key.size()};
+    ConfigStore::for_each_line(config_path, [](const char *name, const char *val, void *u) {
+        UnknownCtx *c = static_cast<UnknownCtx *>(u);
+        if (strncmp(name, c->prefix, c->plen) != 0) return;
         const ConfigTable::Group *g; const ConfigTable::Key *k;
         if (ConfigTable::find(name, &g, &k)) return;
-        stream->printf("%s = %s\n", name, val);
-    });
+        c->stream->printf("%s = %s\n", name, val);
+    }, &uctx);
 }
 
 // output all configs
@@ -221,9 +178,9 @@ static void config_get_all_cmd(void *, const char *, string parameters, StreamOu
             filename = s;
     }
 
-    if (!each_file_line(filename.c_str(), [&](const char *key, const char *value) {
-            stream->printf("%s=%s\n", key, value);
-        })) {
+    if (!ConfigStore::for_each_line(filename.c_str(), [](const char *key, const char *val, void *u) {
+            static_cast<StreamOutput *>(u)->printf("%s=%s\n", key, val);
+        }, stream)) {
         stream->printf("Config file not found: %s\r\n", filename.c_str());
     }
 }
@@ -250,8 +207,6 @@ static bool copy_file(const char *from, const char *to, StreamOutput *stream,
     fclose(src);
     return true;
 }
-
-static const char *const default_config_path = "/sd/config.default";
 
 // restore config from default
 static void config_restore_cmd(void *, const char *, string, StreamOutput *stream)

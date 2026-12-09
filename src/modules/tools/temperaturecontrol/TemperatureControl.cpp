@@ -29,20 +29,23 @@ TemperatureControl::~TemperatureControl()
 uint16_t TemperatureControl::get_report_mcode() const { return cfg.report_mcode; }
 
 // The sensor is set up once in load_config(); only these settings change at runtime.
-void TemperatureControl::configure()
+void TemperatureControl::configure(int group, const void *c)
 {
-    const SpindleTempConfigT &t = spindle_temp_cfg();
-    const TempSwitchConfigT &s = temp_switch_cfg();
-    cfg.min_temp = (int16_t)t.min_temp;
-    cfg.max_temp = (int16_t)t.max_temp;
-    strncpy(cfg.designator, t.designator, sizeof(cfg.designator));
-    cfg.threshold_temp = (int16_t)s.threshold_temp;
-    cfg.power_init = (uint8_t)s.cooldown_power_init;
-    cfg.power_step = (uint8_t)s.cooldown_power_step;
-    cfg.power_laser = (uint8_t)s.cooldown_power_laser;
-    cfg.cooldown_delay = (uint16_t)s.cooldown_delay;
-    uint8_t fan= s.fan_switch;
-    fan_switch_cs= fan == ConfigTable::ENUM_INVALID ? 0 : get_checksum(switch_names[fan]);
+    if (group == 0) {
+        const SpindleTempConfigT &t = *static_cast<const SpindleTempConfigT *>(c);
+        cfg.min_temp = (int16_t)t.min_temp;
+        cfg.max_temp = (int16_t)t.max_temp;
+        strncpy(cfg.designator, t.designator, sizeof(cfg.designator));
+    } else if (group == 1) {
+        const TempSwitchConfigT &s = *static_cast<const TempSwitchConfigT *>(c);
+        cfg.threshold_temp = (int16_t)s.threshold_temp;
+        cfg.power_init = (uint8_t)s.cooldown_power_init;
+        cfg.power_step = (uint8_t)s.cooldown_power_step;
+        cfg.power_laser = (uint8_t)s.cooldown_power_laser;
+        cfg.cooldown_delay = (uint16_t)s.cooldown_delay;
+        uint8_t fan= s.fan_switch;
+        fan_switch_cs= fan == ConfigTable::ENUM_INVALID ? 0 : get_checksum(switch_names[fan]);
+    }
 }
 
 void TemperatureControl::on_module_loaded()
@@ -63,8 +66,11 @@ void TemperatureControl::load_config()
     sensor->UpdateConfig();
 
     // The pool registers the report M-code once, so it is read only at boot.
-    cfg.report_mcode = spindle_temp_cfg().get_m_code;
-    configure();
+    const SpindleTempConfigT t = spindle_temp_cfg();
+    cfg.report_mcode = t.get_m_code;
+    configure(0, &t);
+    const TempSwitchConfigT s = temp_switch_cfg();
+    configure(1, &s);
     cooling_since= cfg.cooldown_delay + 1;   // starts off
 
     has_reading= false;

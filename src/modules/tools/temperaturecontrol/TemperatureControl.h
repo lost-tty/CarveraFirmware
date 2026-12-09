@@ -35,7 +35,7 @@ class TemperatureControl : public Module {
         void report_temperature(Gcode *);
         void sensor_settings_gcode(Gcode *);
 
-        void configure();
+        void configure(int group, const void *cfg);
         float get_temperature();
         void dump_history(StreamOutput *stream) const;
 

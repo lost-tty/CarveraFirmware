@@ -43,9 +43,10 @@ static const ConfigTable::Override beta_ov[] = { AXIS("1.1^", "1.4^", 380.0f, 15
 static const ConfigTable::Override gamma_ov[] = { AXIS("nc", "1.8^", 150.0f, 10.0f, "3.25!^") };
 #undef AXIS
 
-static void endstops_config_changed(const ConfigTable::Group *, const void *)
+extern const ConfigTable::Group endstops_config_groups[];
+static void endstops_config_changed(const ConfigTable::Group *g, const void *cfg)
 {
-    endstops.configure();
+    endstops.configure((int)(g - endstops_config_groups), cfg);
 }
 CONFIG_GROUPS(endstops_config_groups,
     CFG_GROUP_OV("alpha_", endstop_axis_config_keys, EndstopAxisConfigT, alpha_ov,
@@ -66,14 +67,19 @@ static EndstopsGlobalConfigT global_config()
 }
 
 // Pins and homing direction are set once in load_old_config().
-void Endstops::configure()
+void Endstops::configure(int group, const void *cfg)
 {
-    const EndstopsGlobalConfigT &g = global_config();
-    hysteresis_mm = g.hysteresis_mm;
-    home_z_first = g.home_z_first;
+    if (group == 3) {
+        const EndstopsGlobalConfigT &g = *static_cast<const EndstopsGlobalConfigT *>(cfg);
+        hysteresis_mm = g.hysteresis_mm;
+        home_z_first = g.home_z_first;
+        return;
+    }
+    if (group < 0 || group > Z_AXIS) return;
+    const EndstopAxisConfigT &ac = *static_cast<const EndstopAxisConfigT *>(cfg);
+    if (group == Z_AXIS) gamma_max_pos = ac.max_pos;
     for (homing_info_t &h : homing_axis) {
-        if (h.axis_index > Z_AXIS) continue;
-        const EndstopAxisConfigT &ac = axis_config(h.axis_index);
+        if (h.axis_index != group) continue;
         h.fast_rate = ac.fast_homing_rate;
         h.slow_rate = ac.slow_homing_rate;
         h.retract = ac.homing_retract_mm;
@@ -109,6 +115,7 @@ bool Endstops::load_old_config()
 {
     for (int i = X_AXIS; i <= Z_AXIS; ++i) { // X_AXIS to Z_AXIS
         const EndstopAxisConfigT &ac = axis_config(i);
+        if (i == Z_AXIS) gamma_max_pos = ac.max_pos;
         homing_info_t &hinfo = homing_axis[i];
 
         // init homing struct
@@ -161,7 +168,8 @@ bool Endstops::load_old_config()
         return false;
 
     get_global_configs();
-    configure();
+    for (int i = 0; i < 4; i++)
+        configure(i, ConfigTable::block(&endstops_config_groups[i]));
     for (uint8_t k = 0; k < n_alarms; k++) alarm_pins.add(motor_alarms[k].pin);
     arm_limits();
 

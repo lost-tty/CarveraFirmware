@@ -32,7 +32,7 @@ class MainButton : public Module, public Killable {
         {}
 
         void on_module_loaded();
-        void configure();
+        void configure(int group, const void *cfg);
 
     private:
         struct {

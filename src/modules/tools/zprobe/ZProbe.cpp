@@ -106,10 +106,8 @@ void ZProbe::configure(const ZProbeConfigT &zprobe_config)
     this->return_feedrate = zprobe_config.return_feedrate; // feedrate in mm/sec
     this->reverse_z     = zprobe_config.reverse_z; // Z probe moves in reverse direction
     this->max_z         = zprobe_config.max_z; // maximum zprobe distance
-    if(isnan(this->max_z)){
-        char buf[16];
-        this->max_z = ConfigTable::get("gamma_max", buf, sizeof(buf)) ? strtof(buf, nullptr) : 200;
-    }
+    if(isnan(this->max_z))
+        this->max_z = endstops.gamma_max();
     this->dwell_before_probing = zprobe_config.dwell_before_probing; // dwell time in seconds before probing
 
 }

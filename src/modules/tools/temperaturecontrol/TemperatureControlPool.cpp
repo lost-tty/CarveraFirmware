@@ -20,9 +20,10 @@ using namespace std;
 CONFIG_KEYS(spindle_temp_config_keys, SpindleTempConfigT, TEMP_CONTROL_CONFIG);
 
 CONFIG_KEYS(temp_switch_config_keys, TempSwitchConfigT, TEMP_SWITCH_CONFIG);
-static void temperature_config_changed(const ConfigTable::Group *, const void *)
+extern const ConfigTable::Group temperature_control_pool_config_groups[];
+static void temperature_config_changed(const ConfigTable::Group *g, const void *cfg)
 {
-    TemperatureControlPool::configure_all();
+    TemperatureControlPool::configure_all((int)(g - temperature_control_pool_config_groups), cfg);
 }
 CONFIG_GROUPS(temperature_control_pool_config_groups,
     CFG_GROUP("temperature_control.spindle", spindle_temp_config_keys, SpindleTempConfigT,
@@ -33,9 +34,9 @@ CONFIG_GROUPS(temperature_control_pool_config_groups,
 
 std::vector<TemperatureControl *> TemperatureControlPool::controls;
 
-void TemperatureControlPool::configure_all()
+void TemperatureControlPool::configure_all(int group, const void *cfg)
 {
-    for (TemperatureControl *c : controls) c->configure();
+    for (TemperatureControl *c : controls) c->configure(group, cfg);
 }
 
 TemperatureControl *TemperatureControlPool::find(uint16_t name)

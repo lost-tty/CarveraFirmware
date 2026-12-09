@@ -8,6 +8,7 @@
 #include "libs/Kernel.h"
 #include "libs/Module.h"
 #include "ConfigTable.h"
+#include "ConfigStore.h"
 #include <mri.h>
 
 #include "libs/StepTicker.h"
@@ -60,7 +61,8 @@ void Kernel::init()
     this->serial = &serial_console;
 
     // Built after the serial console so that config errors can be reported.
-    ConfigTable::build("/sd/config.txt");
+    ConfigStore::recover(ConfigStore::DEFAULT_PATH);
+    ConfigTable::build(ConfigStore::source(ConfigStore::DEFAULT_PATH));
 #ifdef CONFIG_XCHECK
     extern void config_xcheck_run();
     config_xcheck_run();

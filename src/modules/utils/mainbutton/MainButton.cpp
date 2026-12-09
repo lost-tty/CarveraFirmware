@@ -46,29 +46,33 @@ CONFIG_KEYS(power_config_keys, PowerConfig, POWER_CONFIG);
 CONFIG_STRUCT(LightConfig, LIGHT_CONFIG);
 CONFIG_KEYS(light_config_keys, LightConfig, LIGHT_CONFIG);
 extern MainButton mainbutton;
-static void main_button_config_changed(const ConfigTable::Group *, const void *)
+extern const ConfigTable::Group main_button_config_groups[];
+static void main_button_config_changed(const ConfigTable::Group *g, const void *cfg)
 {
-    mainbutton.configure();
+    mainbutton.configure((int)(g - main_button_config_groups), cfg);
 }
 CONFIG_GROUPS(main_button_config_groups,
     CFG_GROUP("", main_button_config_keys, MainButtonConfig, main_button_config_changed),
     CFG_GROUP("power", power_config_keys, PowerConfig, main_button_config_changed),
     CFG_GROUP("light", light_config_keys, LightConfig, main_button_config_changed));
 
-// All three groups are built together, so the hook rereads each of them.
-void MainButton::configure()
+void MainButton::configure(int group, const void *c)
 {
-    const MainButtonConfig &b = ConfigTable::config<MainButtonConfig>(main_button_config_groups);
-    const PowerConfig &p = ConfigTable::config<PowerConfig>(&main_button_config_groups[1]);
-    const LightConfig &l = ConfigTable::config<LightConfig>(&main_button_config_groups[2]);
-    cfg.poll_frequency = b.poll_frequency;
-    cfg.long_press_time_ms = b.long_press_time_ms;
-    cfg.long_press_enable = b.long_press_enable;
-    cfg.power_fan_delay_s = b.power_fan_delay_s;
-    cfg.stop_on_cover_open = b.stop_on_cover_open;
-    cfg.auto_sleep = p.auto_sleep;
-    cfg.auto_sleep_min = p.auto_sleep_min;
-    cfg.turn_off_min = l.turn_off_min;
+    if (group == 0) {
+        const MainButtonConfig &b = *static_cast<const MainButtonConfig *>(c);
+        cfg.poll_frequency = b.poll_frequency;
+        cfg.long_press_time_ms = b.long_press_time_ms;
+        cfg.long_press_enable = b.long_press_enable;
+        cfg.power_fan_delay_s = b.power_fan_delay_s;
+        cfg.stop_on_cover_open = b.stop_on_cover_open;
+    } else if (group == 1) {
+        const PowerConfig &p = *static_cast<const PowerConfig *>(c);
+        cfg.auto_sleep = p.auto_sleep;
+        cfg.auto_sleep_min = p.auto_sleep_min;
+    } else if (group == 2) {
+        const LightConfig &l = *static_cast<const LightConfig *>(c);
+        cfg.turn_off_min = l.turn_off_min;
+    }
 }
 
 
@@ -119,7 +123,9 @@ void MainButton::on_module_loaded()
 
     const MainButtonConfig &main_button_config =
         ConfigTable::config<MainButtonConfig>(main_button_config_groups);
-    configure();
+    configure(0, &main_button_config);
+    configure(1, ConfigTable::block(&main_button_config_groups[1]));
+    configure(2, ConfigTable::block(&main_button_config_groups[2]));
     // SwitchPool's config exists only at boot, so a change requires a restart.
     cfg.light_startup = switch_light_config().startup_state;
     if (!main_button_config.enable) { // @deprecated
