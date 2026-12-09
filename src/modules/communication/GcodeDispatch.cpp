@@ -26,68 +26,6 @@
 #include <cstdlib>
 #include <cstring>
 
-// RS274 execution order of the commands in one block
-// Smoothie-specific M codes (OTHER_M) keep their traditional place after the motion
-enum Rank : uint8_t { FEED_MODE, TOOL_CHANGE, SPINDLE, COOLANT, DWELL, PLANE, UNITS, CUTTER_COMP,
-                      TOOL_OFFSET, WCS, PATH, STROKE, DISTANCE, RETRACT, NON_MODAL, MOTION, OTHER_M, STOP };
-
-enum Flag : uint8_t {
-    AXIS_WORDS = 1,   // takes the axis words itself, so it cannot share a block with a motion word
-    NEEDS_HOMED = 2,  // probing, tool change and the ATC moves: refused on an unhomed machine
-    WHEN_HALTED = 4,  // still runs while halted: status queries and things that turn stuff off
-    DRAINS = 8,       // reads or sets where the machine is, so the queue has to be empty first
-};
-
-struct Class { uint8_t group; Rank rank; uint8_t flags; };  // group 0: may be combined freely
-
-static bool is_command(const gcode::Word &w) { return w.letter == 'G' || w.letter == 'M'; }
-static bool is_axis(char letter) { return strchr("XYZABC", letter) != nullptr; }
-static bool is_move_word(char letter) { return strchr("XYZABCIJKRF", letter) != nullptr; }
-
-static Class classify(const gcode::Word &w)
-{
-    unsigned n= w.value;
-    if(w.letter == 'G') {
-        if(n <= 3 || n == 73 || (n >= 80 && n <= 89)) return {1, MOTION, 0};
-        if(n == 38) return {1, MOTION, uint8_t(NEEDS_HOMED | DRAINS)};
-        switch(n) {
-            case 4: return {0, DWELL, DRAINS};
-            case 10: return {0, NON_MODAL, AXIS_WORDS};
-            case 17: case 18: case 19: return {2, PLANE, 0};
-            case 20: case 21: return {6, UNITS, 0};
-            case 22: return {16, STROKE, AXIS_WORDS};
-            case 23: return {16, STROKE, 0};
-            case 28: return {0, NON_MODAL, uint8_t(AXIS_WORDS | DRAINS)};
-            case 30: return {0, NON_MODAL, uint8_t(AXIS_WORDS | NEEDS_HOMED | DRAINS)};
-            case 29: case 31: case 32: return {0, NON_MODAL, uint8_t(AXIS_WORDS | NEEDS_HOMED | DRAINS)};
-            case 40: case 41: case 42: return {7, CUTTER_COMP, 0};
-            case 43: case 49: return {8, TOOL_OFFSET, 0};
-            case 52: return {0, NON_MODAL, uint8_t(AXIS_WORDS | DRAINS)};
-            case 54: case 55: case 56: case 57: case 58: case 59: return {12, WCS, 0};
-            case 61: case 64: return {13, PATH, 0};
-            case 90: case 91: return {uint8_t(w.subcode == 0 ? 3 : 4), DISTANCE, 0};
-            case 92: return {0, NON_MODAL, uint8_t((w.subcode == 0 ? AXIS_WORDS : 0) | DRAINS)};
-            case 93: case 94: case 95: return {5, FEED_MODE, 0};
-            case 98: case 99: return {10, RETRACT, 0};
-        }
-        return {0, NON_MODAL, 0};
-    }
-    switch(n) {
-        case 0: case 1: case 60: return {14, STOP, 0};
-        case 2: case 30: return {14, STOP, WHEN_HALTED};
-        case 6: return {15, TOOL_CHANGE, NEEDS_HOMED};
-        case 3: case 4: return {16, SPINDLE, 0};
-        case 5: return {16, SPINDLE, WHEN_HALTED};
-        case 7: case 8: return {0, COOLANT, 0};
-        case 9: return {0, COOLANT, WHEN_HALTED};
-        case 48: case 49: return {17, OTHER_M, 0};
-        case 80: case 81: case 105: case 106: case 107: case 114: case 119: case 503: case 911:
-            return {0, OTHER_M, WHEN_HALTED};
-        case 491: case 495: case 496: return {0, OTHER_M, NEEDS_HOMED};
-    }
-    return {0, OTHER_M, 0};
-}
-
 // a cycle keeps the Z it started at
 bool GcodeDispatch::set_modal_command(unsigned g)
 {
@@ -101,11 +39,6 @@ bool GcodeDispatch::set_modal_command(unsigned g)
     modal_motion= g;
     modal_cycle= 0;
     return true;
-}
-
-// a mode setting: axis words next to it are a move in the modal motion (G90 X10), unlike settings M codes (M92 X80)
-static bool is_modal_setting(Class c) {
-    return c.rank != DWELL && c.rank != NON_MODAL && c.rank != OTHER_M && c.rank != STOP && c.rank != TOOL_CHANGE && c.rank != MOTION;
 }
 
 Module *GcodeDispatch::handlers = nullptr;
@@ -189,7 +122,7 @@ void GcodeDispatch::broadcast_drained(Gcode &gcode, OnMachine on)
 
 void GcodeDispatch::run_gcode(Gcode &gcode, uint8_t flags)
 {
-    MachineTask::Job job= (flags & DRAINS) ? broadcast_drained : broadcast;
+    MachineTask::Job job= (flags & gcode::DRAINS) ? broadcast_drained : broadcast;
 
     if(!machine_task.on_task()) {
         place(job, gcode);
@@ -574,13 +507,7 @@ GcodeDispatch::Gate GcodeDispatch::allowed_while_halted(const gcode::Words &word
             return HANDLED;
         }
     }
-    for (const gcode::Word &w : words) {
-        if(!is_command(w)) {
-            if(!is_axis(w.letter)) continue;
-            printk("error:Alarm lock\n");
-            return REFUSED;
-        }
-        if(classify(w).flags & WHEN_HALTED) continue;
+    if(!gcode::allowed_when_halted(words)) {
         printk("error:Alarm lock\n");
         return REFUSED;
     }
@@ -595,8 +522,8 @@ GcodeDispatch::Gate GcodeDispatch::homed_enough(const gcode::Words &words)
             printk("Homed check %s\n", homed_check ? "enabled" : "disabled");
             return HANDLED;
         }
-        if(!homed_check || !is_command(w)) continue;
-        if((classify(w).flags & NEEDS_HOMED) && !THEROBOT.is_homed_all_axes()) {
+        if(!homed_check || !gcode::is_command(w)) continue;
+        if((gcode::classify(w).flags & gcode::NEEDS_HOMED) && !THEROBOT.is_homed_all_axes()) {
             fail("Machine has not been homed, home first (M888 disables this check)");
             return REFUSED;
         }
@@ -614,112 +541,18 @@ bool GcodeDispatch::execute(const gcode::Words &words, uint32_t mark)
     if(gate == PASS) gate= homed_enough(words);
     if(gate != PASS) return gate == HANDLED;
 
-    return plan(words, mark, current) && run(current, 0);
+    char err[64];
+    if(!gcode::Plan::build(words, mark, false, modal_motion, modal_cycle, current, err, sizeof(err)))
+        return fail(err);
+    return run(current, 0);
 }
 
-void GcodeDispatch::insert_cmd(Plan &p, size_t pos, const Plan::Cmd &c)
-{
-    memmove(p.order + pos + 1, p.order + pos, (p.n_order - pos) * sizeof(Plan::Cmd));
-    p.order[pos]= c;
-    p.n_order++;
-}
-
-bool GcodeDispatch::plan(const gcode::Words &words, uint32_t mark, Plan &p)
-{
-    // A line holds one or more blocks: a repeated modal group, or a G53 after a motion word, starts
-    // the next one (Smoothie lines like "G0 A90 G53 G0 Z-2"). Words belong to the block they appear in.
-    struct Blk { bool mcs; bool motion; bool axis_code; bool axis; bool feed; bool settings_only; };
-    Blk blocks[MAX_BLOCKS];
-    size_t n_blocks= 1;
-    blocks[0]= Blk{false, false, false, false, false, true};
-    Plan::Cmd *order= p.order;
-    uint8_t *block_of= p.block_of;
-    p.n_order= 0;
-    p.all= words; // synthesized motion words are appended
-    p.mark= mark;
-    memset(block_of, 0, sizeof(p.block_of));
-    uint32_t groups= 0;
-    for (size_t i= 0; i < words.size(); i++) {
-        const gcode::Word &w= words[i];
-        Blk *b= &blocks[n_blocks - 1];
-        if(!is_command(w)) {
-            if(is_axis(w.letter)) b->axis= true;
-            if(w.letter == 'F') b->feed= true;
-            block_of[i]= n_blocks - 1;
-            continue;
-        }
-        Class c= classify(w);
-        bool g53= w.letter == 'G' && w.value == 53;
-        if((g53 && b->motion) || (c.group != 0 && (groups & (1u << c.group)))) {
-            if(n_blocks == MAX_BLOCKS)
-                return fail("too many blocks in one line");
-
-            blocks[n_blocks++]= Blk{false, false, false, false, false, true};
-            b= &blocks[n_blocks - 1];
-            groups= 0;
-        }
-        block_of[i]= n_blocks - 1;
-        if(g53) {
-            b->mcs= true;
-            continue;
-        }
-        groups|= 1u << c.group;
-        if(c.rank == MOTION) b->motion= true;
-        if(c.flags & AXIS_WORDS) b->axis_code= true;
-        if(!is_modal_setting(c) || (c.flags & AXIS_WORDS)) b->settings_only= false;
-        size_t pos= p.n_order;
-        while(pos > 0 && (order[pos - 1].block > block_of[i] || (order[pos - 1].block == block_of[i] && order[pos - 1].rank > c.rank))) pos--;
-        insert_cmd(p, pos, Plan::Cmd{uint8_t(i), block_of[i], c.rank, false, false});
-    }
-
-    // a block whose commands are only mode settings moves with the modal motion when it has axis words or G53 (F alone: G1)
-    for (size_t k= 0; k < n_blocks; k++) {
-        Blk &b= blocks[k];
-        if(b.motion || !(b.mcs || (b.settings_only && (b.axis || b.feed)))) continue;
-        uint8_t modal= b.axis || b.mcs ? modal_cycle != 0 ? modal_cycle : modal_motion : 1;
-        if(!p.all.push_back(gcode::Word{.letter= 'G', .subcode= 0, .has_value= true,
-                                        .value= float(modal)}))
-            return fail("too many words");
-
-        block_of[p.all.size() - 1]= k;
-        size_t pos= p.n_order;
-        while(pos > 0 && (order[pos - 1].block > k || (order[pos - 1].block == k && order[pos - 1].rank > MOTION))) pos--;
-        insert_cmd(p, pos, Plan::Cmd{uint8_t(p.all.size() - 1), uint8_t(k), MOTION, false, true});
-        b.motion= true;
-    }
-
-    for (size_t n= 0; n < p.n_order; n++) {
-        const Plan::Cmd &c= order[n];
-        const gcode::Word &w= p.all[c.index];
-        Blk &b= blocks[c.block];
-        if(c.rank == MOTION && b.mcs && w.value > 1) return fail("G53 needs G0 or G1");
-        if(c.rank == MOTION && b.axis_code) return fail("G10/G22/G28/G30/G52/G92 cannot share a line with a motion word");
-    }
-    for (size_t i= 0; i < words.size(); i++) {
-        const gcode::Word &w= words[i];
-        if(!w.has_value && (blocks[block_of[i]].motion || blocks[block_of[i]].axis_code) && is_move_word(w.letter)) {
-            char buf[24];
-            snprintf(buf, sizeof(buf), "%c needs a value", w.letter);
-            return fail(buf);
-        }
-    }
-
-    // T or S alone
-    if(p.n_order == 0)
-        insert_cmd(p, 0, Plan::Cmd{uint8_t(words.size()), 0, OTHER_M, false, true});
-
-    for (size_t n= 0; n < p.n_order; n++) {
-        order[n].mcs= blocks[order[n].block].mcs;
-    }
-    return true;
-}
-
-bool GcodeDispatch::run(Plan &p, size_t from)
+bool GcodeDispatch::run(gcode::Plan &p, size_t from)
 {
     gcode::Words block_words;
     int current= -1;
     for (size_t n= from; n < p.n_order; n++) {
-        const Plan::Cmd &c= p.order[n];
+        const gcode::Plan::Cmd &c= p.order[n];
         if(c.block != current) {
             current= c.block;
             block_words.clear();
@@ -740,7 +573,7 @@ bool GcodeDispatch::run(Plan &p, size_t from)
         }
         Gcode gcode(block_words, index, p.mark);
 
-        if(c.rank == MOTION) {
+        if(c.rank == gcode::MOTION) {
             gcode.mcs= c.mcs;
             gcode.no_smooth= program.stepping() ||
                 (p.mark != 0 && (p.mark >> 24) == 0 && program.has_breakpoint(p.mark & 0xFFFFFF));
@@ -774,7 +607,7 @@ bool GcodeDispatch::run(Plan &p, size_t from)
         } else if(c.implied) {
             run_gcode(gcode, 0);
         } else {
-            run_gcode(gcode, c.rank == MOTION ? 0 : classify(p.all[c.index]).flags);
+            run_gcode(gcode, c.rank == gcode::MOTION ? 0 : gcode::classify(p.all[c.index]).flags);
         }
 
         if(parked) {

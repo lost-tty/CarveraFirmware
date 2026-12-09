@@ -12,6 +12,7 @@
 #include "libs/McodeRegistry.h"
 #include "utils/GcodeLine.h"
 #include "utils/Parameters.h"
+#include "modules/utils/script/GcodePlan.h"
 #include "libs/SerialMessage.h"
 #include "modules/robot/MachineTask.h"
 
@@ -60,20 +61,8 @@ private:
     bool run_line(const SerialMessage &msg);
     Gate allowed_while_halted(const gcode::Words &words);
     Gate homed_enough(const gcode::Words &words);
-    // the commands of a line in the order they run, with the motion words its blocks imply
-    static const uint8_t MAX_BLOCKS = 8;   // in one line
-    struct Plan {
-        struct Cmd { uint8_t index; uint8_t block; uint8_t rank; bool mcs; bool implied; };
-        Cmd order[gcode::Words::MAX];
-        uint8_t n_order;
-        gcode::Words all;   // the line's words, then the implied ones
-        uint8_t block_of[gcode::Words::MAX];
-        uint32_t mark;
-    };
     bool execute(const gcode::Words &words, uint32_t mark);
-    bool plan(const gcode::Words &words, uint32_t mark, Plan &p);
-    static void insert_cmd(Plan &p, size_t pos, const Plan::Cmd &c);
-    bool run(Plan &p, size_t from);
+    bool run(gcode::Plan &p, size_t from);
     bool parameter_statement(const char *p);
     bool announce(const std::string &line, size_t from, uint32_t mark,
                   const gcode::ParamStore *store);
@@ -107,10 +96,10 @@ private:
         buffered_at= (buffered_at + 1) % BUFFER_LIMIT;
         buffered_n--;
     }
-    Plan current;   // the line being run, here rather than on the player task's stack
+    gcode::Plan current;   // the line being run, here rather than on the player task's stack
     // the commands of a line after the one that runs as a sub
     struct Rest {
-        Plan plan;
+        gcode::Plan plan;
         size_t from;
         bool for_room;   // parked without a slot, rather than behind a sub
         bool for_drain;  // parked waiting for MachineTask to become idle (e.g. G81..G89 cycle_initial)
