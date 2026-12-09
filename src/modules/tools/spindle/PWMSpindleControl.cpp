@@ -8,7 +8,6 @@
 #include "libs/Module.h"
 #include "FreeRTOS.h"
 #include "task.h"
-#include "libs/Kernel.h"
 #include "PWMSpindleControl.h"
 #include "SpindleConfig.h"
 #include "Logging.h"

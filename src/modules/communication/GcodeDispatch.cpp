@@ -7,7 +7,6 @@
 
 #include "GcodeDispatch.h"
 
-#include "libs/Kernel.h"
 #include "libs/Logging.h"
 #include "libs/StreamOutputPool.h"
 #include "libs/MachineParams.h"

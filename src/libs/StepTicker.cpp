@@ -10,7 +10,6 @@
 
 #include "libs/nuts_bolts.h"
 #include "libs/Module.h"
-#include "libs/Kernel.h"
 #include "StepperMotor.h"
 #include "Logging.h"
 #include "Block.h"

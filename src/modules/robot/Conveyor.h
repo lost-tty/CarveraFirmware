@@ -167,3 +167,5 @@ private:
     volatile bool running;
     volatile bool flush;
 };
+
+extern Conveyor THECONVEYOR;

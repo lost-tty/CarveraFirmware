@@ -8,19 +8,12 @@
 #ifndef KERNEL_H
 #define KERNEL_H
 
-#include "Module.h"
 #include "StepTicker.h"
 #include "Planner.h"
 #include "Adc.h"
 #include "JobFlags.h"
 #include "StatusSummary.h"
 #include "I2C.h" // mbed.h lib
-
-//Module manager
-class Module;
-class Conveyor;
-class GcodeDispatch;
-class Robot;
 
 class Kernel {
     public:
@@ -55,8 +48,5 @@ class Kernel {
 };
 
 extern Kernel* THEKERNEL;
-extern Conveyor THECONVEYOR;
-extern Robot THEROBOT;
-extern GcodeDispatch gcode_dispatch;
 
 #endif

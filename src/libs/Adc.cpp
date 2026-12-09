@@ -7,7 +7,6 @@
 
 #include "Adc.h"
 #include "libs/nuts_bolts.h"
-#include "libs/Kernel.h"
 #include "libs/Pin.h"
 #include "Logging.h"
 #include "libs/ADC/adc.h"

@@ -6,7 +6,6 @@
 */
 
 #include "libs/Module.h"
-#include "libs/Kernel.h"
 #include "libs/Pin.h"
 #include "mbed.h"
 #include "Modbus.h"

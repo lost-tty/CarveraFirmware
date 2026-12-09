@@ -1,7 +1,6 @@
 #pragma once
 
 #include "libs/Module.h"
-#include "libs/Kernel.h"
 #include "BaseSolution.h"
 #include "libs/nuts_bolts.h"
 

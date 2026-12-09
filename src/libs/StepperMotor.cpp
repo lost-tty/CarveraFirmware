@@ -6,7 +6,6 @@
 */
 #include "StepperMotor.h"
 
-#include "Kernel.h"
 #include "Robot.h"
 #include "Block.h"
 #include "MRI_Hooks.h"

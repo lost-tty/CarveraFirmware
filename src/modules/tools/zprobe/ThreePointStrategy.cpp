@@ -53,7 +53,6 @@
 
 #include "ThreePointStrategy.h"
 #include "Endstops.h"
-#include "Kernel.h"
 #include "Robot.h"
 #include "Logging.h"
 #include "Gcode.h"

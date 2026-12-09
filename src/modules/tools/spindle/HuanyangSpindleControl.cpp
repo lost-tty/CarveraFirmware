@@ -68,7 +68,6 @@
 
 */
 
-#include "libs/Kernel.h"
 #include "Logging.h"
 #include "BufferedSoftSerial.h"
 #include "ModbusSpindleControl.h"

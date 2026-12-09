@@ -3,7 +3,7 @@
 
 #include "libs/Pin.h"
 #include "libs/Killable.h"
-#include "libs/Kernel.h"
+#include "libs/Module.h"
 #include "mbed.h"
 #include "SoftTimer.h"
 #include "SimpleShell.h"

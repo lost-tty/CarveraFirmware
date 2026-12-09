@@ -6,7 +6,6 @@
 */
 
 #include "libs/Module.h"
-#include "libs/Kernel.h"
 
 Module::Module(){}
 Module::~Module(){}

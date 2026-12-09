@@ -14,7 +14,6 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
-#include "Kernel.h"
 #include "Persist.h"
 #include "Robot.h"
 #include "MachineTask.h"

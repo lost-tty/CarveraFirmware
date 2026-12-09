@@ -6,7 +6,6 @@
 */
 
 #include "libs/Module.h"
-#include "libs/Kernel.h"
 #include "GcodeDispatch.h"
 #include "libs/SerialMessage.h"
 #include <math.h>

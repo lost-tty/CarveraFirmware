@@ -58,3 +58,5 @@ private:
     std::atomic<bool> error_pending{false}; // async G-code error deferred from MachineTask to host
     uint32_t error_mark= 0;
 };
+
+extern GcodeDispatch gcode_dispatch;
