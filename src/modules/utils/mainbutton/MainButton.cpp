@@ -1,10 +1,10 @@
 #include "libs/Kernel.h"
 #include "MainButton.h"
+#include "checksumm.h"
+#include "libs/utils.h"
 #include "ConfigTable.h"
 #include "Logging.h"
 #include "Endstops.h"
-#include "Player.h"
-#include "Program.h"
 #include "SwitchPublicAccess.h"
 #include "SwitchPool.h"
 #include "SwitchConfig.h"
@@ -342,7 +342,7 @@ void MainButton::handle_button()
     uint8_t state = THEKERNEL->get_state();
 
     bool cover_open = cfg.stop_on_cover_open && !endstops.cover_closed();
-    if(cover_open && !machine_task.is_halted() && program.running()) {
+    if(cover_open && !machine_task.is_halted() && THEKERNEL->job_running()) {
         if(!THEKERNEL->is_feed_hold_enabled()) {
             machine_task.halt(COVER_OPEN, "cover open");
         } else {

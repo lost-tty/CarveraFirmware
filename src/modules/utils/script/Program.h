@@ -93,6 +93,7 @@ public:
 
 private:
     bool can_call(std::string &err) const;
+    void publish_state() const;
     bool called(const char *sub, StreamOutput *reply, bool on_job);
     Next advance(SerialMessage &msg);
     bool frozen() const { return pause == ALL || (pause == JOB && !in_sub()); }

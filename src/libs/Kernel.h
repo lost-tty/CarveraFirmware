@@ -13,6 +13,7 @@
 #include "StepTicker.h"
 #include "Planner.h"
 #include "Adc.h"
+#include "JobFlags.h"
 #include "I2C.h" // mbed.h lib
 #include <array>
 #include <vector>
@@ -88,6 +89,14 @@ class Kernel {
         void set_sleeping(bool f) { sleeping = f; }
         bool is_sleeping() const { return sleeping; }
 
+        // Authoritative execution-side view of job playback state, published by the
+        // player (today in-process via Program, later over UART from a host MCU).
+        void set_job_flags(uint8_t flags) { job_flags = flags; }
+        bool job_playing() const { return (job_flags & JOB_PLAYING) != 0; }
+        bool job_running() const { return (job_flags & JOB_RUNNING) != 0; }
+        bool job_takes_console() const { return job_flags_takes_console(job_flags); }
+        bool job_waits_for_blocks() const { return (job_flags & JOB_WAIT) != 0; }
+
         const char *get_query_string(size_t &len);
         const char *get_diagnose_string(size_t &len);
         void send_query(StreamOutput *to, uint8_t type);
@@ -108,6 +117,8 @@ class Kernel {
         mbed::I2C i2c;
         static Service *io_services;
         static Service *main_services;
+
+        volatile uint8_t job_flags{JOB_CONSOLE};
 
         struct {
             bool feed_hold:1;

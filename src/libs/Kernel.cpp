@@ -15,7 +15,6 @@
 #include "libs/DeferredWake.h"
 #include "libs/Watchdog.h"
 #include "modules/robot/MachineTask.h"
-#include "modules/utils/script/Program.h"
 #include "modules/communication/SerialConsole.h"
 #include "modules/robot/Planner.h"
 #include "modules/robot/Conveyor.h"
@@ -130,6 +129,7 @@ void Kernel::init()
 uint8_t Kernel::get_state()
 {
     bool homing = endstops.is_homing();
+    uint8_t jf = job_flags;
     if (sleeping && (!machine_task.is_halted() || machine_task.halt_reason() == MANUAL)) {
         return SLEEP;
     } else if (machine_task.is_halted()) {
@@ -140,9 +140,10 @@ uint8_t Kernel::get_state()
         return HOLD;
     } else if (machine_task.is_jogging()) {
         return JOG;
-    } else if (program.paused() && !program.loaded()) {
+    } else if ((jf & JOB_PAUSED) && THECONVEYOR.fence_settled() && THECONVEYOR.fence_reached()
+               && (THECONVEYOR.fenced().any || machine_task.idle())) {
         return SUSPEND;
-    } else if (THECONVEYOR.is_idle() && !program.running()) {
+    } else if (THECONVEYOR.is_idle() && !(jf & JOB_RUNNING)) {
         return IDLE;
     } else {
         return RUN;

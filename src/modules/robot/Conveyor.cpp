@@ -18,7 +18,6 @@
 #include "checksumm.h"
 #include "Logging.h"
 #include "us_ticker_api.h"
-#include "Program.h"
 #include "Robot.h"
 #include "MachineTask.h"
 #include "StepperMotor.h"
@@ -585,7 +584,7 @@ void Conveyor::flush_smoothing()
     StepTicker &ticker= THEKERNEL->step_ticker;
     bool now= false;
     if(queue.is_empty()) {
-        if(!machine_task.work_pending() && !program.playing()) {
+        if(!machine_task.work_pending() && !THEKERNEL->job_playing()) {
             now= true;
         } else {
             now= ticker.motion() == StepTicker::IDLE && ticker.steps().ticks_queued() == 0

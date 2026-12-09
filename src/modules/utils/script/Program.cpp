@@ -29,8 +29,18 @@ Program::Guard::Guard()
 
 Program::Guard::~Guard()
 {
+    program.publish_state();
     if(guard != nullptr)
         xSemaphoreGiveRecursive(guard);
+}
+
+void Program::publish_state() const
+{
+    if(runner == nullptr)
+        return;
+
+    THEKERNEL->set_job_flags(pack_job_flags(
+        playing(), running(), paused(), loaded(), waits_for_blocks(), takes_console()));
 }
 
 void Program::on_module_loaded()

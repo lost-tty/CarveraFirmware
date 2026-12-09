@@ -8,7 +8,6 @@ uint8_t Profile::used= 0;
 #include "Conveyor.h"
 #include "Robot.h"
 #include "Endstops.h"
-#include "Program.h"
 #include "libs/Kernel.h"
 #include "libs/MainWake.h"
 #include "libs/StepTicker.h"
@@ -169,7 +168,7 @@ bool MachineTask::post_jog(const float delta[], uint8_t naxis, float scale, bool
     if(xTaskGetCurrentTaskHandle() == handle) return false;
     if(naxis > k_max_actuators || is_halted()) return false;
 
-    if(program.running())
+    if(THEKERNEL->job_running())
         return false;
 
     if(held && jog_leased) {
@@ -224,7 +223,7 @@ void MachineTask::abort_jog()
 
 bool MachineTask::post_move(const float delta[], float rate_mm_s)
 {
-    if(!program.takes_console())
+    if(!THEKERNEL->job_takes_console())
         return false;
 
     uint8_t slot;
@@ -585,7 +584,7 @@ void MachineTask::loop()
         else xEventGroupClearBits(state, k_held);
         bool changed= (xEventGroupGetBits(state) ^ was) & (k_idle | k_held);
         xTaskResumeAll();
-        if(changed || tracing || program.waits_for_blocks()) {
+        if(changed || tracing || THEKERNEL->job_waits_for_blocks()) {
             player_task.wake();
             wake_main();
         }
