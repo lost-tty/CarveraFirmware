@@ -195,10 +195,12 @@ static void reset_cmd(void *, const char *, string parameters, StreamOutput *str
 {
     if (parameters.find("-f") == string::npos) {
         uint8_t state = THEKERNEL->get_state();
-        bool safe = state == IDLE || state == ALARM || state == SLEEP;
+        bool job_busy = THEKERNEL->job_running();
+        bool job_paused = THEKERNEL->job_playing() && !job_busy;
+        bool safe = (state == IDLE && !job_busy && !job_paused) || state == ALARM || state == SLEEP;
         if (!safe) {
             stream->printf("error:machine is %s, abort it first or reset -f\r\n",
-                           state == HOLD || state == SUSPEND ? "paused" : "busy");
+                           state == HOLD || job_paused ? "paused" : "busy");
             return;
         }
     }

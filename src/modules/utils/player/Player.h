@@ -34,7 +34,6 @@ class Player : public Module {
         void service();
         static void shell(void *self, const char *name, std::string args, StreamOutput *stream);
         bool m1_stops_program() const { return m1_stops; }
-        bool get_progress(struct pad_progress &p);
         void program_stop(Gcode *);
         void optional_stop(Gcode *);
         void suspend_gcode(Gcode *);
@@ -47,6 +46,8 @@ class Player : public Module {
         void job_status(string parameters, StreamOutput *stream);
         void suspend(StreamOutput *stream);
         void resume(StreamOutput *stream);
+        uint8_t host_state() const;
+        size_t status_fields(char *buf, size_t cap) const;
 
     private:
         typedef void (Player::*command_t)(string, StreamOutput *);

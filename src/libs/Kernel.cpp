@@ -125,25 +125,20 @@ void Kernel::init()
 
 // some boards don't have leds.. TOO BAD!
 
-// get current state
+// get current machine/hardware state (host job state is merged via StatusSummary)
 uint8_t Kernel::get_state()
 {
-    bool homing = endstops.is_homing();
-    uint8_t jf = job_flags;
     if (sleeping && (!machine_task.is_halted() || machine_task.halt_reason() == MANUAL)) {
         return SLEEP;
     } else if (machine_task.is_halted()) {
         return ALARM;
-    } else if (homing) {
+    } else if (endstops.is_homing()) {
         return HOME;
     } else if (feed_hold) {
         return HOLD;
     } else if (machine_task.is_jogging()) {
         return JOG;
-    } else if ((jf & JOB_PAUSED) && THECONVEYOR.fence_settled() && THECONVEYOR.fence_reached()
-               && (THECONVEYOR.fenced().any || machine_task.idle())) {
-        return SUSPEND;
-    } else if (THECONVEYOR.is_idle() && !(jf & JOB_RUNNING)) {
+    } else if (THECONVEYOR.is_idle()) {
         return IDLE;
     } else {
         return RUN;

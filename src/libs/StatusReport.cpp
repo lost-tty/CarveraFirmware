@@ -1,4 +1,5 @@
 #include "libs/Kernel.h"
+#include "libs/StatusSummary.h"
 #include "libs/checksumm.h"
 #include "libs/StreamOutput.h"
 #include "modules/robot/MachineTask.h"
@@ -19,7 +20,6 @@
 #include "modules/tools/switch/SwitchPublicAccess.h"
 #include "modules/tools/switch/SwitchPool.h"
 #include "modules/utils/player/Player.h"
-#include "modules/utils/player/PlayerPublicAccess.h"
 #include "modules/utils/mainbutton/MainButton.h"
 
 #include <cstdarg>
@@ -33,13 +33,15 @@ char report[Kernel::k_report_size];
 // Appends to the report buffer; a field that no longer fits is cut, the end always fits
 struct Report {
     char *buf;
+    size_t cap;
     size_t n;
 
-    explicit Report(char *b) : buf(b), n(0) {}
+    Report(char *b, size_t c) : buf(b), cap(c), n(0) {}
 
     void put(const char *format, ...) __attribute__((format(printf, 2, 3)))
     {
-        size_t room = Kernel::k_report_size - k_end - n;
+        if (n >= cap) return;
+        size_t room = cap - n;
         va_list args;
         va_start(args, format);
         int w = vsnprintf(buf + n, room, format, args);
@@ -83,14 +85,12 @@ void put_switch(Report &r, const char *name, char tag, bool with_value)
 
 } // namespace
 
-// a GRBL-like status report, for ?
-const char *Kernel::get_query_string(size_t &len)
+static size_t machine_status_fields(char *buf, size_t cap)
 {
-    Report r(report);
+    Report r(buf, cap);
 
-    uint8_t state = this->get_state();
-    bool running = state == RUN || state == HOME || state == JOG;
-    r.put("<%s", state_name(state));
+    uint8_t state = THEKERNEL->get_state();
+    bool running = (state == RUN || state == HOME || state == JOG) && !THECONVEYOR.fenced().any;
 
     // at rest the milestone is the position; in motion, held or paused only the actuators know
     float mpos[3];
@@ -138,7 +138,7 @@ const char *Kernel::get_query_string(size_t &len)
     if (spindle_control != nullptr) {
         spindle_control->get_status(&ss);
         r.put("|S:%1.1f,%1.1f,%1.1f,%d", ss.current_rpm, ss.target_rpm, ss.factor,
-              int(this->get_vacuum_mode()));
+              int(THEKERNEL->get_vacuum_mode()));
     }
 
     // get spindle temperature
@@ -162,12 +162,6 @@ const char *Kernel::get_query_string(size_t &len)
     r.put("|L:%d, %d, %d, %1.1f,%1.1f", int(ls.mode), int(ls.state), int(ls.testing), ls.power,
           ls.scale);
 
-    // current running file info
-    struct pad_progress p;
-    if (player.get_progress(p)) {
-        r.put("|P:%lu,%d,%lu,1", p.played_lines, p.percent_complete, p.elapsed_secs);
-    }
-
     // if doing atc
     if (atc_handler.state() != 0) {
         r.put("|A:%d", atc_handler.state());
@@ -183,13 +177,23 @@ const char *Kernel::get_query_string(size_t &len)
         r.put("|H:%d", machine_task.halt_reason());
     }
 
+    return r.n;
+}
+
+const char *Kernel::get_query_string(size_t &len)
+{
+    uint8_t state = status_merge_state(this->get_state(), player.host_state());
+    Report r(report, Kernel::k_report_size - Report::k_end);
+    r.put("<%s", state_name(state));
+    r.n += machine_status_fields(r.buf + r.n, r.cap - r.n);
+    r.n += player.status_fields(r.buf + r.n, r.cap - r.n);
     return r.end(">\n", len);
 }
 
 // return a Diagnose string
 const char *Kernel::get_diagnose_string(size_t &len)
 {
-    Report r(report);
+    Report r(report, Kernel::k_report_size - Report::k_end);
 
     r.put("{");
 

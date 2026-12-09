@@ -25,13 +25,13 @@
 #include "modules/robot/Conveyor.h"
 #include "modules/robot/MachineTask.h"
 #include "DirHandle.h"
-#include "PlayerPublicAccess.h"
 #include "Program.h"
 #include "TemperatureControlPool.h"
 #include "Block.h"
 
 #include <math.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cmath>
 #include <algorithm>
@@ -344,10 +344,75 @@ void Player::progress_command( string parameters, StreamOutput *stream )
     }
 }
 
+namespace {
+struct HostProgress {
+    uint32_t played_lines;
+    uint8_t percent;
+    uint32_t elapsed_secs;
+    bool active;
+};
+HostProgress host_progress[2]{};
+std::atomic<uint32_t> host_progress_seq{0};
+
+void publish_host_progress(const HostProgress &p)
+{
+    uint32_t next = host_progress_seq.load(std::memory_order_relaxed) + 1;
+    host_progress[next & 1u] = p;
+    host_progress_seq.store(next, std::memory_order_release);
+}
+
+bool read_host_progress(HostProgress &p)
+{
+    uint32_t s1, s2;
+    do {
+        s1 = host_progress_seq.load(std::memory_order_acquire);
+        p = host_progress[s1 & 1u];
+        std::atomic_thread_fence(std::memory_order_acquire);
+        s2 = host_progress_seq.load(std::memory_order_relaxed);
+    } while (s1 != s2);
+    return p.active;
+}
+} // namespace
+
+uint8_t Player::host_state() const
+{
+    uint8_t hs = program.host_job_state();
+    if (hs & Program::HOST_PAUSED) {
+        if (THECONVEYOR.fence_settled() && THECONVEYOR.fence_reached()
+            && (THECONVEYOR.fenced().any || machine_task.idle()))
+            return SUSPEND;
+    }
+    return (hs & Program::HOST_RUNNING) ? RUN : IDLE;
+}
+
+size_t Player::status_fields(char *buf, size_t cap) const
+{
+    HostProgress p;
+    if (!read_host_progress(p) || cap == 0)
+        return 0;
+    int w = snprintf(buf, cap, "|P:%lu,%d,%lu,1",
+                     (unsigned long)p.played_lines, (int)p.percent,
+                     (unsigned long)p.elapsed_secs);
+    if (w <= 0)
+        return 0;
+    return (size_t)w < cap ? (size_t)w : cap - 1;
+}
+
 void Player::service()
 {
     Program::Guard g;
     sample_runtime();
+    if(program.job_size() == 0) {
+        publish_host_progress({0, 0, 0, false});
+    } else {
+        uint8_t pct = (uint8_t)roundf(program.job_read() * 100.0F / program.job_size());
+        publish_host_progress({
+            program.played_line(),
+            pct,
+            (uint32_t)((run_ticks + configTICK_RATE_HZ / 2) / configTICK_RATE_HZ),
+            true,
+        });
+    }
 }
 
 const SimpleShell::Sub<Player> Player::JOB_SUBS[] = {
@@ -485,19 +550,6 @@ bool Player::check_cluster(const char *gcode_str, float *x_value, float *y_value
 	return is_cluster;
 }
 */
-
-bool Player::get_progress(struct pad_progress &p)
-{
-    Program::Guard g;
-    if(program.job_size() == 0)
-        return false;
-
-    p.played_lines = program.played_line();
-    p.elapsed_secs = this->calculate_elapsed_secs();
-    p.percent_complete = roundf(program.job_read() * 100.0F / program.job_size());
-    p.filename = program.job_name();
-    return true;
-}
 
 void Player::suspend_command(string parameters, StreamOutput *stream )
 {

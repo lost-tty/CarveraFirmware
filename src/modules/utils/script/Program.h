@@ -8,6 +8,7 @@
 #include "Macros.h"
 #include "libs/SerialMessage.h"
 
+#include <atomic>
 #include <deque>
 #include <string>
 
@@ -70,6 +71,8 @@ public:
 
     bool suspended() const { return pause != NONE; }
     bool paused() const { return pause != NONE && !step_running(); }
+    enum HostJobState : uint8_t { HOST_RUNNING = 1 << 0, HOST_PAUSED = 1 << 1 };
+    uint8_t host_job_state() const { return published_host_state.load(std::memory_order_acquire); }
     void poll_fence();
     bool loaded() const { return waiting; }
     bool stepping() const { return stepper.stop_depth != 0; }
@@ -160,6 +163,7 @@ private:
     Pause pause= NONE;
     bool pause_asked= false;
     bool stopping= false;
+    mutable std::atomic<uint8_t> published_host_state{0};
 };
 
 extern Program program;

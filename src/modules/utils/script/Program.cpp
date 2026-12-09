@@ -39,8 +39,12 @@ void Program::publish_state() const
     if(runner == nullptr)
         return;
 
+    uint8_t hs= (running() ? HOST_RUNNING : 0)
+              | ((suspended() && !loaded()) ? HOST_PAUSED : 0);
+    published_host_state.store(hs, std::memory_order_release);
+
     THEKERNEL->set_job_flags(pack_job_flags(
-        playing(), running(), paused(), loaded(), waits_for_blocks(), takes_console()));
+        playing(), running(), waits_for_blocks(), takes_console()));
 }
 
 void Program::on_module_loaded()

@@ -1,5 +1,6 @@
 #include "libs/Kernel.h"
 #include "MainButton.h"
+#include "modules/robot/Conveyor.h"
 #include "checksumm.h"
 #include "libs/utils.h"
 #include "ConfigTable.h"
@@ -334,12 +335,22 @@ void MainButton::update_led(uint8_t state)
     main_button_LED_B.set(b);
 }
 
+static uint8_t button_machine_state()
+{
+    uint8_t s = THEKERNEL->get_state();
+    if(s == IDLE && THEKERNEL->job_running()) return RUN;
+    if((s == IDLE || (s == RUN && THECONVEYOR.fenced().any))
+       && THEKERNEL->job_playing() && !THEKERNEL->job_running())
+        return SUSPEND;
+    return s;
+}
+
 void MainButton::handle_button()
 {
     bool pressed= button_state == BUTTON_SHORT_PRESSED || button_state == BUTTON_LONG_PRESSED;
     if(!e_stop.get() && button_state != BUTTON_LED_UPDATE && !pressed) return;
 
-    uint8_t state = THEKERNEL->get_state();
+    uint8_t state = button_machine_state();
 
     bool cover_open = cfg.stop_on_cover_open && !endstops.cover_closed();
     if(cover_open && !machine_task.is_halted() && THEKERNEL->job_running()) {
@@ -348,7 +359,7 @@ void MainButton::handle_button()
         } else {
             machine_task.hold(true, true);
         }
-        state = THEKERNEL->get_state();
+        state = button_machine_state();
     }
 
     update_power(state, false);
@@ -369,7 +380,7 @@ void MainButton::button_tick()
     if(++second_counter >= (uint32_t)cfg.poll_frequency) {
         second_counter = 0;
         check_12v();
-        uint8_t state = THEKERNEL->get_state();
+        uint8_t state = button_machine_state();
         update_power(state, true);
         update_timeouts(state, true);
     }

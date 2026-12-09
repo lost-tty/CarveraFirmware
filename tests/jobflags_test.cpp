@@ -22,7 +22,7 @@ struct ProgramModel {
     bool takes_console() const { return !playing || pause != NONE; }
 
     uint8_t flags() const {
-        return pack_job_flags(playing, running(), suspended(), loaded, waits, takes_console());
+        return pack_job_flags(playing, running(), waits, takes_console());
     }
 };
 
@@ -74,7 +74,6 @@ int main() {
         uint8_t f = p.flags();
         CHECK((f & JOB_PLAYING) != 0);
         CHECK((f & JOB_RUNNING) != 0);
-        CHECK((f & JOB_PAUSED) != 0);
         CHECK(p.takes_console());
         CHECK(job_flags_takes_console(f) == p.takes_console());
         CHECK(job_flags_takes_console(f));

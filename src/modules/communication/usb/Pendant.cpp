@@ -1,6 +1,7 @@
 #include "Pendant.h"
 #include "UsbHost.h"
 #include "libs/Kernel.h"
+#include "libs/StatusSummary.h"
 #include "Program.h"
 #include "libs/Logging.h"
 #include "Robot.h"
@@ -343,7 +344,7 @@ void Pendant::update_leds(uint32_t now)
 {
     if (!present) return;
     bool fast = (now / 250000) & 1, slow = (now / 1000000) & 1, pulse = (now % 1000000) < 200000;
-    uint8_t state = THEKERNEL->get_state();
+    uint8_t state = status_merge_state(THEKERNEL->get_state(), player.host_state());
     uint8_t v = 0;
     if (state == ALARM)                       v |= fast ? KEYBOARD_LED_NUMLOCK : 0;
     else if (state == HOLD || state == SUSPEND) v |= slow ? KEYBOARD_LED_NUMLOCK : 0;
