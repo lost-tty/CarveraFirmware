@@ -578,7 +578,7 @@ float Conveyor::feed_ahead(const StepCompress::Span &s)
 void Conveyor::flush_smoothing()
 {
     if(flush || !THEROBOT.smoothing_pending() || THEROBOT.smoothing_busy() ||
-       queue.is_full() || THEKERNEL->get_feed_hold() || machine_task.interrupted())
+       queue.is_full() || machine_task.is_feed_hold() || machine_task.interrupted())
         return;
 
     StepTicker &ticker= THEKERNEL->step_ticker;

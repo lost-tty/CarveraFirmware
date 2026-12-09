@@ -140,7 +140,7 @@ size_t MachineExec::status_fields(char *buf, size_t cap) const
     if (spindle_control != nullptr) {
         spindle_control->get_status(&ss);
         r.put("|S:%1.1f,%1.1f,%1.1f,%d", ss.current_rpm, ss.target_rpm, ss.factor,
-              int(THEKERNEL->get_vacuum_mode()));
+              int(THEROBOT.is_vacuum_mode()));
     }
 
     // get spindle temperature

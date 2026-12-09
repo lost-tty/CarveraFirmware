@@ -6,6 +6,7 @@
 #include "ConfigTable.h"
 #include "Logging.h"
 #include "Endstops.h"
+#include "Laser.h"
 #include "SwitchPublicAccess.h"
 #include "SwitchPool.h"
 #include "SwitchConfig.h"
@@ -183,7 +184,7 @@ void MainButton::check_12v()
     bool vacuum_on = SwitchPool::get_state(get_checksum("vacuum"), &pad) && pad.state;
     bool toolsensor_on = SwitchPool::get_state(get_checksum("toolsensor"), &pad) && pad.state;
 
-    using_12v = THEKERNEL->get_laser_mode() || vacuum_on || toolsensor_on;
+    using_12v = laser.is_laser_mode() || vacuum_on || toolsensor_on;
 }
 
 // both edges fire, so check the button rather than halting on release too
@@ -258,16 +259,16 @@ void MainButton::go_to_sleep()
     switch_power_12(0);
     switch_power_24(0);
     endstops.unhome_all();
-    THEKERNEL->set_sleeping(true);
+    set_sleeping(true);
     machine_task.halt(MANUAL, "sleeping");
 }
 
 bool MainButton::wake()
 {
     if(e_stop.get()) return false;
-    if(!THEKERNEL->is_sleeping()) return false;
+    if(!is_sleeping()) return false;
     if(machine_task.is_halted() && machine_task.halt_reason() != MANUAL) return false;
-    THEKERNEL->set_sleeping(false);
+    set_sleeping(false);
     sleep_idle_s = 0;
     power_fan_idle_s = 0;
     if(machine_task.is_halted()) {
@@ -354,7 +355,7 @@ void MainButton::handle_button()
 
     bool cover_open = cfg.stop_on_cover_open && !endstops.cover_closed();
     if(cover_open && !machine_task.is_halted() && THEKERNEL->job_running()) {
-        if(!THEKERNEL->is_feed_hold_enabled()) {
+        if(!machine_task.is_feed_hold_enabled()) {
             machine_task.halt(COVER_OPEN, "cover open");
         } else {
             machine_task.hold(true, true);

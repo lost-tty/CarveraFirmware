@@ -15,6 +15,7 @@
 #include "modules/robot/Planner.h"
 #include "modules/robot/Conveyor.h"
 #include "modules/tools/endstops/Endstops.h"
+#include "modules/utils/mainbutton/MainButton.h"
 #include "Persist.h"
 #include "mbed.h"
 
@@ -37,7 +38,7 @@ CONFIG_GROUPS(kernel_config_groups,
 void Kernel::configure(const void *cfg)
 {
     const KernelConfig &c = *(const KernelConfig *)cfg;
-    this->enable_feed_hold = c.enable_feed_hold;
+    machine_task.set_feed_hold_enabled(c.enable_feed_hold);
     step_ticker.set_jog_limit(c.jog_brake_limit);
     this->use_leds = !c.leds_disable;
 }
@@ -45,12 +46,6 @@ void Kernel::configure(const void *cfg)
 
 void Kernel::init()
 {
-    feed_hold = false;
-    enable_feed_hold = false;
-    laser_mode = false;
-    vacuum_mode = false;
-    sleeping = false;
-
     configure(ConfigTable::block(kernel_config_groups));
 
     this->adc.init();
@@ -102,13 +97,13 @@ void Kernel::init()
 // get current machine/hardware state (host job state is merged via StatusSummary)
 uint8_t Kernel::get_state()
 {
-    if (sleeping && (!machine_task.is_halted() || machine_task.halt_reason() == MANUAL)) {
+    if (mainbutton.is_sleeping() && (!machine_task.is_halted() || machine_task.halt_reason() == MANUAL)) {
         return SLEEP;
     } else if (machine_task.is_halted()) {
         return ALARM;
     } else if (endstops.is_homing()) {
         return HOME;
-    } else if (feed_hold) {
+    } else if (machine_task.is_feed_hold()) {
         return HOLD;
     } else if (machine_task.is_jogging()) {
         return JOG;

@@ -1,6 +1,5 @@
 #include "ToolHead.h"
 
-#include "libs/Kernel.h"
 #include "Gcode.h"
 #include "SpindleControl.h"
 #include "SwitchPool.h"
@@ -20,7 +19,7 @@ void ToolHead::on_module_loaded()
 void ToolHead::start(Gcode *gcode)
 {
 #ifndef NO_TOOLS_LASER
-    if(THEKERNEL->get_laser_mode()) {
+    if(laser.is_laser_mode()) {
         laser.start(gcode);
         return;
     }
@@ -32,7 +31,7 @@ void ToolHead::start(Gcode *gcode)
 void ToolHead::stop_all()
 {
 #ifndef NO_TOOLS_LASER
-    if(THEKERNEL->get_laser_mode()) laser.stop(nullptr);
+    if(laser.is_laser_mode()) laser.stop(nullptr);
     else
 #endif
     if(spindle_control != nullptr) spindle_control->stop(nullptr);
@@ -43,7 +42,7 @@ void ToolHead::stop_all()
 void ToolHead::stop(Gcode *gcode)
 {
 #ifndef NO_TOOLS_LASER
-    if(THEKERNEL->get_laser_mode()) {
+    if(laser.is_laser_mode()) {
         laser.stop(gcode);
         return;
     }

@@ -19,6 +19,7 @@ class StreamOutput;
 #include "libs/McodeRegistry.h"
 #include "SoftTimer.h"
 
+#include <atomic>
 #include <stdint.h>
 
 namespace mbed {
@@ -59,6 +60,7 @@ class Laser : public Module, public Killable {
         void set_scale(float s) { scale= s/100; }
         float get_scale() const { return scale*100; }
         bool set_laser_power(float p);
+        bool is_laser_mode() const { return laser_mode.load(std::memory_order_relaxed); }
 
     private:
         void set_proportional_power();
@@ -74,6 +76,8 @@ class Laser : public Module, public Killable {
         float test_power, maximum_power, minimum_power;
 
         int32_t ms_per_tick; // ms between each ticks, depends on PWM frequency
+
+        std::atomic<bool> laser_mode{false};
 
         struct {
             bool laser_on:1;      // set if the laser is on

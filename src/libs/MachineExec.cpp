@@ -10,6 +10,7 @@
 #include "modules/robot/MachineTask.h"
 #include "modules/robot/Robot.h"
 #include "modules/tools/atc/ATCHandler.h"
+#include "modules/tools/laser/Laser.h"
 #include "modules/tools/spindle/SpindleControl.h"
 #include "modules/tools/spindle/SpindlePublicAccess.h"
 #include "modules/tools/switch/SwitchPool.h"
@@ -49,8 +50,8 @@ ExecProgress MachineExec::progress() const
         machine_task.idle(),
         machine_task.work_pending(),
         machine_task.is_halted(),
-        THEKERNEL->get_feed_hold(),
-        THEKERNEL->is_feed_hold_enabled(),
+        machine_task.is_feed_hold(),
+        machine_task.is_feed_hold_enabled(),
         machine_task.is_jogging(),
         machine_task.homed(),
         gcode_dispatch.homed_check_enabled(),
@@ -227,7 +228,7 @@ static float spindle_is_on(void *)
     return (float)ss.state;
 }
 
-static float param_laser_mode(void *)    { return (float)THEKERNEL->get_laser_mode(); }
+static float param_laser_mode(void *)    { return (float)laser.is_laser_mode(); }
 static float param_homed(void *)         { return (float)THEROBOT.is_homed_all_axes(); }
 static float param_tlo(void *)           { return persist.tool_length(); }
 static float param_probe_x(void *)       { return probe_axis(0); }

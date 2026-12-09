@@ -113,6 +113,9 @@ public:
     void abort(uint8_t reason, const char *msg);
 
     void hold(bool on, bool stop_spindle = false);
+    bool is_feed_hold() const { return feed_hold.load(std::memory_order_acquire); }
+    bool is_feed_hold_enabled() const { return enable_feed_hold.load(std::memory_order_relaxed); }
+    void set_feed_hold_enabled(bool on) { enable_feed_hold.store(on, std::memory_order_relaxed); }
 
     bool unlock(StreamOutput *stream);
     void clear_halt();
@@ -187,6 +190,8 @@ private:
     char msg[64]{};   // the longest reason is 59 characters
     std::atomic<bool> draining{false};
     std::atomic<bool> stopping{false};
+    std::atomic<bool> feed_hold{false};
+    std::atomic<bool> enable_feed_hold{true};
     enum SpindleHold : uint8_t { SPINDLE_RUN, SPINDLE_WANT_PAUSE, SPINDLE_PAUSED };
     volatile SpindleHold spindle_hold{SPINDLE_RUN};
     volatile bool tracing{false};

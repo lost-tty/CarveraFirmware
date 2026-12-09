@@ -24,6 +24,7 @@
 #include "MachineTask.h"
 #include "Endstops.h"
 #include "ATCHandler.h"
+#include "Laser.h"
 #include "SpindleControl.h"
 #include "Pin.h"
 #include "StepperMotor.h"
@@ -703,7 +704,7 @@ void Robot::rotate_wcs_delta(float &dx, float &dy) const
 
 float Robot::head_offset(uint8_t axis) const
 {
-    return (THEKERNEL->get_laser_mode() && axis <= Z_AXIS) ? cfg.laser_offset[axis] : 0.0F;
+    return (laser.is_laser_mode() && axis <= Z_AXIS) ? cfg.laser_offset[axis] : 0.0F;
 }
 
 // converts machine position (without compensation transform) to work coordinate system (inverse transform)
@@ -1272,7 +1273,7 @@ void Robot::vacuum_mode(Gcode *gcode)
 {
     if (gcode->subcode() != 0) return;
     bool on= gcode->m() == 331;
-    THEKERNEL->set_vacuum_mode(on);
+    vacuum_mode_on.store(on, std::memory_order_relaxed);
 
     struct spindle_status ss;
     if (spindle_control != nullptr) {

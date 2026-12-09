@@ -8,6 +8,7 @@ uint8_t Profile::used= 0;
 #include "Conveyor.h"
 #include "Robot.h"
 #include "Endstops.h"
+#include "modules/utils/mainbutton/MainButton.h"
 #include "libs/Kernel.h"
 #include "libs/MainWake.h"
 #include "libs/StepTicker.h"
@@ -318,7 +319,7 @@ void MachineTask::trace()
     int used= 0;
     THECONVEYOR.each_slot([&](Conveyor::Planned p) { if(!p.free) used++; });
     uint8_t m= t.motion();
-    bool hold= THEKERNEL->get_feed_hold();
+    bool hold= is_feed_hold();
     if(m == traced_motion && used == traced_used && hold == traced_hold) return;
     traced_motion= m; traced_used= used; traced_hold= hold;
     uint32_t now= us_ticker_read();
@@ -357,10 +358,10 @@ void MachineTask::tick()
         THECONVEYOR.flush_queue();
         ticker.release(false);
     } else if(m == StepTicker::HELD || m == StepTicker::IDLE) {
-        if(THEKERNEL->get_feed_hold() && spindle_hold == SPINDLE_WANT_PAUSE) {
+        if(is_feed_hold() && spindle_hold == SPINDLE_WANT_PAUSE) {
             spindle_hold= (spindle_control != nullptr && spindle_control->pause())
                           ? SPINDLE_PAUSED : SPINDLE_RUN;
-        } else if(!THEKERNEL->get_feed_hold()) {
+        } else if(!is_feed_hold()) {
             if(spindle_hold == SPINDLE_PAUSED && !spin_up_paused_spindle())
                 return;
             if(m == StepTicker::HELD) {
@@ -375,7 +376,7 @@ void MachineTask::tick()
     if(THECONVEYOR.is_idle()) {
         rested_at= now;
     } else if(!is_halted() && !stopping && !clearing && !draining && !THECONVEYOR.flushing() &&
-              ticker.motion() == StepTicker::MOVING && !THEKERNEL->get_feed_hold() &&
+              ticker.motion() == StepTicker::MOVING && !is_feed_hold() &&
               now - rested_at >= pdMS_TO_TICKS(k_rest_ms) &&
               ticker.steps().ticks_queued() >= (uint32_t)(ticker.rate() * (k_rest_cushion_ms / 1000.0F))) {
         vTaskDelay(k_rest_ticks);
@@ -391,8 +392,8 @@ void MachineTask::tick()
 // from interrupts too, so it only sets flags and cuts power: no queue, no waiting
 void MachineTask::halt(uint8_t why, const char *what)
 {
-    if(!is_halted() || (THEKERNEL->is_sleeping() && reason == MANUAL && why != MANUAL)) {
-        if(why != MANUAL) THEKERNEL->set_sleeping(false);
+    if(!is_halted() || (mainbutton.is_sleeping() && reason == MANUAL && why != MANUAL)) {
+        if(why != MANUAL) mainbutton.set_sleeping(false);
         reason= why;
         strncpy(msg, what != nullptr ? what : "halted", sizeof(msg) - 1);
         msg[sizeof(msg) - 1]= '\0';
@@ -430,10 +431,10 @@ void MachineTask::abort(uint8_t why, const char *what)
 
 void MachineTask::hold(bool on, bool stop_spindle)
 {
-    if(!THEKERNEL->is_feed_hold_enabled()) return;
+    if(!is_feed_hold_enabled()) return;
     if(on && stop_spindle && spindle_hold == SPINDLE_RUN) spindle_hold= SPINDLE_WANT_PAUSE;
     if(!on && spindle_hold == SPINDLE_WANT_PAUSE) spindle_hold= SPINDLE_RUN;
-    if(THEKERNEL->get_feed_hold() == on) return;
+    if(is_feed_hold() == on) return;
     set_hold(on);
 }
 
@@ -445,7 +446,7 @@ bool MachineTask::spin_up_paused_spindle()
     TickType_t start= xTaskGetTickCount();
     while(xTaskGetTickCount() - start < pdMS_TO_TICKS(4000)) {
         watchdog.alive();
-        if(is_halted() || stopping || THEKERNEL->get_feed_hold())
+        if(is_halted() || stopping || is_feed_hold())
             return false;
         spindle_status ss{};
         spindle_control->get_status(&ss);
@@ -453,7 +454,7 @@ bool MachineTask::spin_up_paused_spindle()
             return true;
         vTaskDelay(pdMS_TO_TICKS(20));
     }
-    if(!is_halted() && !stopping && !THEKERNEL->get_feed_hold())
+    if(!is_halted() && !stopping && !is_feed_hold())
         halt(SPINDLE_STALL, "spindle spin-up timeout");
     return false;
 }
@@ -473,13 +474,13 @@ void MachineTask::stop_motion()
     ticker.release(false);
     while(!is_halted() && THECONVEYOR.flushing()) tick();
     spindle_hold= SPINDLE_RUN;
-    if(THEKERNEL->get_feed_hold())
+    if(is_feed_hold())
         set_hold(false);
 }
 
 void MachineTask::set_hold(bool on)
 {
-    THEKERNEL->set_feed_hold(on);
+    feed_hold.store(on, std::memory_order_release);
     THEKERNEL->step_ticker.hold(on);
     if(tracing) {
         uint32_t now= us_ticker_read();
@@ -503,8 +504,8 @@ bool MachineTask::unlock(StreamOutput *stream)
 
 void MachineTask::clear_halt()
 {
-    THEKERNEL->set_sleeping(false);
-    THEKERNEL->set_feed_hold(false);
+    mainbutton.set_sleeping(false);
+    feed_hold.store(false, std::memory_order_release);
     THEKERNEL->step_ticker.hold(false);   // a hold from before the halt would keep the ticker from fetching
     Killable::restore_all();
 
@@ -575,7 +576,7 @@ void MachineTask::loop()
         bool quiet= !draining && !stopping && !clearing
                  && uxQueueMessagesWaiting(full_slots) == 0 && THECONVEYOR.is_idle();
         if(quiet) xEventGroupSetBits(state, k_idle);
-        if(THEKERNEL->get_feed_hold()) xEventGroupSetBits(state, k_held);
+        if(is_feed_hold()) xEventGroupSetBits(state, k_held);
         else xEventGroupClearBits(state, k_held);
         bool changed= (xEventGroupGetBits(state) ^ was) & (k_idle | k_held);
         xTaskResumeAll();

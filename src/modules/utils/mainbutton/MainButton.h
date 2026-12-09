@@ -7,6 +7,7 @@
 #include "mbed.h"
 #include "SoftTimer.h"
 #include "SimpleShell.h"
+#include <atomic>
 
 class MainButton : public Module, public Killable {
     public:
@@ -25,6 +26,8 @@ class MainButton : public Module, public Killable {
         }
         void sleep() { go_to_sleep(); }
         bool wake();
+        bool is_sleeping() const { return sleeping.load(std::memory_order_acquire); }
+        void set_sleeping(bool on) { sleeping.store(on, std::memory_order_release); }
         void set_power_12(bool on) { switch_power_12(on); }
         void set_power_24(bool on) { switch_power_24(on); }
         MainButton()
@@ -93,6 +96,7 @@ class MainButton : public Module, public Killable {
 
         bool using_12v;
         bool light_auto_off;
+        std::atomic<bool> sleeping{false};
 };
 
 extern MainButton mainbutton;

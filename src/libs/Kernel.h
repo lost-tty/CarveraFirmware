@@ -31,19 +31,6 @@ class Kernel {
         bool is_using_leds() const { return use_leds; }
         void configure(const void *cfg);
 
-        void set_feed_hold(bool f) { feed_hold= f; }
-        bool get_feed_hold() const { return feed_hold; }
-        // Volatile: MachineTask and the pendant read it.
-        bool is_feed_hold_enabled() const { return enable_feed_hold; }
-
-        void set_laser_mode(bool f) { laser_mode = f; }
-        bool get_laser_mode() const { return laser_mode; }
-
-        void set_vacuum_mode(bool f) { vacuum_mode = f; }
-        bool get_vacuum_mode() const { return vacuum_mode; }
-        void set_sleeping(bool f) { sleeping = f; }
-        bool is_sleeping() const { return sleeping; }
-
         // Authoritative execution-side view of job playback state, published by the
         // player (today in-process via Program, later over UART from a host MCU).
         void set_job_flags(uint8_t flags) { job_flags = flags; }
@@ -63,15 +50,7 @@ class Kernel {
         mbed::I2C i2c;
 
         volatile uint8_t job_flags{JOB_CONSOLE};
-
-        struct {
-            bool feed_hold:1;
-            volatile bool enable_feed_hold:1;
-            bool use_leds:1;
-            bool laser_mode:1;
-            bool vacuum_mode:1;
-            bool sleeping:1;
-        };
+        bool use_leds{true};
 
 };
 

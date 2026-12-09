@@ -153,14 +153,14 @@ void Laser::shell(void *self, const char *cmd, std::string args, StreamOutput *s
 
 void Laser::sub_on(std::string, StreamOutput *)
 {
-    THEKERNEL->set_laser_mode(true);
+    laser_mode.store(true, std::memory_order_relaxed);
     laser_pin->set(true);
     printk("turning laser mode on\n");
 }
 
 void Laser::sub_off(std::string, StreamOutput *)
 {
-    THEKERNEL->set_laser_mode(false);
+    laser_mode.store(false, std::memory_order_relaxed);
     laser_pin->set(false);
     testing = false;
     set_laser_power(0);
@@ -169,12 +169,12 @@ void Laser::sub_off(std::string, StreamOutput *)
 
 void Laser::sub_status(std::string, StreamOutput *)
 {
-    printk("laser mode state: %s\n", THEKERNEL->get_laser_mode() ? "on" : "off");
+    printk("laser mode state: %s\n", is_laser_mode() ? "on" : "off");
 }
 
 void Laser::sub_test(std::string, StreamOutput *stream)
 {
-    if(THEKERNEL->get_laser_mode()) testing = true;
+    if(is_laser_mode()) testing = true;
     else stream->printf("error:not in laser mode\n");
 }
 
@@ -188,7 +188,7 @@ void Laser::kill()
 
 void Laser::get_status(struct laser_status *t)
 {
-    t->mode = THEKERNEL->get_laser_mode();
+    t->mode = is_laser_mode();
     t->state = this->laser_on;
     t->testing = this->testing;
     float p = pwm_pin->read();
@@ -213,15 +213,15 @@ void Laser::stop(Gcode *gcode)
 // M321: into laser mode. The laser_on script empties the spindle and moves the Z origin.
 void Laser::enter_laser_mode(Gcode *gcode)
 {
-    if(THEKERNEL->get_laser_mode()) return;
-    THEKERNEL->set_laser_mode(true);
+    if(is_laser_mode()) return;
+    laser_mode.store(true, std::memory_order_relaxed);
     this->laser_pin->set(true);
     printk("turning laser mode on\n");
 }
 
 void Laser::enter_cnc_mode(Gcode *gcode)
 {
-    THEKERNEL->set_laser_mode(false);
+    laser_mode.store(false, std::memory_order_relaxed);
     this->laser_pin->set(false);
     this->laser_on = false;
     this->testing = false;
@@ -305,7 +305,7 @@ bool Laser::get_laser_power(float& power) const
 // called every millisecond from timer ISR
 void Laser::set_proportional_power()
 {
-	if (!THEKERNEL->get_laser_mode()) {
+	if (!is_laser_mode()) {
 		return;
 	}
     if (this->testing) {
@@ -352,5 +352,5 @@ void Laser::cleanup()
 {
     this->laser_on = false;
     this->testing = false;
-    THEKERNEL->set_laser_mode(false);
+    laser_mode.store(false, std::memory_order_relaxed);
 }

@@ -55,6 +55,7 @@ class Robot : public Module {
         void soft_endstops_gcode(Gcode *);
         void speed_override(Gcode *);
         void vacuum_mode(Gcode *);
+        bool is_vacuum_mode() const { return vacuum_mode_on.load(std::memory_order_relaxed); }
         void wait_for_moves(Gcode *);
         void arm_solution_gcode(Gcode *);
         void report_settings();
@@ -309,6 +310,7 @@ class Robot : public Module {
         static const uint8_t k_keepout_zones= 4;
         KeepOut keepout[k_keepout_zones];
         bool keepout_on= true;
+        std::atomic<bool> vacuum_mode_on{false};
 
         struct {
             float mm_per_arc_segment, mm_max_arc_error;

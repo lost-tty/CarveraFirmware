@@ -6,7 +6,7 @@
 */
 
 #include "libs/Module.h"
-#include "libs/Kernel.h"
+#include "Robot.h"
 #include "Gcode.h"
 #include "Conveyor.h"
 #include "SpindleControl.h"
@@ -36,7 +36,7 @@ void SpindleControl::start(Gcode *gcode)
         return;
     }
 
-    if(THEKERNEL->get_vacuum_mode()) {
+    if(THEROBOT.is_vacuum_mode()) {
         bool b = true;
         SwitchPool::set_state(vacuum_checksum, b);
     }
@@ -47,7 +47,7 @@ void SpindleControl::start(Gcode *gcode)
 
 void SpindleControl::stop(Gcode *gcode)
 {
-    if(THEKERNEL->get_vacuum_mode()) {
+    if(THEROBOT.is_vacuum_mode()) {
         bool b = false;
         SwitchPool::set_state(vacuum_checksum, b);
     }

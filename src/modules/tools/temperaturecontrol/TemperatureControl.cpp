@@ -5,11 +5,11 @@
       You should have received a copy of the GNU General Public License along with Smoothie. If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include "libs/Kernel.h"
 #include <math.h>
 #include "TemperatureControl.h"
 #include "TemperatureControlPool.h"
 #include "SpindleTempConfig.h"
+#include "Laser.h"
 
 #include "Logging.h"
 #include "Gcode.h"
@@ -194,7 +194,7 @@ void TemperatureControl::drive_fan(float temp)
     if(fan_switch_cs == 0) return;
 
     float power= 0;
-    if(THEKERNEL->get_laser_mode()) power= cfg.power_laser;
+    if(laser.is_laser_mode()) power= cfg.power_laser;
     else if(temp >= cfg.threshold_temp) {
         power= cfg.power_init
             + (temp - cfg.threshold_temp) * cfg.power_step;
