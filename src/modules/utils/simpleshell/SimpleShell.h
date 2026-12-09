@@ -76,3 +76,5 @@ private:
     static void help_cmd(void *, const char *, string, StreamOutput *stream);
     static RegisteredTable *registered_tables;
 };
+
+extern SimpleShell simpleshell;

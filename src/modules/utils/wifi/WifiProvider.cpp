@@ -482,10 +482,10 @@ void WifiProvider::service_flash()
             f_unlink(t->partial.c_str());
     }
     if (ok && fr == FR_OK)
-        THEKERNEL->streams.printf("wifi flash %s complete: %lu bytes\r\n",
+        printk("wifi flash %s complete: %lu bytes\r\n",
                                   t->write ? "write verified" : "read", (unsigned long)t->done);
     else
-        THEKERNEL->streams.printf("error:wifi flash transfer after %lu bytes at 0x%08lx (module 0x%04x, FatFs %u)\r\n",
+        printk("error:wifi flash transfer after %lu bytes at 0x%08lx (module 0x%04x, FatFs %u)\r\n",
                                   (unsigned long)t->done, (unsigned long)address, status, (unsigned)fr);
     if (refusal.len) {
         static const char hex[] = "0123456789abcdef";
@@ -495,7 +495,7 @@ void WifiProvider::service_flash()
             text[2 * i + 1] = hex[refusal.payload[i] & 15];
         }
         text[2 * refusal.len] = 0;
-        THEKERNEL->streams.printf("M8266 cmd 0x46 refusal payload (%u bytes): %s\r\n",
+        printk("M8266 cmd 0x46 refusal payload (%u bytes): %s\r\n",
                                   (unsigned)refusal.len, text);
     }
     delete t;

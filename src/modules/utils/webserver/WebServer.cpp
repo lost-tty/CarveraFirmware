@@ -3,7 +3,7 @@
 #include "WifiProvider.h"
 #include "ConfigTable.h"
 #include "ConfigStore.h"
-#include "libs/Kernel.h"
+#include "libs/StreamOutputPool.h"
 #include "libs/Logging.h"
 #include "libs/Frame.h"
 #include "libs/SharedBuffer.h"
@@ -893,7 +893,7 @@ void WebServer::begin_ws(WebPeer* p)
     p->state = WebPeer::WS;
     p->ws_stage = 0;
     p->since = xTaskGetTickCount();
-    THEKERNEL->streams.append_stream(&console);
+    console_bus.append_stream(&console);
     console_watch.add(&console);
 }
 
@@ -1040,7 +1040,7 @@ void WebServer::begin_stream(WebPeer* p)
     }
     p->state = WebPeer::STREAM;
     p->since = xTaskGetTickCount();
-    THEKERNEL->streams.append_stream(&console);
+    console_bus.append_stream(&console);
     console_watch.add(&console);
 }
 
@@ -1608,7 +1608,7 @@ void WebServer::release(WebPeer* p)
     p->state = WebPeer::FREE;
     if (was_stream && stream_count() == 0) {
         console_watch.remove(&console);
-        THEKERNEL->streams.remove_stream(&console);
+        console_bus.remove_stream(&console);
     }
 }
 

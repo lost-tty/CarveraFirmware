@@ -77,4 +77,7 @@ private:
     uint8_t count = 0;
 };
 
+// Host-side broadcast bus for connected console clients (USB serial, TCP, WebUI).
+extern StreamOutputPool console_bus;
+
 #endif

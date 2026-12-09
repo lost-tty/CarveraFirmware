@@ -9,6 +9,7 @@
 
 #include "SimpleShell.h"
 #include "libs/Kernel.h"
+#include "libs/StreamOutputPool.h"
 #include "libs/nuts_bolts.h"
 #include "libs/utils.h"
 #include "SerialConsole.h"
@@ -97,7 +98,7 @@ void Player::run_host_mcode(unsigned m)
                 program.ask_pause();
             break;
         case 27:
-            progress_command("-b", &THEKERNEL->streams);
+            progress_command("-b", &console_bus);
             break;
         case 333:
         case 334:
@@ -105,7 +106,7 @@ void Player::run_host_mcode(unsigned m)
             printk("turning optional stop mode %s\r\n", m1_stops ? "on" : "off");
             break;
         case 601:
-            resume(&THEKERNEL->streams);
+            resume(&console_bus);
             break;
     }
 }

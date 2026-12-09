@@ -1,6 +1,7 @@
 #include "Program.h"
 
-#include "libs/Kernel.h"
+#include "libs/StreamOutputPool.h"
+#include "libs/JobFlags.h"
 #include "libs/MachineExec.h"
 #include "libs/StreamOutput.h"
 #include "libs/Logging.h"
@@ -75,7 +76,7 @@ bool Program::remap(const char *sub, const gcode::Words &words, std::string &err
     if(in_sub() || !files.has(sub))
         return false;
 
-    if(call(sub, nullptr, 0, &THEKERNEL->streams, err)) {
+    if(call(sub, nullptr, 0, &console_bus, err)) {
         for (const gcode::Word &w : words) {
             char local[2]= {(char)tolower(w.letter), 0};
             if(w.letter != 'G' && w.letter != 'M' && !runner->set_local(local, w.value)) {

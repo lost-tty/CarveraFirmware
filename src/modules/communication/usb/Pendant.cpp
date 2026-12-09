@@ -2,6 +2,7 @@
 #include "UsbHost.h"
 #include "libs/Kernel.h"
 #include "libs/Logging.h"
+#include "libs/StreamOutputPool.h"
 #include "libs/MachineExec.h"
 #include "libs/MainWake.h"
 #include "libs/SerialMessage.h"
@@ -191,7 +192,7 @@ static void mdi(const char *fmt, int32_t value = 0)
 {
     char text[16];
     snprintf(text, sizeof(text), fmt, (int)value);
-    player_task.run_line(SerialMessage{&THEKERNEL->streams, text});
+    player_task.run_line(SerialMessage{&console_bus, text});
 }
 
 void Pendant::serve()
@@ -200,7 +201,7 @@ void Pendant::serve()
     if (xQueueReceive(requests, &r, 0) != pdTRUE)
         return;
 
-    StreamOutput *all = &THEKERNEL->streams;
+    StreamOutput *all = &console_bus;
     switch (r.what) {
         case Request::UNLOCK:
             player_task.run_command("$X", all);

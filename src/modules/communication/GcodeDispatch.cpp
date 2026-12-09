@@ -9,6 +9,7 @@
 
 #include "libs/Kernel.h"
 #include "libs/Logging.h"
+#include "libs/StreamOutputPool.h"
 #include "libs/MachineParams.h"
 #include "libs/HostHooks.h"
 #include "libs/Settings.h"
@@ -190,7 +191,7 @@ SubmitResult GcodeDispatch::submit_cmd(const ExecCmd &cmd)
     if(has_cmd) {
         const gcode::Word &w= words[cmd.cmd_index];
         if(w.letter == 'M' && unsigned(w.value) == 999) {
-            machine_task.unlock(&THEKERNEL->streams);
+            machine_task.unlock(&console_bus);
             return SubmitResult::ACCEPTED;
         }
     }

@@ -6,7 +6,7 @@
 #include "Player.h"
 #include "Program.h"
 #include "SimpleShell.h"
-#include "libs/Kernel.h"
+#include "libs/StreamOutputPool.h"
 #include "libs/Logging.h"
 #include "libs/Watchdog.h"
 
@@ -52,7 +52,7 @@ void PlayerTask::run(void *self)
 void PlayerTask::loop()
 {
     if(machine_exec.homes_on_boot())
-        program.home(&THEKERNEL->streams);
+        program.home(&console_bus);
 
     program.run_sub("boot");
     while(true) {

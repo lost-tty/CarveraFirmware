@@ -9,7 +9,6 @@
 #define KERNEL_H
 
 #include "Module.h"
-#include "StreamOutputPool.h"
 #include "StepTicker.h"
 #include "Planner.h"
 #include "Adc.h"
@@ -26,6 +25,7 @@
 #define MAX_WCS 9UL
 //Module manager
 class Module;
+class StreamOutput;
 class Conveyor;
 class SerialConsole;
 class GcodeDispatch;
@@ -105,7 +105,6 @@ class Kernel {
 
         // These modules are available to all other modules
         SerialConsole*    serial;
-        StreamOutputPool  streams;
         Planner           planner;
         StepTicker        step_ticker;
         Adc               adc;

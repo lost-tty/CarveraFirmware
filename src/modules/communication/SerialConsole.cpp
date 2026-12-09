@@ -10,7 +10,7 @@
 #include <stdarg.h>
 using std::string;
 #include "libs/Module.h"
-#include "libs/Kernel.h"
+#include "libs/StreamOutputPool.h"
 #include "libs/nuts_bolts.h"
 #include "SerialConsole.h"
 #include "libs/RingBuffer.h"
@@ -31,7 +31,7 @@ void SerialConsole::on_module_loaded() {
     this->serial.attach(this, &SerialConsole::on_serial_char_received, mbed::Serial::RxIrq);
 
     // Add to the pack of streams kernel can call to, for example for broadcasting
-    THEKERNEL->streams.append_stream(this);
+    console_bus.append_stream(this);
 
     static Kernel::Service io_svc;
     Kernel::add_io_service(io_svc, [](void *p) { static_cast<SerialConsole *>(p)->service(); }, this);

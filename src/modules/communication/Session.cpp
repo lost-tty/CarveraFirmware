@@ -3,7 +3,7 @@
 #include "modules/utils/wifi/WifiLink.h"
 #include "FileTransfer.h"
 #include "ConsoleWatch.h"
-#include "libs/Kernel.h"
+#include "libs/StreamOutputPool.h"
 
 #include <string>
 
@@ -18,7 +18,7 @@ void Session::bind(WifiLink* owner, uint8_t link, const uint8_t ip[4], uint16_t 
     who = Endpoint(ip, port);
     rx_bytes = tx_bytes = 0;
     // the client gets broadcasts as a stream of the kernel's pool while it is connected
-    THEKERNEL->streams.append_stream(this);
+    console_bus.append_stream(this);
     drop_queued();
     set_cwd("/");
     fresh = true;
@@ -26,7 +26,7 @@ void Session::bind(WifiLink* owner, uint8_t link, const uint8_t ip[4], uint16_t 
 
 void Session::release()
 {
-    THEKERNEL->streams.remove_stream(this);
+    console_bus.remove_stream(this);
     file_transfer.cancel_if(this);
     console_watch.remove(this);
     drop_queued();

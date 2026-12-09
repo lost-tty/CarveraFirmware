@@ -6,6 +6,7 @@
 */
 
 #include "libs/Kernel.h"
+#include "libs/StreamOutputPool.h"
 #include "libs/utils.h"
 #include "SimpleShell.h"
 #include "system_LPC17xx.h"
@@ -202,7 +203,7 @@ void system_reset( bool dfu )
 // Convert a path indication ( absolute or relative ) into a path ( absolute )
 std::string absolute_from_relative( std::string path, const StreamOutput *sink )
 {
-    const StreamOutput *on = sink ? sink : &THEKERNEL->streams;
+    const StreamOutput *on = sink ? sink : &console_bus;
     string cwd = on->cwd();
 
     if ( path.length() > 1 && path.back() == '/' ) {
