@@ -322,7 +322,7 @@ int main() {
     NVIC_SetVector(SysTick_IRQn, (uintptr_t)xPortSysTickHandler);
 
     // Create a FreeRTOS task main loop
-    TaskHandle_t xHandle = xTaskCreateStatic(
+    xTaskCreateStatic(
         vTaskMainLoop,        // Task function
         "Main",               // Task name (for debugging)
         MAINLOOP_STACK_SIZE,  // Stack size (in words, not bytes)

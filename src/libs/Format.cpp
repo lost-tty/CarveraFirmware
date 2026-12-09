@@ -727,7 +727,7 @@ double parse(const char *s, char **end)
             p += 5;
 
         if (end)
-            *end = (char *)p;
+            *end = const_cast<char *>(p);
 
         double v = nan ? NAN : INFINITY;
         return negative ? -v : v;
@@ -763,7 +763,7 @@ double parse(const char *s, char **end)
     }
     if (!any) {
         if (end)
-            *end = (char *)s;
+            *end = const_cast<char *>(s);
 
         return 0;
     }
@@ -785,7 +785,7 @@ double parse(const char *s, char **end)
         }
     }
     if (end)
-        *end = (char *)p;
+        *end = const_cast<char *>(p);
 
     // exact powers of ten: one rounding when both factors are exact
     static const double k_pow10[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
@@ -847,10 +847,13 @@ int sprintf(char *buf, const char *format, ...)
 }
 
 // newlib's integer-only variants, which strftime uses
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-attributes"
 int vsniprintf(char *, size_t, const char *, va_list) __attribute__((alias("vsnprintf")));
 int sniprintf(char *, size_t, const char *, ...) __attribute__((alias("snprintf")));
 int vsiprintf(char *, const char *, va_list) __attribute__((alias("vsprintf")));
 int siprintf(char *, const char *, ...) __attribute__((alias("sprintf")));
+#pragma GCC diagnostic pop
 
 double strtod(const char *s, char **end)
 {

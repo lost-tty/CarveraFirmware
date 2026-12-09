@@ -29,9 +29,9 @@ class Switch : public Module, public Killable {
         Switch(): Switch(0) {};
 
         Switch(uint16_t name)
-            : name_checksum(name),
-            pwm_timer("PWMTimer", 1, true, this->sigmadelta_pin, &Pwm::on_tick)
+            : pwm_timer("PWMTimer", 1, true, this->sigmadelta_pin, &Pwm::on_tick)
         {
+            name_checksum= name;
             // kill() can run from the e-stop interrupt before the config is read
             output_type= NONE;
             ignore_on_halt= false;

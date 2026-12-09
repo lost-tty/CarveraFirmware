@@ -27,10 +27,13 @@ public:
      * - The timer callback runs in the context of the FreeRTOS Timer Service Task. Avoid blocking operations
      *   or lengthy computations in the callback to prevent delaying other timers.
      */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpmf-conversions"
     template <typename T>
     SoftTimer(const char* name, uint32_t periodMs, bool autoReload, T* object, void (T::*method)())
         : timerHandle(nullptr), object_(static_cast<void*>(object)),
-          memberFunction_(reinterpret_cast<MemberFunctionPointer>(method)) {
+          memberFunction_(reinterpret_cast<MemberFunctionPointer>(method))
+    {
 
         timerHandle = xTimerCreateStatic(
             name,
@@ -41,6 +44,7 @@ public:
             &timerBuffer_
         );
     }
+#pragma GCC diagnostic pop
 
     ~SoftTimer() {
         xTimerDelete(timerHandle, 0);

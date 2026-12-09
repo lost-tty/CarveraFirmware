@@ -20,12 +20,7 @@
 #define configMAX_TASK_NAME_LEN	        ( 8 )
 #define configUSE_TRACE_FACILITY        1
 // `task` shows each task's share of the CPU; the microsecond ticker is the clock
-#include <stdint.h>
-#ifdef __cplusplus
-extern "C" uint32_t us_ticker_read(void);
-#else
-uint32_t us_ticker_read(void);
-#endif
+#include "us_ticker_api.h"
 #define configGENERATE_RUN_TIME_STATS   1
 #define portCONFIGURE_TIMER_FOR_RUN_TIME_STATS()
 #define portGET_RUN_TIME_COUNTER_VALUE() us_ticker_read()

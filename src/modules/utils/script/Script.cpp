@@ -742,11 +742,12 @@ bool Runner::Store::set(int n, float v)
 {
     if (n >= 1 && n <= (int)MAX_ARGS && !r.at_main()) {
         Frame &f = r.top();
-        if (r.n_args < f.base + n) {
-            if (f.base + n > MAX_ARG_POOL)
+        unsigned need = (unsigned)f.base + (unsigned)n;
+        if (r.n_args < need) {
+            if (need > MAX_ARG_POOL)
                 return false;
 
-            while (r.n_args < f.base + n)
+            while (r.n_args < need)
                 r.args[r.n_args++] = 0;
         }
         r.args[f.base + n - 1] = v;

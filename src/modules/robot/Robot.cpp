@@ -1740,7 +1740,15 @@ uint8_t Robot::accel_knots(const Block &b, float w[], float a[]) const
         at[n++] = torque[i].knee / s;
         at[n++] = torque[i].end / s;
     }
-    std::sort(at, at + n);
+    for (uint8_t i = 1; i < n; i++) {
+        float key = at[i];
+        uint8_t j = i;
+        while (j > 0 && at[j - 1] > key) {
+            at[j] = at[j - 1];
+            j--;
+        }
+        at[j] = key;
+    }
 
     // between two of these each term is linear in speed^2: where the lowest changes, the two
     // cross

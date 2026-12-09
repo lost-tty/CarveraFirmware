@@ -626,7 +626,7 @@ u16 WifiLink::send_locked(const char* ip_str, u16 port, u8 link, const u8* data,
 {
     char* addr = const_cast<char*>(ip_str);
     if (src == nullptr)
-        return M8266WIFI_SPI_Send_Data_to_TcpClient((u8*)(data + at), len, link, addr, port,
+        return M8266WIFI_SPI_Send_Data_to_TcpClient(const_cast<u8*>(data + at), len, link, addr, port,
                                                     status);
 
     Reading from = { src, at };

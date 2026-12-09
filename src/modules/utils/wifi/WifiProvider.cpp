@@ -872,10 +872,11 @@ void WifiProvider::connect_ap(struct ap_conn_info *s)
     }
 }
 
-bool WifiProvider::config_ap(AP_PARAM_TYPE type, u8* value, u8 len, const char* what)
+bool WifiProvider::config_ap(AP_PARAM_TYPE type, const void* value, u8 len, const char* what)
 {
     u16 status = 0;
-    u8 ok = locked([&] { return M8266WIFI_SPI_Config_AP_Param(type, value, len, 1, &status); });
+    u8* raw = static_cast<u8*>(const_cast<void*>(value));
+    u8 ok = locked([&] { return M8266WIFI_SPI_Config_AP_Param(type, raw, len, 1, &status); });
     if (!ok)
         module_error(what, status);
 
@@ -890,7 +891,7 @@ void WifiProvider::set_ap_channel(uint8_t channel)
 
 void WifiProvider::set_ap_ssid(const char *ssid)
 {
-    if (config_ap(AP_PARAM_TYPE_SSID, (u8*)ssid, strlen(ssid), "set AP SSID"))
+    if (config_ap(AP_PARAM_TYPE_SSID, ssid, strlen(ssid), "set AP SSID"))
         printk("WiFi AP SSID changed to %s\n", ssid);
 }
 
@@ -909,7 +910,7 @@ void WifiProvider::set_ap_password(const char *password)
     }
 
     u8 authmode = strlen(password) == 0 ? 0 : 4;
-    if (config_ap(AP_PARAM_TYPE_PASSWORD, (u8*)password, strlen(password), "set AP password"))
+    if (config_ap(AP_PARAM_TYPE_PASSWORD, password, strlen(password), "set AP password"))
         printk("WiFi AP Password changed to %s\n", password);
 
     config_ap(AP_PARAM_TYPE_AUTHMODE, &authmode, 1, "set AP authmode");

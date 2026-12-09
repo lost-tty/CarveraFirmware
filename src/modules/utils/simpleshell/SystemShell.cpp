@@ -6,7 +6,6 @@
 #include "modules/robot/MachineTask.h"
 #include "modules/robot/Robot.h"
 #include "modules/robot/Block.h"
-#include "rtc_time.h"
 #include "mri.h"
 #include "mbed.h"
 #include "FreeRTOS.h"
@@ -74,7 +73,7 @@ static void mem_cmd(void *, const char *, string parameters, StreamOutput *strea
 
             uint8_t *currentBlock = xHeapRegions[i].pucStartAddress;
             while (currentBlock < xHeapRegions[i].pucStartAddress + xHeapRegions[i].xSizeInBytes) {
-                BlockLink_t *pxBlock = (BlockLink_t *)currentBlock;
+                BlockLink_t *pxBlock = (BlockLink_t *)(void *)currentBlock;
                 size_t blockSize = pxBlock->xBlockSize & ~heapBLOCK_ALLOCATED_BITMASK;
                 bool isFree = (pxBlock->xBlockSize & heapBLOCK_ALLOCATED_BITMASK) == 0;
 

@@ -160,7 +160,7 @@ void SimpleShell::run(const std::string &line, StreamOutput *stream)
 
 void SimpleShell::run_command(const std::string &line, StreamOutput *stream)
 {
-    SerialMessage new_message{stream, line, 0};
+    SerialMessage new_message{stream, line, 0, nullptr};
     string possible_command = line;
 
     size_t i = possible_command.find_first_not_of(" \t");
@@ -178,7 +178,7 @@ void SimpleShell::run_command(const std::string &line, StreamOutput *stream)
        && (possible_command[i + 1] == 'F' || possible_command[i + 1] == 'O')
        && (i + 2 == possible_command.size() || possible_command[i + 2] == ' ' || possible_command[i + 2] == '\t')) {
         const char *mcode = possible_command[i + 1] == 'F' ? "M220" : "M223";
-        player_task.run_line({stream, std::string(mcode) + possible_command.substr(i + 2), 0});
+        player_task.run_line({stream, std::string(mcode) + possible_command.substr(i + 2), 0, nullptr});
         return;
     }
     size_t end= possible_command.find_first_of(" \t", i);
