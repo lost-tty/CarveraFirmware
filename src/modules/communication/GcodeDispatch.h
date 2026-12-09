@@ -8,31 +8,21 @@
 #pragma once
 
 #include "libs/Module.h"
-#include "libs/Killable.h"
 #include "libs/McodeRegistry.h"
+#include "libs/MachineExec.h"
 #include "utils/GcodeLine.h"
-#include "utils/Parameters.h"
-#include "modules/utils/script/GcodePlan.h"
-#include "libs/SerialMessage.h"
 #include "modules/robot/MachineTask.h"
 
+#include <atomic>
 #include <cstdint>
-#include <deque>
-#include <string>
 
-struct SerialMessage;
-#include <vector>
-
-class StreamOutput;
 class Gcode;
 
-
-class GcodeDispatch : public Module, public Killable
+// LPC-side primitive G/M-code dispatcher. Receives already-planned, macro-expanded single
+// commands across MachineExec and dispatches them to McodeRegistry / Module handlers.
+class GcodeDispatch : public Module
 {
 public:
-    void service();
-    void kill() override {}
-    void cleanup() override;
     static bool run_mcode(Gcode &gcode);
     void report_settings(Gcode *);
     void say(Gcode *);   // M118
@@ -40,75 +30,31 @@ public:
     static void add_handler(Module *module); // for a module that handles G or M codes
     void init();
 
-    uint8_t get_modal_command() const { return modal_cycle != 0 ? modal_cycle : modal_motion; }
-    bool set_modal_command(unsigned g);   // G0..G3 or G81..G89, without moving
-    float get_cycle_initial() const { return cycle_initial; }
-
+    uint8_t get_modal_command() const { return modal_motion; }
     bool homed_check_enabled() const { return homed_check; }
-    Parameters &parameters() { return params; }
-    void run_mdi(const SerialMessage &msg);
-    void home(StreamOutput *stream);
-    // queued console G-code, also taken while a job plays
-    bool buffer(const std::string &line, StreamOutput *stream, std::string &err);
-    void drop_buffered()
-    {
-        while(buffered_n != 0)
-            pop_buffered();
-    }
-    void program_end();
+    bool ready() const { return !machine_task.full() && !error_pending.load(std::memory_order_acquire); }
+    bool take_error(uint32_t &mark);
+    void program_end() { modal_motion= 0; }
+
+    SubmitResult submit_cmd(const ExecCmd &cmd);
+    SubmitResult run_announce(const char *text, size_t len, uint32_t mark);
+    bool try_immediate_mdi(const gcode::Words &words);
+
 private:
-    enum Gate { PASS, HANDLED, REFUSED };
-    bool run_line(const SerialMessage &msg);
-    Gate allowed_while_halted(const gcode::Words &words);
-    Gate homed_enough(const gcode::Words &words);
-    bool execute(const gcode::Words &words, uint32_t mark);
-    bool run(gcode::Plan &p, size_t from);
-    bool parameter_statement(const char *p);
-    bool announce(const std::string &line, size_t from, uint32_t mark,
-                  const gcode::ParamStore *store);
-    bool fail(const char *msg);
-    bool remap(const Gcode &gcode, std::string &err);
     static bool safe_while_running(const gcode::Words &words);
     static void broadcast(Gcode &gcode, OnMachine);
     static void broadcast_drained(Gcode &gcode, OnMachine);
     static void run_barrier(Gcode &gcode, OnMachine);
     static void hold_or_run(Gcode &gcode, OnMachine);
-    void run_gcode(Gcode &gcode, uint8_t flags);
+    void run_gcode(Gcode &gcode, bool drains);
+    void place(MachineTask::Job job, Gcode &gcode);
+    void record_error(uint32_t mark);
 
-    Parameters params;
     McodeRegistry::Mcode m500, m503, m118;
     static Module *handlers;
     uint8_t modal_motion;
-    uint8_t modal_cycle;
-    float cycle_initial;
     bool homed_check;
-    struct Buffered {
-        std::string text;
-        StreamOutput *stream;
-    };
-    static const unsigned BUFFER_LIMIT = 32;
-
-    Buffered buffered[BUFFER_LIMIT];
-    uint8_t buffered_at= 0, buffered_n= 0;
-    void pop_buffered()
-    {
-        std::string().swap(buffered[buffered_at].text);
-        buffered_at= (buffered_at + 1) % BUFFER_LIMIT;
-        buffered_n--;
-    }
-    gcode::Plan current;   // the line being run, here rather than on the player task's stack
-    // the commands of a line after the one that runs as a sub
-    struct Rest {
-        gcode::Plan plan;
-        size_t from;
-        bool for_room;   // parked without a slot, rather than behind a sub
-        bool for_drain;  // parked waiting for MachineTask to become idle (e.g. G81..G89 cycle_initial)
-    };
-    Rest rest{};
-    bool parked= false;   // the command run last found no slot, see place()
-    volatile bool drop_pending= false;   // halt cleanup deferred from MachineTask to PlayerTask
-    volatile bool end_pending= false;
-    void drain_pending();
-    void place(MachineTask::Job job, Gcode &gcode);
-    SerialMessage program_line{nullptr, "", 0, nullptr};
+    bool parked= false; // the command run last found no slot, see place()
+    std::atomic<bool> error_pending{false}; // async G-code error deferred from MachineTask to host
+    uint32_t error_mark= 0;
 };

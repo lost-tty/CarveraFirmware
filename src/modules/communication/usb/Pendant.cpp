@@ -205,7 +205,7 @@ static void mdi(const char *fmt, int32_t value = 0)
 {
     char text[16];
     snprintf(text, sizeof(text), fmt, (int)value);
-    player_task.run_line(SerialMessage{&THEKERNEL->streams, text, 0, nullptr});
+    player_task.run_line(SerialMessage{&THEKERNEL->streams, text});
 }
 
 void Pendant::serve()

@@ -17,8 +17,8 @@ uint8_t Profile::used= 0;
 
 #include <cstring>
 #include "libs/Logging.h"
+#include "libs/HostHooks.h"
 #include "mri.h"
-#include "PlayerTask.h"
 #include "modules/tools/spindle/SpindleControl.h"
 #include "modules/tools/spindle/SpindlePublicAccess.h"
 
@@ -78,7 +78,7 @@ bool MachineTask::take_slot(uint8_t &slot)
         watchdog.alive();
         // a command of the player's waits behind this line: the line parks instead, see
         // GcodeDispatch::place
-        if(player_task.on_task() && player_task.pending())
+        if(host_should_park())
             return false;
     }
     return false;
@@ -99,11 +99,6 @@ void MachineTask::publish(uint8_t slot)
 uint32_t MachineTask::motion_mark() const
 {
     return THECONVEYOR.queue_mark();
-}
-
-bool MachineTask::motion_passed(uint32_t mark) const
-{
-    return THECONVEYOR.passed(mark);
 }
 
 void MachineTask::begin_action(uint32_t mark)
@@ -544,7 +539,7 @@ void MachineTask::finish_clear()
 void MachineTask::free_slot(uint8_t slot)
 {
     xQueueSend(free_slots, &slot, 0);
-    player_task.wake();
+    notify_host();
     wake_main();
 }
 
@@ -554,7 +549,7 @@ void MachineTask::loop()
         // halt() runs in interrupts and cannot touch an event group, so the bit follows here
         if(is_halted() && !(xEventGroupGetBits(state) & k_halted)) {
             xEventGroupSetBits(state, k_halted);
-            player_task.wake();
+            notify_host();
             wake_main();
         }
 
@@ -585,7 +580,7 @@ void MachineTask::loop()
         bool changed= (xEventGroupGetBits(state) ^ was) & (k_idle | k_held);
         xTaskResumeAll();
         if(changed || tracing || THEKERNEL->job_waits_for_blocks()) {
-            player_task.wake();
+            notify_host();
             wake_main();
         }
 

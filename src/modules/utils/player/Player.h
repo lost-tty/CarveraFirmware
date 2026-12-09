@@ -9,16 +9,12 @@
 #pragma once
 
 #include "Module.h"
-class Gcode;
-#include "libs/McodeRegistry.h"
 #include "SimpleShell.h"
 #include "Program.h"
 
 #include <stdio.h>
 #include <string>
 #include <cstdint>
-#include <map>
-#include <vector>
 
 #include "FreeRTOS.h"
 
@@ -34,18 +30,15 @@ class Player : public Module {
         void service();
         static void shell(void *self, const char *name, std::string args, StreamOutput *stream);
         bool m1_stops_program() const { return m1_stops; }
-        void program_stop(Gcode *);
-        void optional_stop(Gcode *);
-        void suspend_gcode(Gcode *);
-        void optional_stop_mode(Gcode *);
-        void resume_gcode(Gcode *);
-        void progress_report(Gcode *);
-
-        McodeRegistry::Mcode m0, m1, m27, m333, m334, m600, m601;
+        // Host-side job M-codes (M0, M1, M27, M333, M334, M600, M601).
+        // Returns true if claimed; sets needs_drain for barrier M-codes (M0, M1, M600).
+        bool is_host_mcode(unsigned m, uint8_t subcode, bool &needs_drain) const;
+        void run_host_mcode(unsigned m);
         void job_ended(Program::Outcome how);
         void job_status(string parameters, StreamOutput *stream);
         void suspend(StreamOutput *stream);
         void resume(StreamOutput *stream);
+        // Host-side status summary (monoid contributor: state + "|P:..." field)
         uint8_t host_state() const;
         size_t status_fields(char *buf, size_t cap) const;
 

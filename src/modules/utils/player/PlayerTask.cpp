@@ -1,13 +1,14 @@
 #include "PlayerTask.h"
 
-#include "GcodeDispatch.h"
+#include "libs/MachineExec.h"
+#include "libs/HostHooks.h"
+
 #include "Player.h"
 #include "Program.h"
 #include "SimpleShell.h"
 #include "libs/Kernel.h"
 #include "libs/Logging.h"
 #include "libs/Watchdog.h"
-#include "Robot.h"
 
 #include <cstring>
 
@@ -26,10 +27,13 @@ bool PlayerTask::on_player(const char *cmd)
 
 void PlayerTask::start()
 {
-    msg.message.reserve(sizeof(Line::text));
     lines= xQueueCreateStatic(k_lines, sizeof(Line), lines_store, &lines_q);
-    handle= xTaskCreateStatic(run, "Player", k_stack_words, this, k_priority, stack, &task);
+    set_host_hooks(
+        []() { player_task.wake(); },
+        []() { return player_task.on_task() && player_task.pending(); });
+    handle= xTaskCreateStatic(run, "Player", k_stack_words, this, tskIDLE_PRIORITY, stack, &task);
     watchdog.watch(handle);
+    vTaskPrioritySet(handle, k_priority);
 }
 
 void PlayerTask::wake()
@@ -47,14 +51,15 @@ void PlayerTask::run(void *self)
 // The sub's lines queue behind the homing, and reading a position waits for it to end.
 void PlayerTask::loop()
 {
-    if(THEROBOT.homes_on_boot())
-        gcode_dispatch.home(&THEKERNEL->streams);
+    if(machine_exec.homes_on_boot())
+        program.home(&THEKERNEL->streams);
 
     program.run_sub("boot");
     while(true) {
         watchdog.alive();
+        program.drain_halt_cleanup();
         serve_lines();
-        gcode_dispatch.service();
+        program.service();
         player.service();
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(k_poll_ms));
     }
@@ -63,7 +68,7 @@ void PlayerTask::loop()
 void PlayerTask::run_line(const SerialMessage &line)
 {
     if(on_task()) {
-        gcode_dispatch.run_mdi(line);
+        program.run_mdi(line.message.data(), line.message.size(), line.stream);
         return;
     }
     post(LINE, line.message, line.stream);
@@ -117,9 +122,7 @@ void PlayerTask::serve_lines()
             program.file_changed(l.text);
             continue;
         }
-        msg.stream= l.stream;
-        msg.message.assign(l.text);
-        gcode_dispatch.run_mdi(msg);
+        program.run_mdi(l.text, strlen(l.text), l.stream);
     }
 }
 
@@ -138,7 +141,7 @@ void PlayerTask::command(char *text, StreamOutput *stream)
         *p++= '\0';
 
     if(strcasecmp(cmd, "$H") == 0) {
-        gcode_dispatch.home(stream);
+        program.home(stream);
         return;
     }
     simpleshell.parse_command(cmd, p, stream);

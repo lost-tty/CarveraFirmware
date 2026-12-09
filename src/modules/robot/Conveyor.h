@@ -60,6 +60,7 @@ public:
     bool hold_action(const McodeRegistry::Mcode *code, const Gcode &gcode);
 
     uint32_t queue_mark() const { return queued; }
+    uint32_t finished_mark() const { return finished; }
     bool passed(uint32_t mark) const { return finished >= mark; }
     bool blocks_pending() const { return finished != queued; }
     unsigned int block_playing() const { return playing; }

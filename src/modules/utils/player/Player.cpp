@@ -8,26 +8,18 @@
 #include "Player.h"
 
 #include "SimpleShell.h"
-#include "Robot.h"
 #include "libs/Kernel.h"
 #include "libs/nuts_bolts.h"
 #include "libs/utils.h"
 #include "SerialConsole.h"
-#include "libs/SerialMessage.h"
 #include "libs/Logging.h"
 #include "libs/StreamOutput.h"
-#include "Gcode.h"
-#include "GcodeDispatch.h"
-#include "modules/tools/ToolHead.h"
 #include "checksumm.h"
 #include "SDFAT.h"
 
-#include "modules/robot/Conveyor.h"
-#include "modules/robot/MachineTask.h"
+#include "libs/MachineExec.h"
 #include "DirHandle.h"
 #include "Program.h"
-#include "TemperatureControlPool.h"
-#include "Block.h"
 
 #include <math.h>
 
@@ -56,13 +48,6 @@ void Player::on_module_loaded()
         {nullptr, nullptr, nullptr, SimpleShell::ACTION},
     };
     SimpleShell::add_commands(shell_table, k_cmds, this);
-    ADD_MCODE(m0, 0, BARRIER, Player::program_stop);
-    ADD_MCODE(m27, 27, BESIDE_JOB, Player::progress_report);
-    ADD_MCODE(m333, 333, IMMEDIATE, Player::optional_stop_mode);
-    ADD_MCODE(m334, 334, IMMEDIATE, Player::optional_stop_mode);
-    ADD_MCODE(m1, 1, BARRIER, Player::optional_stop);
-    ADD_MCODE(m600, 600, BARRIER, Player::suspend_gcode);
-    ADD_MCODE(m601, 601, IMMEDIATE, Player::resume_gcode);
 }
 
 unsigned long Player::calculate_elapsed_secs()
@@ -74,51 +59,55 @@ unsigned long Player::calculate_elapsed_secs()
 void Player::sample_runtime()
 {
     TickType_t now = xTaskGetTickCount();
-    if (program.playing() && !program.paused() && !THEKERNEL->get_feed_hold()
-        && !machine_task.is_halted()) {
+    ExecProgress ep = machine_exec.progress();
+    if (program.playing() && !program.paused() && !ep.feed_hold && !ep.halted) {
         run_ticks += now - sampled_at;
     }
     sampled_at = now;
 }
 
 
-// M0: stop the program until the operator resumes it
-// a barrier runs on the machine task, which cannot wait for itself to drain: the main loop
-// picks this up and suspends there
-void Player::program_stop(Gcode *)
+// Host-side M-codes handled directly in Program/Player rather than submitted to MachineExec.
+// Pause codes (M0/M1/M600) wait for prior motion to drain before running.
+bool Player::is_host_mcode(unsigned m, uint8_t subcode, bool &needs_drain) const
 {
-    program.ask_pause();
+    if(subcode != 0)
+        return false;
+    switch(m) {
+        case 0: case 1: case 600:
+            needs_drain = true;
+            return true;
+        case 27: case 333: case 334: case 601:
+            needs_drain = false;
+            return true;
+        default:
+            return false;
+    }
 }
 
-// M1: the same, obeyed only when the optional stop mode is on
-void Player::optional_stop(Gcode *)
+void Player::run_host_mcode(unsigned m)
 {
-    if(!m1_stops) return;
-    program.ask_pause();
-}
-
-// M333, M334: whether M1 stops the program
-void Player::optional_stop_mode(Gcode *gcode)
-{
-    if (gcode->subcode() != 0) return;
-    m1_stops= gcode->m() == 334;
-    printk("turning optional stop mode %s\r\n", m1_stops ? "on" : "off");
-}
-
-// M600: suspend
-void Player::suspend_gcode(Gcode *)
-{
-    program.ask_pause();
-}
-
-void Player::progress_report(Gcode *)
-{
-    progress_command("-b", &THEKERNEL->streams);
-}
-
-void Player::resume_gcode(Gcode *gcode)
-{
-    resume(&THEKERNEL->streams);
+    switch(m) {
+        case 0:
+        case 600:
+            program.ask_pause();
+            break;
+        case 1:
+            if(m1_stops)
+                program.ask_pause();
+            break;
+        case 27:
+            progress_command("-b", &THEKERNEL->streams);
+            break;
+        case 333:
+        case 334:
+            m1_stops = (m == 334);
+            printk("turning optional stop mode %s\r\n", m1_stops ? "on" : "off");
+            break;
+        case 601:
+            resume(&THEKERNEL->streams);
+            break;
+    }
 }
 
 // When a new line is received, check if it is a command, and if it is, act upon it
@@ -138,7 +127,7 @@ const Player::Cmd Player::COMMANDS[] = {
 
 void Player::shell(void *self, const char *name, std::string args, StreamOutput *stream)
 {
-    if(machine_task.is_halted() && strcmp(name, "job") != 0) {
+    if(machine_exec.progress().halted && strcmp(name, "job") != 0) {
         stream->errorf("Alarm lock");
         return;
     }
@@ -152,7 +141,7 @@ void Player::shell(void *self, const char *name, std::string args, StreamOutput 
 void Player::buffer_command( string parameters, StreamOutput *stream )
 {
     string err;
-    if (!gcode_dispatch.buffer(parameters, stream, err)) {
+    if (!program.buffer_line(parameters, stream, err)) {
         stream->errorf("%s", err.c_str());
         return;
     }
@@ -166,7 +155,7 @@ bool Player::open_job(const string &path, StreamOutput *stream)
         return false;
     }
 
-    if (machine_task.is_jogging()) {
+    if (machine_exec.progress().jogging) {
         stream->errorf("busy, jogging");
         return false;
     }
@@ -177,7 +166,6 @@ bool Player::open_job(const string &path, StreamOutput *stream)
         return false;
     }
 
-    THECONVEYOR.clear_executed();
     run_ticks = 0;
     sampled_at = xTaskGetTickCount();
     return true;
@@ -185,7 +173,7 @@ bool Player::open_job(const string &path, StreamOutput *stream)
 
 static bool homed(StreamOutput *stream)
 {
-    if (machine_task.homed())
+    if (machine_exec.progress().homed)
         return true;
 
     stream->errorf("Machine has not been homed, home first");
@@ -301,7 +289,7 @@ void Player::goto_command( string parameters, StreamOutput *stream )
             return;
         }
         stream->printf("Goto line %lu...\r\n", line);
-        machine_task.post_stop();
+        machine_exec.stop();
     }
 }
 
@@ -378,8 +366,8 @@ uint8_t Player::host_state() const
 {
     uint8_t hs = program.host_job_state();
     if (hs & Program::HOST_PAUSED) {
-        if (THECONVEYOR.fence_settled() && THECONVEYOR.fence_reached()
-            && (THECONVEYOR.fenced().any || machine_task.idle()))
+        ExecProgress ep = machine_exec.progress();
+        if (ep.fence_settled && ep.fence_reached && (ep.fence_any || ep.idle))
             return SUSPEND;
     }
     return (hs & Program::HOST_RUNNING) ? RUN : IDLE;
@@ -435,7 +423,7 @@ const char *Player::phase_name() const
     if (program.paused())
         return "pause";
 
-    return THEKERNEL->get_feed_hold() ? "hold" : "run";
+    return machine_exec.progress().feed_hold ? "hold" : "run";
 }
 
 static const char *flags()
@@ -499,7 +487,6 @@ void Player::job_ended(Program::Outcome how)
     printk("%s ran for %02lu:%02lu:%02lu\n", program.job_name(),
            secs / 3600, (secs % 3600) / 60, secs % 60);
     m1_stops = false;
-    THEROBOT.reset_feed_mode();
 }
 
 // stops whatever the machine is doing, held or not, and closes the file if one is open: a hold
@@ -508,15 +495,15 @@ void Player::abort_command( string parameters, StreamOutput *stream )
 {
     bool file= program.busy();
     program.stop(); // the file and any script on top of it, or a script alone
-    gcode_dispatch.drop_buffered();
+    program.drop_buffered();
 
-    if(machine_task.is_halted()) {
+    if(machine_exec.progress().halted) {
         printk("Aborted by halt\n");
         return;
     }
 
     if (parameters.empty()) {
-        if(machine_task.post_stop()) tool_head.stop_all();
+        machine_exec.stop(true);
         stream->printf(file ? "Aborted playing or paused file. \r\n" : "Stopped\r\n");
     }
 }
@@ -615,7 +602,7 @@ void Player::step_command(string parameters, StreamOutput *stream)
     }
 
     // a feed hold on a job or a script counts as suspended
-    if (!program.suspended() && !(program.busy() && THEKERNEL->get_feed_hold())) {
+    if (!program.suspended() && !(program.busy() && machine_exec.progress().feed_hold)) {
         stream->errorf("Not suspended");
         return;
     }

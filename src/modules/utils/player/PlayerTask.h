@@ -52,7 +52,6 @@ private:
     TaskHandle_t handle{nullptr};
     QueueHandle_t lines{nullptr};
     StaticQueue_t lines_q;
-    SerialMessage msg{nullptr, "", 0, nullptr};
 };
 
 extern PlayerTask player_task;

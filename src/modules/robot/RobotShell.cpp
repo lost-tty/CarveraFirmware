@@ -3,6 +3,7 @@
 #include "BaseSolution.h"
 #include "Planner.h"
 #include "libs/Kernel.h"
+#include "libs/MachineExec.h"
 #include "libs/Profile.h"
 #include "libs/Persist.h"
 #include "libs/StepTicker.h"
@@ -279,8 +280,8 @@ static void jog_cmd(void *, const char *, string parameters, StreamOutput *strea
 
     bool ok = true;
     switch (want) {
-        case STOP: machine_task.abort_jog(); break;
-        case HELD: ok = machine_task.post_jog(delta, n_motors, scale, true, 300); break;
+        case STOP: machine_exec.abort_jog(); break;
+        case HELD: ok = machine_exec.submit_jog(delta, n_motors, scale, true, 300); break;
         case STEP: ok = THEROBOT.jog(delta, scale); break;
     }
     if (!ok) stream->printf("error:jog refused\n");

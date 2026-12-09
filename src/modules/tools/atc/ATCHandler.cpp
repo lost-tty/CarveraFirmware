@@ -23,7 +23,6 @@
 #include "libs/Logging.h"
 #include "SwitchPool.h"
 #include "ATCHandlerPublicAccess.h"
-#include "utils/Parameters.h"
 #include "SimpleShell.h"
 #include "us_ticker_api.h"
 #include "modules/robot/MachineTask.h"
@@ -371,7 +370,7 @@ void ATCHandler::sub_rack(std::string, StreamOutput *stream)
 
 void ATCHandler::register_params()
 {
-    static constexpr Parameters::Named rows[] = {
+    static constexpr MachineParam rows[] = {
         {"_clamp_state", &ATCHandler::param_clamp_state, true},
         {"_tool_detected", &ATCHandler::param_tool_detected, true},
         {"_active_tool", &ATCHandler::param_active_tool, true},
@@ -404,7 +403,7 @@ void ATCHandler::register_params()
         {"_probe_my", &derived_param<&ATCHandler::probe_my>, false},
         {"_probe_mz", &derived_param<&ATCHandler::probe_mz>, false},
     };
-    Parameters::add(params_slot, rows, this);
+    machine_add_params(params_slot, rows, this);
 }
 
 bool ATCHandler::get_tool_status(struct tool_status *t) const

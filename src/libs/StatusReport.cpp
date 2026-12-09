@@ -1,7 +1,9 @@
 #include "libs/Kernel.h"
+#include "libs/MachineExec.h"
 #include "libs/StatusSummary.h"
 #include "libs/checksumm.h"
 #include "libs/StreamOutput.h"
+#include "modules/utils/player/Player.h"
 #include "modules/robot/MachineTask.h"
 #include "modules/robot/Conveyor.h"
 #include "modules/robot/Robot.h"
@@ -19,7 +21,6 @@
 #include "modules/tools/temperaturecontrol/TemperatureControlPool.h"
 #include "modules/tools/switch/SwitchPublicAccess.h"
 #include "modules/tools/switch/SwitchPool.h"
-#include "modules/utils/player/Player.h"
 #include "modules/utils/mainbutton/MainButton.h"
 
 #include <cstdarg>
@@ -30,7 +31,7 @@ namespace {
 
 char report[Kernel::k_report_size];
 
-// Appends to the report buffer; a field that no longer fits is cut, the end always fits
+// Appends to a bounded report buffer; a field that no longer fits is cut, the end always fits
 struct Report {
     char *buf;
     size_t cap;
@@ -85,7 +86,7 @@ void put_switch(Report &r, const char *name, char tag, bool with_value)
 
 } // namespace
 
-static size_t machine_status_fields(char *buf, size_t cap)
+size_t MachineExec::status_fields(char *buf, size_t cap) const
 {
     Report r(buf, cap);
 
@@ -185,7 +186,7 @@ const char *Kernel::get_query_string(size_t &len)
     uint8_t state = status_merge_state(this->get_state(), player.host_state());
     Report r(report, Kernel::k_report_size - Report::k_end);
     r.put("<%s", state_name(state));
-    r.n += machine_status_fields(r.buf + r.n, r.cap - r.n);
+    r.n += machine_exec.status_fields(r.buf + r.n, r.cap - r.n);
     r.n += player.status_fields(r.buf + r.n, r.cap - r.n);
     return r.end(">\n", len);
 }

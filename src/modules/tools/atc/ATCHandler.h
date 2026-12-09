@@ -11,7 +11,7 @@ class Gcode;
 #include "SimpleShell.h"
 #include "libs/McodeRegistry.h"
 #include "libs/Watch.h"
-#include "Parameters.h"
+#include "libs/MachineParams.h"
 
 class ATCHandler : public Module, public Killable
 {
@@ -52,7 +52,7 @@ private:
     void sub_state(std::string args, StreamOutput *stream);
     void sub_rack(std::string args, StreamOutput *stream);
     SimpleShell::RegisteredTable shell_slot;
-    Parameters::Table params_slot;
+    MachineParamTable params_slot;
     volatile uint8_t atc_state{0};
 
 

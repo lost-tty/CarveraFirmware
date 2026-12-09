@@ -83,12 +83,11 @@ public:
     bool post_stop();
 
     void ask_drain();   // idle() tells when it is done
-    bool idle() const { return (xEventGroupGetBits(state) & k_idle) != 0; }
-    bool full() const { return uxQueueMessagesWaiting(free_slots) == 0; }
-    bool work_pending() const { return uxQueueMessagesWaiting(full_slots) != 0; }
+    bool idle() const { return state == nullptr || (xEventGroupGetBits(state) & k_idle) != 0; }
+    bool full() const { return free_slots != nullptr && uxQueueMessagesWaiting(free_slots) == 0; }
+    bool work_pending() const { return full_slots != nullptr && uxQueueMessagesWaiting(full_slots) != 0; }
 
     uint32_t motion_mark() const;
-    bool motion_passed(uint32_t mark) const;
 
     struct Where { uint32_t mark; bool in; };
     Where where() const;
