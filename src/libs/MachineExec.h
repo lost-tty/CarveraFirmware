@@ -78,6 +78,7 @@ public:
     bool try_immediate_mdi(const gcode::Words &words);
     bool submit_jog(const float delta[], uint8_t naxis, float scale, bool held = false,
                     uint32_t lease_ms = 0);
+    void renew_jog(uint32_t lease_ms);
     void abort_jog();
 
     // Job playback state (host -> machine)

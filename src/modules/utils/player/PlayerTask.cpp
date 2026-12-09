@@ -18,7 +18,7 @@ uint8_t PlayerTask::lines_store[PlayerTask::k_lines * sizeof(PlayerTask::Line)];
 
 bool PlayerTask::on_player(const char *cmd)
 {
-    if(strcasecmp(cmd, "$H") == 0)
+    if(strcasecmp(cmd, "$H") == 0 || strcasecmp(cmd, "$X") == 0)
         return true;
 
     void *owner= SimpleShell::context_of(cmd);

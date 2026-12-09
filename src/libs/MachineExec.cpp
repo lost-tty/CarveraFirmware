@@ -90,6 +90,11 @@ bool MachineExec::submit_jog(const float delta[], uint8_t naxis, float scale, bo
     return machine_task.post_jog(delta, naxis, scale, held, lease_ms);
 }
 
+void MachineExec::renew_jog(uint32_t lease_ms)
+{
+    machine_task.renew_jog(lease_ms);
+}
+
 void MachineExec::abort_jog()
 {
     machine_task.abort_jog();

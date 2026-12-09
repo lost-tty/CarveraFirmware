@@ -11,7 +11,7 @@
 #include "libs/StatusSummary.h"
 #include "libs/utils.h"
 #include "libs/SerialMessage.h"
-#include "modules/robot/MachineTask.h"
+#include "libs/MachineExec.h"
 #include "libs/StreamOutput.h"
 #include "libs/Logging.h"
 #include "version.h"
@@ -133,21 +133,21 @@ bool SimpleShell::control_char(char c, StreamOutput *stream)
             status_send_diagnose(stream, Frame::INFO);
             return true;
         case 'X' - 'A' + 1: // ^X
-            machine_task.abort(MANUAL, "stopped");
+            machine_exec.halt(MachineExec::HALT_MANUAL, "stopped");
             printk("ALARM: Abort during cycle\n");
             return true;
         case 'Y' - 'A' + 1: // ^Y: stop continuous jog and ack
-            machine_task.abort_jog();
+            machine_exec.abort_jog();
             if (stream) stream->printf("^Y\n");
             return true;
         case 'Z' - 'A' + 1: // ^Z: keepalive for continuous jog
-            machine_task.renew_jog(1000);
+            machine_exec.renew_jog(1000);
             return true;
         case '!':
-            machine_task.hold(true);
+            machine_exec.hold(true);
             return true;
         case '~':
-            machine_task.hold(false);
+            machine_exec.hold(false);
             return true;
     }
     return false;
@@ -200,7 +200,7 @@ void SimpleShell::run_command(const std::string &line, StreamOutput *stream)
                 break;
 
             case 'X':
-                machine_task.unlock(new_message.stream);
+                program.unlock();
                 break;
 
             case '#':
