@@ -1,6 +1,7 @@
 #ifndef _WATCHDOG_H
 #define _WATCHDOG_H
 
+#include <atomic>
 #include <stdint.h>
 
 #include "Module.h"
@@ -43,7 +44,7 @@ private:
     static const int WATCHED = 3;
     TaskHandle_t watched[WATCHED] = {};
     uint8_t n_watched = 0;
-    volatile uint8_t alive_bits = 0;
+    std::atomic<uint8_t> alive_bits{0};
     uint32_t timeout;
     WDT_ACTION action;
 };

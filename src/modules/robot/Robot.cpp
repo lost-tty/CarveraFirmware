@@ -520,49 +520,34 @@ uint8_t Robot::get_plane_code() const
 
 void Robot::set_compensation(compensation_fn fn)
 {
-    vTaskSuspendAll();
-    compensationTransform= fn;
-    xTaskResumeAll();
+    compensationTransform.store(fn, std::memory_order_release);
 }
 
 void Robot::clear_compensation()
 {
-    vTaskSuspendAll();
-    compensationTransform= nullptr;
-    xTaskResumeAll();
+    compensationTransform.store(nullptr, std::memory_order_release);
 }
 
 bool Robot::is_compensating() const
 {
-    vTaskSuspendAll();
-    bool on= compensationTransform != nullptr;
-    xTaskResumeAll();
-    return on;
+    return compensationTransform.load(std::memory_order_acquire) != nullptr;
 }
 
 void Robot::get_real_machine_position(float *pos, bool debug) const
 {
     get_current_machine_position(pos);
-    vTaskSuspendAll();
-    compensation_fn fn= compensationTransform;
-    xTaskResumeAll();
+    compensation_fn fn= compensationTransform.load(std::memory_order_acquire);
     if(fn) fn(pos, true, debug);
 }
 
 Robot::compensation_fn Robot::take_compensation()
 {
-    vTaskSuspendAll();
-    compensation_fn fn= compensationTransform;
-    compensationTransform= nullptr;
-    xTaskResumeAll();
-    return fn;
+    return compensationTransform.exchange(nullptr, std::memory_order_acq_rel);
 }
 
 void Robot::put_compensation(compensation_fn fn)
 {
-    vTaskSuspendAll();
-    compensationTransform= fn;
-    xTaskResumeAll();
+    compensationTransform.store(fn, std::memory_order_release);
 }
 
 void Robot::set_s_value(float s)
@@ -648,9 +633,7 @@ uint8_t Robot::get_position(position_source src, float *pos) const
 
     float mpos[3];
     get_current_machine_position(mpos);
-    vTaskSuspendAll();
-    compensation_fn fn= compensationTransform;
-    xTaskResumeAll();
+    compensation_fn fn= compensationTransform.load(std::memory_order_acquire);
     if(fn) fn(mpos, true, false);
 
     if(src == REALTIME_WCS) {
@@ -1598,9 +1581,9 @@ void Robot::reset_axis_position(float x, float y, float z)
     compensated_machine_position[Y_AXIS]= machine_position[Y_AXIS] = y;
     compensated_machine_position[Z_AXIS]= machine_position[Z_AXIS] = z;
 
-    if(compensationTransform) {
+    if(compensation_fn fn= compensationTransform.load(std::memory_order_acquire)) {
         // apply inverse transform to get machine_position
-        compensationTransform(machine_position, true, false);
+        fn(machine_position, true, false);
     }
     memcpy(arc_milestone, machine_position, sizeof(arc_milestone));
 
@@ -1676,7 +1659,7 @@ void Robot::reset_position_from_current_actuator_position()
 
 
     // compensated_machine_position includes the compensation transform so we need to get the inverse to get actual machine_position
-    if(compensationTransform) compensationTransform(machine_position, true, false); // get inverse compensation transform
+    if(compensation_fn fn= compensationTransform.load(std::memory_order_acquire)) fn(machine_position, true, false); // get inverse compensation transform
     memcpy(arc_milestone, machine_position, sizeof(arc_milestone));
 
     // now reset actuator::machine_position, NOTE this may lose a little precision as FK is not always entirely accurate.
@@ -1868,9 +1851,11 @@ bool Robot::append_milestone(const float target[], float rate_mm_s, Gcode *gcode
 
     // check function pointer and call if set to transform the target to compensate for bed
     // G53 machine-coordinate moves (ATC, clearance, parking) and delta_move bypass workpiece compensation
-    if(compensationTransform && !mcs && (gcode == nullptr || !gcode->mcs)) {
-        // some compensation strategies can transform XYZ, some just change Z
-        compensationTransform(transformed_target, false, false);
+    if(compensation_fn fn= compensationTransform.load(std::memory_order_acquire)) {
+        if(!mcs && (gcode == nullptr || !gcode->mcs)) {
+            // some compensation strategies can transform XYZ, some just change Z
+            fn(transformed_target, false, false);
+        }
     }
 
     if(!within_soft_limits(transformed_target, gcode)) return false;
@@ -2084,10 +2069,12 @@ bool Robot::delta_move(const float *delta, float rate_mm_s, uint8_t naxis)
                  if(delta[i] != 0.0F) xyz_moved= true;
              }
          }
-         if(xyz_moved && compensationTransform) {
-             memcpy(machine_position, compensated_machine_position, 3 * sizeof(float));
-             compensationTransform(machine_position, true, false);
-             memcpy(arc_milestone, machine_position, 3 * sizeof(float));
+         if(xyz_moved) {
+             if(compensation_fn fn= compensationTransform.load(std::memory_order_acquire)) {
+                 memcpy(machine_position, compensated_machine_position, 3 * sizeof(float));
+                 fn(machine_position, true, false);
+                 memcpy(arc_milestone, machine_position, 3 * sizeof(float));
+             }
          }
          return true;
     }
@@ -2245,7 +2232,7 @@ bool Robot::append_line(Gcode *gcode, const float target[], float rate_mm_s, boo
     // checked before segmenting, otherwise the segments inside the limit run before the refusal
     float transformed_target[k_max_actuators];
     memcpy(transformed_target, target, n_motors*sizeof(float));
-    if(compensationTransform) compensationTransform(transformed_target, false, false);
+    if(compensation_fn fn= compensationTransform.load(std::memory_order_acquire)) fn(transformed_target, false, false);
     if(!within_soft_limits(transformed_target, gcode)) { flush_smoothing(); return false; }
     const float *keepout_from= smoother.pending() ? machine_position : compensated_machine_position;
     if(!clear_of_keepout(keepout_from, transformed_target, gcode)) { flush_smoothing(); return false; }

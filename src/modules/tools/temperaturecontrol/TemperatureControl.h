@@ -13,6 +13,7 @@ class Gcode;
 #include "TempSensor.h"
 #include "TemperatureControlPublicAccess.h"
 #include "SoftTimer.h"
+#include <atomic>
 
 
 class TemperatureControl : public Module {
@@ -56,9 +57,11 @@ class TemperatureControl : public Module {
         static const uint8_t k_settle_ticks= 4;   // ticks a missing reading is tolerated at startup
         static const uint8_t k_hist_period_s= 15; // 15 s per sample -> 20 samples = 5 min
         static const uint8_t k_hist_len= 20;
+        static const uint8_t k_hist_slots= k_hist_len + 1; // +1 spare slot so writer never overwrites live window
         uint8_t bad_readings;
-        uint8_t hist[k_hist_len]{};               // 0.5 C steps (0..127.5 C)
-        uint8_t hist_head{0}, hist_count{0}, hist_div{0};
+        uint8_t hist[k_hist_slots]{};             // 0.5 C steps (0..127.5 C)
+        std::atomic<uint32_t> hist_seq{0};
+        uint8_t hist_div{0};
         bool warn_sent{false};
 
         uint16_t cooling_since;

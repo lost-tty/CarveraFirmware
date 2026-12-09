@@ -37,21 +37,15 @@ void Watchdog::alive()
     TaskHandle_t me = xTaskGetCurrentTaskHandle();
     for(int i = 0; i < n_watched; i++) {
         if(watched[i] == me) {
-            taskENTER_CRITICAL();
-            alive_bits |= 1 << i;
-            taskEXIT_CRITICAL();
+            alive_bits.fetch_or(uint8_t(1u << i), std::memory_order_release);
         }
     }
 }
 
 void Watchdog::tick()
 {
-    uint8_t all = (1 << n_watched) - 1;
-    taskENTER_CRITICAL();
-    bool ready = alive_bits == all;
-    if(ready)
-        alive_bits = 0;
-    taskEXIT_CRITICAL();
+    uint8_t expected = (1u << n_watched) - 1;
+    bool ready = alive_bits.compare_exchange_strong(expected, 0, std::memory_order_acq_rel);
     if(!ready)
         return;
 

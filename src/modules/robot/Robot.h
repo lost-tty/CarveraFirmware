@@ -11,9 +11,10 @@
 #include <string>
 using std::string;
 #include <string.h>
+#include <atomic>
 #include <math.h>
-#include <functional>
 #include <stack>
+#include <tuple>
 #include <vector>
 
 #include "libs/Module.h"
@@ -89,7 +90,7 @@ class Robot : public Module {
         // the same position with the levelling compensation undone
         void get_real_machine_position(float *pos, bool debug= false) const;
 
-        using compensation_fn = std::function<void(float*, bool, bool)>;
+        using compensation_fn = void (*)(float*, bool, bool);
         void set_compensation(compensation_fn fn);
         void clear_compensation();
         bool is_compensating() const;
@@ -202,7 +203,7 @@ class Robot : public Module {
         };
 
         std::vector<StepperMotor*> actuators;
-        compensation_fn compensationTransform;   // set by a levelling strategy
+        std::atomic<compensation_fn> compensationTransform{nullptr};   // set by a levelling strategy
 
         enum MOTION_MODE_T {
             NONE,

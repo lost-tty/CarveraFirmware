@@ -71,7 +71,7 @@ bool MachineTask::take_slot(uint8_t &slot)
 {
     if(xTaskGetCurrentTaskHandle() == handle) return false;
 
-    while(!halted) {
+    while(!is_halted()) {
         if(xQueueReceive(free_slots, &slot, pdMS_TO_TICKS(k_room_wait_ms)) == pdTRUE) {
             watchdog.alive();
             return true;
@@ -167,7 +167,7 @@ bool MachineTask::post_jog(const float delta[], uint8_t naxis, float scale, bool
                            uint32_t lease_ms)
 {
     if(xTaskGetCurrentTaskHandle() == handle) return false;
-    if(naxis > k_max_actuators || halted) return false;
+    if(naxis > k_max_actuators || is_halted()) return false;
 
     if(program.running())
         return false;
@@ -380,7 +380,7 @@ void MachineTask::tick()
     TickType_t now= xTaskGetTickCount();
     if(THECONVEYOR.is_idle()) {
         rested_at= now;
-    } else if(!halted && !stopping && !clearing && !draining && !THECONVEYOR.flushing() &&
+    } else if(!is_halted() && !stopping && !clearing && !draining && !THECONVEYOR.flushing() &&
               ticker.motion() == StepTicker::MOVING && !THEKERNEL->get_feed_hold() &&
               now - rested_at >= pdMS_TO_TICKS(k_rest_ms) &&
               ticker.steps().ticks_queued() >= (uint32_t)(ticker.rate() * (k_rest_cushion_ms / 1000.0F))) {
@@ -397,7 +397,7 @@ void MachineTask::tick()
 // from interrupts too, so it only sets flags and cuts power: no queue, no waiting
 void MachineTask::halt(uint8_t why, const char *what)
 {
-    if(!halted || (THEKERNEL->is_sleeping() && reason == MANUAL && why != MANUAL)) {
+    if(!is_halted() || (THEKERNEL->is_sleeping() && reason == MANUAL && why != MANUAL)) {
         if(why != MANUAL) THEKERNEL->set_sleeping(false);
         reason= why;
         strncpy(msg, what != nullptr ? what : "halted", sizeof(msg) - 1);
@@ -407,19 +407,16 @@ void MachineTask::halt(uint8_t why, const char *what)
         bool fault= why == HARD_LIMIT || why == E_STOP || (why >= MOTOR_ERROR_X && why <= MOTOR_ERROR_Z);
         position_lost= fault || m == StepTicker::MOVING || m == StepTicker::BRAKING;
     }
-    halted= true;
+    halt_bits.fetch_or(k_halt_active, std::memory_order_release);
     jog_leased= jog_moving= false;
     spindle_hold= SPINDLE_RUN;
     Killable::kill_all();
-    pending= true;
+    halt_bits.fetch_or(k_halt_active | k_halt_pending, std::memory_order_release);
 }
 
 void MachineTask::dispatch_halt()
 {
-    taskENTER_CRITICAL();
-    bool report= pending;
-    pending= false;
-    taskEXIT_CRITICAL();
+    bool report= (halt_bits.fetch_and(uint8_t(~k_halt_pending), std::memory_order_acq_rel) & k_halt_pending) != 0;
 
     if(!report) return;
 
@@ -454,7 +451,7 @@ bool MachineTask::spin_up_paused_spindle()
     TickType_t start= xTaskGetTickCount();
     while(xTaskGetTickCount() - start < pdMS_TO_TICKS(4000)) {
         watchdog.alive();
-        if(halted || stopping || THEKERNEL->get_feed_hold())
+        if(is_halted() || stopping || THEKERNEL->get_feed_hold())
             return false;
         spindle_status ss{};
         spindle_control->get_status(&ss);
@@ -462,7 +459,7 @@ bool MachineTask::spin_up_paused_spindle()
             return true;
         vTaskDelay(pdMS_TO_TICKS(20));
     }
-    if(!halted && !stopping && !THEKERNEL->get_feed_hold())
+    if(!is_halted() && !stopping && !THEKERNEL->get_feed_hold())
         halt(SPINDLE_STALL, "spindle spin-up timeout");
     return false;
 }
@@ -471,16 +468,16 @@ void MachineTask::stop_motion()
 {
     StepTicker &ticker= THEKERNEL->step_ticker;
     ticker.stop();
-    while(!halted && (ticker.motion() == StepTicker::MOVING ||
+    while(!is_halted() && (ticker.motion() == StepTicker::MOVING ||
                       ticker.motion() == StepTicker::BRAKING)) {
         tick();
     }
-    if(halted) return;
+    if(is_halted()) return;
 
     THECONVEYOR.flush_queue();
     THEROBOT.reset_feed_mode();
     ticker.release(false);
-    while(!halted && THECONVEYOR.flushing()) tick();
+    while(!is_halted() && THECONVEYOR.flushing()) tick();
     spindle_hold= SPINDLE_RUN;
     if(THEKERNEL->get_feed_hold())
         set_hold(false);
@@ -499,7 +496,7 @@ void MachineTask::set_hold(bool on)
 
 bool MachineTask::unlock(StreamOutput *stream)
 {
-    if(!halted) return false;
+    if(!is_halted()) return false;
     clear_halt();
 
     // the caller goes on to home or move, so the machine is clear by the time this returns
@@ -528,10 +525,8 @@ void MachineTask::clear_halt()
 void MachineTask::finish_clear()
 {
     clearing= false;
-
-    taskENTER_CRITICAL();
-    draining= stopping= false;
-    taskEXIT_CRITICAL();
+    draining.store(false, std::memory_order_relaxed);
+    stopping.store(false, std::memory_order_relaxed);
 
     drop_all();
     THECONVEYOR.flush_queue();
@@ -542,11 +537,9 @@ void MachineTask::finish_clear()
     THEROBOT.set_keepout(true);
 
     // last: a line accepted before this would plan from the old position
-    taskENTER_CRITICAL();
-    bool new_halt= pending;
-    if(!new_halt) halted= false;
-    taskEXIT_CRITICAL();
-    if(!new_halt) xEventGroupClearBits(state, k_halted);
+    uint8_t expected= k_halt_active;
+    if(halt_bits.compare_exchange_strong(expected, 0, std::memory_order_acq_rel))
+        xEventGroupClearBits(state, k_halted);
 }
 
 void MachineTask::free_slot(uint8_t slot)
@@ -560,7 +553,7 @@ void MachineTask::loop()
 {
     while(true) {
         // halt() runs in interrupts and cannot touch an event group, so the bit follows here
-        if(halted && !(xEventGroupGetBits(state) & k_halted)) {
+        if(is_halted() && !(xEventGroupGetBits(state) & k_halted)) {
             xEventGroupSetBits(state, k_halted);
             player_task.wake();
             wake_main();
@@ -570,10 +563,8 @@ void MachineTask::loop()
         if(clearing) finish_clear();
 
         // a drain has to run here to set running false, which sends the lookahead to the ticker
-        taskENTER_CRITICAL();
-        bool drain= draining, stop= stopping;
-        draining= stopping= false;
-        taskEXIT_CRITICAL();
+        bool drain= draining.exchange(false, std::memory_order_acq_rel);
+        bool stop= stopping.exchange(false, std::memory_order_acq_rel);
 
         // jobs posted ahead of the stop would run after it: they go the way they do on a halt
         if(stop) {

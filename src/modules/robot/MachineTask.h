@@ -11,6 +11,7 @@ class StreamOutput;
 #include "Gcode.h"
 #include "ActuatorCoordinates.h"
 
+#include <atomic>
 #include <stdint.h>
 
 enum HALT_REASON {
@@ -100,9 +101,9 @@ public:
     void drop_all();
 
     void halt(uint8_t reason, const char *msg = nullptr);
-    bool is_halted() const { return halted; }
+    bool is_halted() const { return (halt_bits.load(std::memory_order_acquire) & k_halt_active) != 0; }
     bool is_stopping() const { return stopping; }
-    bool interrupted() const { return halted || stopping; }
+    bool interrupted() const { return is_halted() || stopping; }
     bool tracing_motion() const { return tracing; }
     void trace_motion(bool on) { tracing= on; traced_motion= 255; }   // `motion on`: the ticker's state changes, on the console
     void trace();   // from the main loop, when tracing   // a halt or a stop is in: no wait goes on, nothing more is queued
@@ -178,13 +179,15 @@ private:
     StaticQueue_t free_q, full_q;
     uint8_t free_store[k_max_tickets], full_store[k_max_tickets];
 
+    static constexpr uint8_t k_halt_active  = 1 << 0;
+    static constexpr uint8_t k_halt_pending = 1 << 1;
+
     volatile bool clearing{false};
-    volatile bool halted{false};
-    volatile bool pending{false};
+    std::atomic<uint8_t> halt_bits{0};
     uint8_t reason{0};
     char msg[64]{};   // the longest reason is 59 characters
-    volatile bool draining{false};
-    volatile bool stopping{false};
+    std::atomic<bool> draining{false};
+    std::atomic<bool> stopping{false};
     enum SpindleHold : uint8_t { SPINDLE_RUN, SPINDLE_WANT_PAUSE, SPINDLE_PAUSED };
     volatile SpindleHold spindle_hold{SPINDLE_RUN};
     volatile bool tracing{false};

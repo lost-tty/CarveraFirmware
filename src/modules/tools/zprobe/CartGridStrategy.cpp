@@ -339,13 +339,15 @@ bool CartGridStrategy::handleGcode(Gcode *)
     return false;
 }
 
+static CartGridStrategy *active_cart_grid = nullptr;
+
 void CartGridStrategy::setAdjustFunction(bool on)
 {
     if(on) {
-        using std::placeholders::_1;
-        using std::placeholders::_2;
-        using std::placeholders::_3;
-        THEROBOT.set_compensation(std::bind(&CartGridStrategy::doCompensation, this, _1, _2, _3));
+        active_cart_grid = this;
+        THEROBOT.set_compensation([](float *target, bool inverse, bool debug) {
+            active_cart_grid->doCompensation(target, inverse, debug);
+        });
     } else {
         THEROBOT.clear_compensation();
     }

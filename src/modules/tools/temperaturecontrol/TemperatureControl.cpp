@@ -138,12 +138,12 @@ void TemperatureControl::read_tick()
     last_reading= t;
     has_reading= true;
 
-    if(hist_count == 0 || ++hist_div >= k_hist_period_s) {
+    uint32_t seq= hist_seq.load(std::memory_order_relaxed);
+    if(seq == 0 || ++hist_div >= k_hist_period_s) {
         hist_div= 0;
         float clamped= t < 0.0F ? 0.0F : (t > 127.5F ? 127.5F : t);
-        hist[hist_head]= (uint8_t)(clamped * 2.0F + 0.5F);
-        hist_head= (uint8_t)((hist_head + 1) % k_hist_len);
-        if(hist_count < k_hist_len) hist_count++;
+        hist[seq % k_hist_slots]= (uint8_t)(clamped * 2.0F + 0.5F);
+        hist_seq.store(seq + 1, std::memory_order_release);
     }
 
     if(!machine_task.is_halted() && (t < cfg.min_temp || t > cfg.max_temp)) {
@@ -168,17 +168,20 @@ void TemperatureControl::read_tick()
 
 void TemperatureControl::dump_history(StreamOutput *stream) const
 {
-    uint8_t snap[k_hist_len], head, count;
-    taskENTER_CRITICAL();
-    memcpy(snap, hist, k_hist_len);
-    head= hist_head;
-    count= hist_count;
-    taskEXIT_CRITICAL();
+    uint8_t snap[k_hist_slots];
+    uint32_t s1, s2;
+    do {
+        s1= hist_seq.load(std::memory_order_acquire);
+        memcpy(snap, hist, k_hist_slots);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        s2= hist_seq.load(std::memory_order_relaxed);
+    } while(s1 != s2);
 
     stream->printf("%u %1.1f %d ", (unsigned)k_hist_period_s, warn_temp(), (int)cfg.max_temp);
-    uint8_t start= count < k_hist_len ? 0 : head;
+    uint8_t count= s2 < k_hist_len ? (uint8_t)s2 : k_hist_len;
+    uint32_t first= s2 - count;
     for(uint8_t i= 0; i < count; i++) {
-        uint8_t v= snap[(start + i) % k_hist_len];
+        uint8_t v= snap[(first + i) % k_hist_slots];
         stream->printf(i ? ",%1.1f" : "%1.1f", v * 0.5F);
     }
     stream->printf("\n");

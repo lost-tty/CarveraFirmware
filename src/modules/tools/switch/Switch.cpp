@@ -13,6 +13,7 @@
 #include "Switch.h"
 #include "libs/Pin.h"
 #include "modules/robot/Conveyor.h"
+#include "modules/robot/MachineTask.h"
 #include "SwitchPublicAccess.h"
 #include "Gcode.h"
 #include "checksumm.h"
@@ -23,12 +24,21 @@
 #include "PwmOut.h"
 
 #include "MRI_Hooks.h"
+#include "semphr.h"
 
 #include <algorithm>
 #include <cstring>
 #include <cstdlib>
 
 #define ROUND2DP(x) (roundf(x * 1e2F) / 1e2F)
+
+static StaticSemaphore_t switch_lock_buf;
+static SemaphoreHandle_t switch_lock = nullptr;
+
+struct SwitchLock {
+    SwitchLock() { if(switch_lock != nullptr) xSemaphoreTake(switch_lock, portMAX_DELAY); }
+    ~SwitchLock() { if(switch_lock != nullptr) xSemaphoreGive(switch_lock); }
+};
 
 // set the pin to the fail safe value on halt
 void Switch::cleanup()
@@ -52,6 +62,8 @@ void Switch::configure(const SwitchConfigT &cfg)
 
 void Switch::load_config(const SwitchConfigT &cfg)
 {
+    if(switch_lock == nullptr)
+        switch_lock= xSemaphoreCreateMutexStatic(&switch_lock_buf);
     on_command= cfg.input_on_command;
     off_command= cfg.input_off_command;
     subcode= cfg.subcode;
@@ -251,7 +263,8 @@ bool Switch::match_input_off_gcode(const Gcode *gcode) const
 
 void Switch::turn_on_switch(float value)
 {
-    taskENTER_CRITICAL();
+    SwitchLock lock;
+    if(!this->ignore_on_halt && machine_task.is_halted()) return;
     if (this->output_type == SIGMADELTA) {
         // SIGMADELTA output pin turn on (or off if S0)
         if (value >= 0) {
@@ -313,12 +326,15 @@ void Switch::turn_on_switch(float value)
         }
         this->pwm_pin->write(confine(this->switch_value, this->min_pwm, this->max_pwm) / 100.0F);
     }
-    taskEXIT_CRITICAL();
+    if(!this->ignore_on_halt && machine_task.is_halted()) {
+        this->kill();
+        this->switch_state= this->failsafe;
+    }
 }
 
 void Switch::turn_off_switch()
 {
-    taskENTER_CRITICAL();
+    SwitchLock lock;
     // drain queue
     this->switch_value = 0;
     this->switch_state = false;
@@ -338,7 +354,6 @@ void Switch::turn_off_switch()
     	this->digital_pin->set(false);
     	this->pwm_pin->write(confine(this->switch_value, this->min_pwm, this->max_pwm) / 100.0F);
     }
-    taskEXIT_CRITICAL();
 }
 
 // only the G code form comes through here; the M code form is registered

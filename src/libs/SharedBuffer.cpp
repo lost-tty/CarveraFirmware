@@ -1,24 +1,14 @@
 #include "SharedBuffer.h"
 
-#include "FreeRTOS.h"
-#include "task.h"
-
 bool SharedBuffer::take(const void* who)
 {
-    taskENTER_CRITICAL();
-    bool ok = holder == nullptr || holder == who;
-    if (ok)
-        holder = who;
-
-    taskEXIT_CRITICAL();
-    return ok;
+    const void* expected = nullptr;
+    return holder.compare_exchange_strong(expected, who, std::memory_order_acq_rel)
+        || expected == who;
 }
 
 void SharedBuffer::give(const void* who)
 {
-    taskENTER_CRITICAL();
-    if (holder == who)
-        holder = nullptr;
-
-    taskEXIT_CRITICAL();
+    const void* expected = who;
+    holder.compare_exchange_strong(expected, nullptr, std::memory_order_release);
 }

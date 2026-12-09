@@ -1,6 +1,7 @@
 #ifndef SHAREDBUFFER_H
 #define SHAREDBUFFER_H
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -17,7 +18,7 @@ public:
     const size_t size;
 
 private:
-    const void* volatile holder = nullptr;
+    std::atomic<const void*> holder{nullptr};
 };
 
 #endif

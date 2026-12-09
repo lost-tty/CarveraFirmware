@@ -155,10 +155,10 @@ bool ThreePointStrategy::handleGcode(Gcode *gcode)
             // first wait for an empty queue i.e. no moves left
             THECONVEYOR.wait_for_idle();
 
-             // clear any existing plane and compensation
+            // clear any existing plane and compensation
+            setAdjustFunction(false);
             delete this->plane;
             this->plane= nullptr;
-            setAdjustFunction(false);
 
             if(!doProbing()) {
                 printk("Probe failed to complete, probe not triggered or other error\n");
@@ -198,10 +198,10 @@ void ThreePointStrategy::set_probe_points(Gcode *gcode)
 // M561: identity transform with no parameters, or the saved plane from A B C D
 void ThreePointStrategy::set_plane(Gcode *gcode)
 {
+    setAdjustFunction(false);
     delete this->plane;
+    this->plane= nullptr;
     if(gcode->get_num_args() == 0) {
-        this->plane= nullptr;
-        setAdjustFunction(false);
         printk("saved plane cleared\n");
         return;
     }
@@ -291,13 +291,13 @@ bool ThreePointStrategy::doProbing()
     }
 
     // define the plane
+    setAdjustFunction(false);
     delete this->plane;
+    this->plane= nullptr;
     // check tolerance level here default 0.03mm
     auto mmx = std::minmax({v[0][2], v[1][2], v[2][2]});
     if((mmx.second - mmx.first) <= tolerance) {
-        this->plane= nullptr; // plane is flat no need to do anything
         printk("DEBUG: flat plane\n");
-        setAdjustFunction(false);
 
     }else{
         this->plane = new Plane3D(v[0], v[1], v[2]);
@@ -339,10 +339,21 @@ bool ThreePointStrategy::test_probe_points(Gcode *gcode)
     return true;
 }
 
+static ThreePointStrategy *active_three_point = nullptr;
+
+static void three_point_compensate(float *target, bool inverse, bool)
+{
+    float dz = active_three_point->getZOffset(target[0], target[1]);
+    if(std::isnan(dz)) return;
+    if(inverse) target[2] -= dz;
+    else target[2] += dz;
+}
+
 void ThreePointStrategy::setAdjustFunction(bool on)
 {
     if(on) {
-        THEROBOT.set_compensation([this](float *target, bool inverse, bool debug) { if(inverse) target[2] -= this->plane->getz(target[0], target[1]); else target[2] += this->plane->getz(target[0], target[1]); });
+        active_three_point = this;
+        THEROBOT.set_compensation(three_point_compensate);
     }else{
         // clear it
         THEROBOT.clear_compensation();
