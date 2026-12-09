@@ -6,7 +6,8 @@
 */
 
 #include "libs/Module.h"
-#include "libs/Kernel.h"
+#include "FreeRTOS.h"
+#include "task.h"
 #include "libs/nuts_bolts.h"
 #include "libs/gpio.h"
 #include "BufferedSoftSerial.h"

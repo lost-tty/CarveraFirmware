@@ -15,19 +15,10 @@
 #include "JobFlags.h"
 #include "StatusSummary.h"
 #include "I2C.h" // mbed.h lib
-#include <array>
-#include <vector>
-#include <string>
 
-#include "FreeRTOS.h"
-#include "timers.h"
-
-// 9 WCS offsets
-#define MAX_WCS 9UL
 //Module manager
 class Module;
 class Conveyor;
-class SerialConsole;
 class GcodeDispatch;
 class Robot;
 
@@ -36,8 +27,6 @@ class Kernel {
         Kernel() : i2c(P0_27, P0_28) {};
 
         void init();
-
-        void add_module(Module* module);
 
         struct Service {
             void (*fn)(void *);
@@ -57,8 +46,6 @@ class Kernel {
         bool get_feed_hold() const { return feed_hold; }
         // Volatile: MachineTask and the pendant read it.
         bool is_feed_hold_enabled() const { return enable_feed_hold; }
-        void set_bad_mcu(bool b) { bad_mcu= b; }
-        bool is_bad_mcu() const { return bad_mcu; }
 
         void set_laser_mode(bool f) { laser_mode = f; }
         bool get_laser_mode() const { return laser_mode; }
@@ -77,11 +64,9 @@ class Kernel {
         bool job_waits_for_blocks() const { return (job_flags & JOB_WAIT) != 0; }
 
         // These modules are available to all other modules
-        SerialConsole*    serial;
         Planner           planner;
         StepTicker        step_ticker;
         Adc               adc;
-        uint32_t          base_stepping_frequency;
 
         uint8_t get_state();
 
@@ -96,7 +81,6 @@ class Kernel {
             bool feed_hold:1;
             volatile bool enable_feed_hold:1;
             bool use_leds:1;
-            bool bad_mcu:1;
             bool laser_mode:1;
             bool vacuum_mode:1;
             bool sleeping:1;

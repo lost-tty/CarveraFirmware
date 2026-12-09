@@ -5,7 +5,8 @@
  * URL: http://developer.mbed.org/users/Sissors/code/SoftSerial/
  */
 
-#include "libs/Kernel.h"
+#include "FreeRTOS.h"
+#include "task.h"
 #include "SoftSerial.h"
 
 int SoftSerial::_putc(int c)

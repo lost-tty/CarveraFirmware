@@ -6,7 +6,6 @@
 */
 
 #include "libs/Module.h"
-#include "libs/Kernel.h"
 #include <math.h>
 using namespace std;
 #include <vector>
@@ -191,7 +190,7 @@ void SwitchPool::load_tools()
         if (!cfg.enable) continue;
         Switch *controller = &switches[n_switches++];
         controller->set_name(get_checksum(switch_names[i]));
-        THEKERNEL->add_module(controller);
+        controller->on_module_loaded();
         controller->load_config(cfg);
     }
 

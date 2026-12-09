@@ -8,7 +8,6 @@
 #include "SpindleMaker.h"
 #include "GcodeDispatch.h"
 #include "libs/Module.h"
-#include "libs/Kernel.h"
 #include "SpindleControl.h"
 #include "PWMSpindleControl.h"
 #include "AnalogSpindleControl.h"
@@ -65,7 +64,7 @@ void SpindleMaker::load_spindle(){
         spindle_control = spindle;
         spindle->register_mcodes();
 
-        THEKERNEL->add_module( spindle );
+        spindle->on_module_loaded();
     }
 
 }

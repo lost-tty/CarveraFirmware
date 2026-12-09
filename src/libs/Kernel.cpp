@@ -6,16 +6,13 @@
 */
 
 #include "libs/Kernel.h"
-#include "libs/Module.h"
 #include "ConfigTable.h"
-#include "ConfigStore.h"
 #include <mri.h>
 
 #include "libs/StepTicker.h"
 #include "libs/DeferredWake.h"
 #include "libs/Watchdog.h"
 #include "modules/robot/MachineTask.h"
-#include "modules/communication/SerialConsole.h"
 #include "modules/robot/Planner.h"
 #include "modules/robot/Conveyor.h"
 #include "modules/tools/endstops/Endstops.h"
@@ -51,29 +48,11 @@ void Kernel::init()
 {
     feed_hold = false;
     enable_feed_hold = false;
-    bad_mcu= true;
     laser_mode = false;
     vacuum_mode = false;
     sleeping = false;
 
-    // a static, so config errors can be reported
-    this->serial = &serial_console;
-
-    // Built after the serial console so that config errors can be reported.
-    ConfigStore::recover(ConfigStore::DEFAULT_PATH);
-    ConfigTable::build(ConfigStore::source(ConfigStore::DEFAULT_PATH));
-#ifdef CONFIG_XCHECK
-    extern void config_xcheck_run();
-    config_xcheck_run();
-#endif
-
-    // Configure UART depending on MRI config
-    // Match up the SerialConsole to MRI UART. This makes it easy to use only one UART for both debug and actual commands.
-    NVIC_SetPriorityGrouping(0);
-
     configure(ConfigTable::block(kernel_config_groups));
-
-    this->add_module( this->serial );
 
     this->adc.init();
 
@@ -108,13 +87,9 @@ void Kernel::init()
 
     // Configure the step ticker
     const KernelConfig &kc = ConfigTable::config<KernelConfig>(kernel_config_groups);
-    this->base_stepping_frequency = kc.base_stepping_frequency;
-    float microseconds_per_step_pulse = kc.microseconds_per_step_pulse;
-
-    // Configure the step ticker
     step_ticker.init();
-    step_ticker.set_frequency(this->base_stepping_frequency);
-    step_ticker.set_unstep_time(microseconds_per_step_pulse);
+    step_ticker.set_frequency(kc.base_stepping_frequency);
+    step_ticker.set_unstep_time(kc.microseconds_per_step_pulse);
 
     this->i2c.frequency(200000);
 
@@ -143,12 +118,6 @@ uint8_t Kernel::get_state()
     } else {
         return RUN;
     }
-}
-
-// Add a module to Kernel. We don't actually hold a list of modules we just call its on_module_loaded
-void Kernel::add_module(Module* module)
-{
-    module->on_module_loaded();
 }
 
 Kernel::Service *Kernel::io_services = nullptr;

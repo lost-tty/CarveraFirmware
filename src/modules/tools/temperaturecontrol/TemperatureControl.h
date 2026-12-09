@@ -10,6 +10,7 @@
 
 #include "Module.h"
 class Gcode;
+class StreamOutput;
 #include "TempSensor.h"
 #include "TemperatureControlPublicAccess.h"
 #include "SoftTimer.h"

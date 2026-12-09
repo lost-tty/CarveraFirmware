@@ -33,6 +33,7 @@
 #include "modules/communication/SerialConsole.h"
 #include "checksumm.h"
 #include "ConfigTable.h"
+#include "ConfigStore.h"
 #include "Robot.h"
 
 // FreeRTOS
@@ -164,18 +165,22 @@ void init() {
         leds[i]= 0;
     }
 
+    ConfigStore::recover(ConfigStore::DEFAULT_PATH);
+    ConfigTable::build(ConfigStore::source(ConfigStore::DEFAULT_PATH));
+
     THEKERNEL->init();
+    serial_console.on_module_loaded();
 
     THECONVEYOR.init();
-    THEKERNEL->add_module(&THECONVEYOR);
+    THECONVEYOR.on_module_loaded();
 
     gcode_dispatch.init();
-    THEKERNEL->add_module(&gcode_dispatch);
+    gcode_dispatch.on_module_loaded();
 
     THEROBOT.init();
-    THEKERNEL->add_module(&THEROBOT);
+    THEROBOT.on_module_loaded();
 
-    THEKERNEL->add_module(&simpleshell);
+    simpleshell.on_module_loaded();
 
     printk("Smoothie Running @%luMHz\r\n", (unsigned long)(SystemCoreClock / 1000000));
     printk("version = %s\n", VERSION);
@@ -188,15 +193,15 @@ void init() {
     #endif
 
     // Create and add main modules
-    THEKERNEL->add_module(&player);
-    THEKERNEL->add_module(&console_watch);
-    THEKERNEL->add_module(&atc_handler);
-    THEKERNEL->add_module(&program);
-    THEKERNEL->add_module(&wireless_probe);
-    THEKERNEL->add_module(&usb_host);
-    THEKERNEL->add_module(&mainbutton);
-    THEKERNEL->add_module(&wifi_provider);
-    THEKERNEL->add_module(&web_server);
+    player.on_module_loaded();
+    console_watch.on_module_loaded();
+    atc_handler.on_module_loaded();
+    program.on_module_loaded();
+    wireless_probe.on_module_loaded();
+    usb_host.on_module_loaded();
+    mainbutton.on_module_loaded();
+    wifi_provider.on_module_loaded();
+    web_server.on_module_loaded();
 
     // these modules can be completely disabled in the Makefile by adding to EXCLUDE_MODULES
     #ifndef NO_TOOLS_SWITCH
@@ -209,19 +214,19 @@ void init() {
 
     // #endif
     #ifndef NO_TOOLS_ENDSTOPS
-    THEKERNEL->add_module(&endstops);
+    endstops.on_module_loaded();
     #endif
     #ifndef NO_TOOLS_LASER
-    THEKERNEL->add_module(&laser);
+    laser.on_module_loaded();
     #endif
-    THEKERNEL->add_module(&tool_head);
+    tool_head.on_module_loaded();
 
     #ifndef NO_TOOLS_SPINDLE
     SpindleMaker sm;
     sm.load_spindle();
     #endif
     #ifndef NO_TOOLS_ZPROBE
-    THEKERNEL->add_module(&zprobe);
+    zprobe.on_module_loaded();
     #endif
 
     // 10 second watchdog timeout (or config as seconds)
@@ -230,7 +235,7 @@ void init() {
         watchdog.configure(t * 1000000, WDT_RESET);
         watchdog.arm();
         // NOTE setting WDT_RESET with the current bootloader would leave it in DFU mode which would be suboptimal
-        THEKERNEL->add_module(&watchdog);
+        watchdog.on_module_loaded();
         printk("Watchdog enabled for %1.3f seconds\n", t);
     } else {
         printk("WARNING Watchdog is disabled\n");

@@ -753,10 +753,11 @@ Robot::wcs_t Robot::wcs2mcs(const Robot::wcs_t& pos, uint8_t wcs) const
 // we will override the actuator max_rate if the combination of max_rate and steps/sec exceeds base_stepping_frequency
 void Robot::check_max_actuator_speeds()
 {
+    float base_freq = THEKERNEL->step_ticker.get_frequency();
     for (size_t i = 0; i < n_motors; i++) {
         float step_freq = actuators[i]->get_max_rate() * actuators[i]->get_steps_per_mm();
-        if (step_freq > THEKERNEL->base_stepping_frequency) {
-            actuators[i]->set_max_rate(floorf(THEKERNEL->base_stepping_frequency / actuators[i]->get_steps_per_mm()));
+        if (step_freq > base_freq) {
+            actuators[i]->set_max_rate(floorf(base_freq / actuators[i]->get_steps_per_mm()));
             printk("WARNING: actuator %d rate exceeds base_stepping_frequency * ..._steps_per_mm: %f, setting to %f\n", i, step_freq, actuators[i]->get_max_rate());
         }
     }

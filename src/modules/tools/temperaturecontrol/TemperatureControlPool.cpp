@@ -6,7 +6,6 @@
 */
 
 #include "libs/Module.h"
-#include "libs/Kernel.h"
 #include <math.h>
 using namespace std;
 #include <vector>
@@ -95,7 +94,7 @@ void TemperatureControlPool::load_tools()
     if(spindle_temp_cfg().enable) {
         static TemperatureControl spindle(get_checksum("spindle"), 0);
         controls.push_back(&spindle);
-        THEKERNEL->add_module(&spindle);
+        spindle.on_module_loaded();
     }
 
     if(controls.empty()) return;

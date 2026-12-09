@@ -5,7 +5,7 @@
  * URL: http://developer.mbed.org/users/Sissors/code/SoftSerial/
  */
 
-#include "libs/Kernel.h"
+#include "mbed.h"
 #include "SoftSerial.h"
 
 
