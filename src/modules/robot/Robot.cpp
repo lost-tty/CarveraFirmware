@@ -12,7 +12,6 @@
 #include "SwitchPool.h"
 #include "libs/Kernel.h"
 #include "us_ticker_api.h"
-#include "Program.h"
 #include "libs/Watchdog.h"
 
 #include "ConfigTable.h"
@@ -2177,12 +2176,7 @@ bool Robot::smoothable(const float target[], bool cutting, const Gcode *gcode) c
 {
     if(!cutting || this->inverse_time_mode || compensationTransform != nullptr || THEKERNEL->planner.tolerance <= 0.0F)
         return false;
-    if(gcode != nullptr && gcode->mcs)
-        return false;
-    if(program.stepping())
-        return false;
-    if(gcode != nullptr && gcode->mark != 0 && (gcode->mark >> 24) == 0 &&
-       program.has_breakpoint(gcode->mark & 0xFFFFFF))
+    if(gcode != nullptr && (gcode->mcs || gcode->no_smooth))
         return false;
     for (uint8_t i = A_AXIS; i < n_motors; i++) {
         if(fabsf(target[i] - machine_position[i]) >= 1e-5F)

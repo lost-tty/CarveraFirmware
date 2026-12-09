@@ -742,6 +742,8 @@ bool GcodeDispatch::run(Plan &p, size_t from)
 
         if(c.rank == MOTION) {
             gcode.mcs= c.mcs;
+            gcode.no_smooth= program.stepping() ||
+                (p.mark != 0 && (p.mark >> 24) == 0 && program.has_breakpoint(p.mark & 0xFFFFFF));
             if(!c.implied) {
                 uint8_t g= gcode.g();
                 if(g < 4) {

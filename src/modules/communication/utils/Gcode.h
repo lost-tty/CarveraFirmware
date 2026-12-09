@@ -20,7 +20,7 @@ using std::string;
 // One command word (G or M) of a line plus all of the line's parameter words.
 class Gcode {
     public:
-        Gcode() : mark(0), mcs(false) {}
+        Gcode() : mark(0) {}
         Gcode(const string& text, uint32_t mark = 0);
         // index of the command in words, or words.size() for a line without G or M
         Gcode(const gcode::Words& words, size_t index, uint32_t mark);
@@ -41,7 +41,8 @@ class Gcode {
 
         gcode::Word command{};  // the G or M word, letter 0 for a line without one
         uint32_t mark;
-        bool mcs;               // G53: this motion is in machine coordinates
+        bool mcs{false};        // G53: this motion is in machine coordinates
+        bool no_smooth{false};  // exact-stop boundary (single-step or breakpoint)
 
         string error_text;
         string text;        // the part of the line that is not g-code
