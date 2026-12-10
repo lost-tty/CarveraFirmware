@@ -6,7 +6,6 @@
 #include "libs/Module.h"
 #include "mbed.h"
 #include "SoftTimer.h"
-#include "SimpleShell.h"
 #include <atomic>
 
 class MainButton : public Module, public Killable {
@@ -64,7 +63,6 @@ class MainButton : public Module, public Killable {
         void switch_power_24(int state);
 
         SoftTimer timer;
-        SimpleShell::RegisteredTable shell_table;
 
         Pin main_button;
         Pin main_button_LED_R;

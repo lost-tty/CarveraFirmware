@@ -16,7 +16,6 @@ using namespace std;
 #include "SwitchConfig.h"
 #include "checksumm.h"
 #include "Gcode.h"
-#include "StreamOutput.h"
 #include "utils.h"
 
 CONFIG_KEYS(switch_config_keys, SwitchConfigT, SWITCH_CONFIG);
@@ -152,37 +151,6 @@ void SwitchPool::claim(uint16_t code, uint8_t subcode, uint8_t when)
     if(McodeRegistry::add<SwitchPool, &SwitchPool::run_switch_gcode>(codes[used], code, subcode, when, this)) used++;
 }
 
-static void switch_cmd(void *, const char *, std::string parameters, StreamOutput *stream)
-{
-    if (!parameters.empty() && parameters[0] == '$') {
-        // $S command
-        for (std::string type = shift_parameter(parameters); !type.empty(); type = shift_parameter(parameters)) {
-            struct pad_switch pad;
-            if (SwitchPool::get_state(get_checksum(type), &pad))
-                stream->printf("switch %s is %d\n", type.c_str(), pad.state);
-        }
-        return;
-    }
-
-    std::string type = shift_parameter(parameters);
-    std::string value = shift_parameter(parameters);
-    if (value.empty()) {
-        struct pad_switch pad;
-        if (!SwitchPool::get_state(get_checksum(type), &pad)) {
-            stream->printf("unknown switch %s.\n", type.c_str());
-            return;
-        }
-        stream->printf("switch %s is %d\n", type.c_str(), pad.state);
-    } else if (value == "on" || value == "off") {
-        if (SwitchPool::set_state(get_checksum(type), value == "on"))
-            stream->printf("switch %s set to: %s\n", type.c_str(), value.c_str());
-        else
-            stream->printf("%s is not a known switch device\n", type.c_str());
-    } else {
-        stream->printf("must be either on or off\n");
-    }
-}
-
 void SwitchPool::load_tools()
 {
     for (int i = 0; i < switch_count; i++) {
@@ -202,12 +170,6 @@ void SwitchPool::load_tools()
         claim(switches[i].get_on_mcode(), switches[i].get_subcode(), when);
         claim(switches[i].get_off_mcode(), switches[i].get_subcode(), when);
     }
-
-    static const SimpleShell::Command k_cmds[] = {
-        { "switch", switch_cmd, "switch name [value] - control a switch", SimpleShell::ACTION },
-        { nullptr, nullptr, nullptr, SimpleShell::ACTION },
-    };
-    SimpleShell::add_commands(shell_table, k_cmds, this);
 }
 
 
