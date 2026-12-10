@@ -76,7 +76,7 @@
     X(float, watchdog_timeout, "watchdog_timeout", 30.0f) \
     X(float, base_stepping_frequency, "base_stepping_frequency", 100000.0f) \
     X(float, microseconds_per_step_pulse, "microseconds_per_step_pulse", 1.0f) \
-    X(float, jog_brake_limit, "jog_brake_limit", 2.0f) \
+    X(float, jog_brake_limit, "jog_brake_limit", 1.0f) \
     X(bool, leds_disable, "leds_disable", false) \
     X(bool, enable_feed_hold, "enable_feed_hold", true)
 CONFIG_STRUCT(MainConfig, MAIN_CONFIG);
