@@ -167,7 +167,7 @@ function AutoLevel({ s }) {
   return h('section', null,
     h('div', { class: 'sec-hdr' },
       h('h4', null, inch ? 'Auto-Level (mm)' : 'Auto-Level',
-        h('span', { class: 'al-badge' + (alOn ? ' on' : alPaused ? ' warn' : '') },
+        h('span', { class: 'al-badge pill' + (alOn ? ' tint green' : alPaused ? ' tint orange' : '') },
           alOn ? `On Δ${alVal}mm`
                : alPaused ? `Paused Δ${grid.delta.toFixed(2)}mm` : 'Off')),
       h('div', { class: 'row' },
@@ -213,7 +213,7 @@ function AutoLevel({ s }) {
           h(NumInput, { step, min: k === 'h' ? 0.5 : 2, max: k === 'h' ? 50 : 15,
                         value: al[k], onChange: n => setAl(v => ({ ...v, [k]: n }), true) }))),
       h('button', {
-        class: 'al-go',
+        class: 'al-go tint green',
         disabled: busy || !(al.w > 0 && al.d > 0 && al.h > 0 && al.nx >= 2 && al.ny >= 2 && al.nx <= 15 && al.ny <= 15),
         title: 'Probe Z and leveling grid (M495)',
         onClick: () => {
@@ -470,7 +470,7 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
       h('header', null,
         h('b', null, 'Tool Table'),
         h('small', null, `${db.library.length} tools · /sd/tools.json`),
-        h('button', { class: 'acc', onClick: addNew }, '+ New'),
+        h('button', { class: 'tint orange', onClick: addNew }, '+ New'),
         h('button', { title: 'Import tools.json', onClick: importJson }, 'Import'),
         h('button', { title: 'Export tools.json', onClick: exportJson }, 'Export'),
         h('button', { class: 'pill-x', title: 'Close (Esc)', onClick: onClose }, '×')),
@@ -536,7 +536,7 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
                         h('td', { class: 'r dim' }, t.loc ? fmtMm(t.loc) : '—'),
                         h('td', null, h('b', null, t.name)),
                         h('td', { class: 'c' }, slot > 0 ? h('em', null, `T${slot}`) : ''),
-                        h('td', { class: 'r ' + (t.qty === 0 ? 'zero' : 'dim') },
+                        h('td', { class: 'r ' + (t.qty === 0 ? 'red' : 'dim') },
                           t.qty != null ? t.qty : '—'));
                     }),
                   ];
@@ -548,7 +548,7 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
           h('header', null,
             h('input', { type: 'text', value: sel.name,
                          onChange: e => upd({ name: e.target.value.trim() || sel.name }) }),
-            h('button', { class: 'del', title: 'Delete this tool', onClick: () => del(sel.id) }, 'Delete')),
+            h('button', { class: 'tint red', title: 'Delete this tool', onClick: () => del(sel.id) }, 'Delete')),
           h('nav', null,
             h('h5', null, 'ATC Pocket'),
             h('div', null,
@@ -586,12 +586,12 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
             h('h5', null, 'In stock'),
             h('div', null,
               h('button', { onClick: () => stepQty(-1), disabled: !(sel.qty > 0) }, '−'),
-              h('span', { class: sel.qty === 0 ? 'zero' : '' },
+              h('span', { class: sel.qty === 0 ? 'red' : '' },
                 sel.qty != null ? sel.qty : '—'),
               h('button', { onClick: () => stepQty(1) }, '+')),
             targetSlot > 0
               ? h('button', {
-                  class: 'acc end',
+                  class: 'tint orange end',
                   onClick: () => { setSlot(targetSlot, sel.id); onClose(); },
                 }, selSlot === targetSlot ? `Mounted in T${targetSlot}` : `Mount in T${targetSlot}`)
               : h('button', { class: 'end', onClick: onClose }, 'Close')))

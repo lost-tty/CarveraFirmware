@@ -29,6 +29,6 @@ export function Dialog() {
   return h(Modal, { onClose: close },
     [].concat(a.words).map(w => h('p', null, w)),
     h('div', { class: 'row' },
-      h('button', { class: 'act', onClick: () => { close(); a.act(); } }, a.label),
+      h('button', { class: 'tint orange', onClick: () => { close(); a.act(); } }, a.label),
       h('button', { onClick: close }, 'Cancel')));
 }

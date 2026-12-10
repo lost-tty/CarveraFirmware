@@ -46,7 +46,7 @@ function App() {
     h('main', { class: 'view' },
       h('div', { class: 'stage' },
         ready && h(View3d),
-        (!ready || s.link !== 'up') && h('div', { class: 'away' },
+        (!ready || s.link !== 'up') && h('div', { class: 'away tint red' },
           s.link === 'down' ? 'Disconnected' : 'Connecting…')),
       h(Console)),
     h('aside', { class: 'side' },

@@ -103,7 +103,7 @@ export function Jog() {
 
   return h('div', { class: 'jog' },
     h('div', { class: 'qbar' },
-      h('button', { class: needsHome ? 'need-home' : '', disabled: homeDisabled,
+      h('button', { class: needsHome ? 'tint orange' : '', disabled: homeDisabled,
                     title: 'Home ($H)', onClick: doHome }, 'Home'),
       h('button', { disabled: busy, title: 'Clearance (G28)',
                     onClick: () => send('G28') }, 'Safety'),
@@ -134,7 +134,7 @@ export function Jog() {
         h('div', { class: 'cross' },
           h('span'), h(Key, { label: 'Y+', axis: 'Y', dir: 1, disabled: busy }), h('span'),
           h(Key, { label: 'X-', axis: 'X', dir: -1, disabled: busy }),
-          h('button', { class: 'key stop', disabled: offline, onClick: stopJog }, 'Stop'),
+          h('button', { class: 'key tint red', disabled: offline, onClick: stopJog }, 'Stop'),
           h(Key, { label: 'X+', axis: 'X', dir: 1, disabled: busy }),
           h('span'), h(Key, { label: 'Y-', axis: 'Y', dir: -1, disabled: busy }), h('span')),
         h('div', null,
@@ -166,7 +166,7 @@ export function Jog() {
       h('div', { class: 'sec-hdr' },
         h('h4', null, 'Tools (ATC)',
           clamp && h('span', {
-            class: 'al-badge' + (clamp === 'clamped' ? ' on' : clamp === 'loosed' ? ' warn' : ''),
+            class: 'al-badge pill' + (clamp === 'clamped' ? ' tint green' : clamp === 'loosed' ? ' tint orange' : ''),
           }, clamp === 'clamped' ? 'Clamped' : clamp === 'loosed' ? 'Unclamped' : 'Unhomed')),
         h('div', { class: 'row' },
           h('button', { disabled: busy || tool.n < 0, title: 'Drop (M6 T-1)',
@@ -193,7 +193,7 @@ export function Jog() {
           onClick: () => send('M490.1'),
         }, 'Clamp'),
         h('button', {
-          class: clamp === 'loosed' ? 'warn' : '',
+          class: clamp === 'loosed' ? 'tint orange' : '',
           disabled: busy || spindleOn,
           title: 'Unclamp spindle collet (M490.2)',
           onClick: () => ask('Unclamp collet (M490.2)? Hold tool!', () => send('M490.2'), 'Unclamp'),

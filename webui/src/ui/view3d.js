@@ -770,7 +770,7 @@ export function View3d() {
         onClick: () => update(st => { st.ui.bounds = !st.ui.bounds; }, 'ui'),
       }, `${(tp.hi[0] - tp.lo[0]).toFixed(1)}×${(tp.hi[1] - tp.lo[1]).toFixed(1)}×${(tp.hi[2] - tp.lo[2]).toFixed(1)} mm` +
          (outOfBed ? ' Out of bed' : '')),
-      h('div', { class: 'view-seg view-aux' },
+      h('div', { class: 'view-seg end' },
         AUX.map(([lab, key, onCmd, offCmd, tip]) => {
           const on = !!(diag[key] && diag[key].startsWith('1'));
           return h('button', { class: on ? 'on' : '', disabled: offline, title: tip,

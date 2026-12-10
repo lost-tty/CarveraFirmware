@@ -84,12 +84,12 @@ function FileActions({ f, offline, busy, loaded, dirShown, onPreview, onJob, onD
     h('button', { class: cls, disabled: !on, onClick: fn }, label);
   const act = fn => () => { if (onClose) onClose(); if (fn) fn(); };
   return [
-    b('Set as job', isCode && !busy, act(onJob), 'op-start'),
+    b('Set as job', isCode && !busy, act(onJob), 'tint green'),
     onPreview && b('Preview', file && !offline, onPreview),
     b('Download', file && !offline, onDownload),
     b('Rename', f && !loaded && !offline && dirShown !== '/', act(onRename)),
     b('Delete', file && !loaded && !offline, act(onRemove)),
-    onClose && b('Close', true, onClose, 'pv-close'),
+    onClose && b('Close', true, onClose, 'end'),
   ];
 }
 
@@ -310,7 +310,7 @@ export function Files() {
     const kind = f.dir ? 'dir' : PROGRAM.test(f.name) ? 'program' : 'file';
     const name = editing && editing.name === f.name
       ? h(NameInput, { editing, setEditing, commit })
-      : h('span', { class: 'fname' }, f.name, loaded(f) && h('span', { class: 'jobmark' }, 'job'));
+      : h('span', { class: 'fname' }, f.name, loaded(f) && h('span', { class: 'jobmark pill tint green' }, 'job'));
     const cls = 'entry' + (f.name === sel ? ' sel' : '') + (loaded(f) ? ' loaded' : '');
     return h('div', { class: cls, onClick: () => (f.dir ? open(f) : setSel(f.name)),
                       onDblClick: () => (!f.dir && !editing && setPreview(f)),

@@ -50,7 +50,7 @@ function ConfigRow({ item, rev, onSave, onReset }) {
       onInput: e => setVal(e.target.value), onKeyDown: onKey,
     }),
     dirty
-      ? h('button', { class: 'act', disabled: busy, onClick: save, title: 'Save (Enter)' }, 'Save')
+      ? h('button', { class: 'tint orange', disabled: busy, onClick: save, title: 'Save (Enter)' }, 'Save')
       : item.dflt != null
         ? h('button', { disabled: busy, onClick: () => run(() => onReset(item.key)), title: `Reset to ${item.dflt}` }, 'Reset')
         : h('span'));

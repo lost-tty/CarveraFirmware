@@ -165,7 +165,7 @@ function Caller({ path, more, line }) {
       h('span', { class: 'fchev' }, open ? '▾' : '▸'),
       h('span', { class: 'floc', title: path }, baseName(path), h('b', null, `:${line}`)),
       !open && callText && h('span', { class: 'fcall' }, callText),
-      nArgs > 0 && h('span', { class: 'farg-pill', title: args }, `${nArgs} args`)),
+      nArgs > 0 && h('span', { class: 'farg-pill pill', title: args }, `${nArgs} args`)),
     open && args && h('div', { class: 'fargs' }, args),
     open && h('div', { class: 'fbody' }, rows || h(Waiting, { path })));
 }
@@ -236,7 +236,7 @@ function Program({ path, name, size, macro, args, line, read, choosable, caller,
   return h('div', { class: 'program' + (caller ? ' main-open' : '') },
     h('div', { class: 'phdr' },
       h('div', { class: 'ptitle' },
-        macro && h('span', { class: 'mbadge' }, 'MACRO'),
+        macro && h('span', { class: 'mbadge pill tint orange' }, 'MACRO'),
         h('span', { class: 'pname', title: path }, name)),
       h('div', { class: 'pctl' },
         canUnload && h('button', {

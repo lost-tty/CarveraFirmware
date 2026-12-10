@@ -78,7 +78,7 @@ export function WcsRotModal() {
       h('button', { class: 'pill-x', onClick: close }, '×')),
     isG52 ? h('div', { class: 'row' },
       ['X', 'Y', 'Z'].map((a, i) => [a, h(NumInput, { step: 1, value: g52[i], onChange: v => setG52(p => p.map((x, j) => (j === i ? v : x))) })]),
-      h('button', { class: 'act', disabled: busy, onClick: () => applyG52(g52) }, 'Set'),
+      h('button', { class: 'tint orange', disabled: busy, onClick: () => applyG52(g52) }, 'Set'),
       h('button', { disabled: busy || !g52On, onClick: () => applyG52([0, 0, 0]) }, 'Clear'))
     : [
       h('div', { class: 'row' },
@@ -96,5 +96,5 @@ export function WcsRotModal() {
         h('span', { class: 'dim' }, 'Step'),
         h(NumInput, { min: -150, max: 150, step: 5, value: span, onChange: setSpan }),
         h('span', { class: 'dim' }, 'mm'),
-        h('button', { class: 'act', style: 'margin-left:auto', disabled: busy, onClick: probeEdge }, 'Probe edge'))]);
+        h('button', { class: 'tint orange end', disabled: busy, onClick: probeEdge }, 'Probe edge'))]);
 }

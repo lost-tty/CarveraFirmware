@@ -93,7 +93,7 @@ function Dro({ st, locked, rotary, wcs, unit }) {
         h('span', { class: 'dro-m', title: 'Machine position' }, m[i].toFixed(1)),
         editing
           ? h('button', {
-              class: 'dro-z ok', title: 'Apply (Enter)',
+              class: 'dro-z tint green', title: 'Apply (Enter)',
               onPointerDown: e => e.preventDefault(),
               onClick: commit,
             }, '↵')
@@ -200,7 +200,7 @@ export function Hud() {
   return h('div', { class: 'hud' + (offline ? ' stale' : '') },
     h('div', { class: 'hud-top' },
       !offline
-        ? h('span', { class: 'badge ' + stateClass(st.state) }, st.state || '...')
+        ? h('span', { class: 'badge tint ' + stateClass(st.state) }, st.state || '...')
         : h('span', { class: 'badge' }, 'Offline'),
       h('div', { class: 'hud-job' + (j.known ? ' on' : ''),
                  title: j.known ? j.path : '',
@@ -218,7 +218,7 @@ export function Hud() {
           onClick: e => { e.stopPropagation(); send('job unload'); },
         }, '×')),
       alarm && !info &&
-        h('button', { class: 'ctl orange', disabled: offline, title: 'Unlock alarm ($X)',
+        h('button', { class: 'ctl tint orange', disabled: offline, title: 'Unlock alarm ($X)',
                       onClick: () => send('$X') }, 'Unlock'),
       h('button', { class: 'ctl estop', disabled: offline, title: 'Soft E-Stop (^X)',
                     onClick: () => realtime('\x18', 'E-STOP (^X)') }, 'E-STOP')),
@@ -275,11 +275,11 @@ export function Hud() {
 
     h('div', { class: 'op-panel' },
       h('button', {
-        class: 'op-start', disabled: !startOn, onClick: onStart,
+        class: 'tint green', disabled: !startOn, onClick: onStart,
         title: suspended ? 'Resume' : feedHeld ? 'Resume (~)' : 'Start (play)',
       }, 'Cycle Start'),
       h('button', {
-        class: 'op-hold', disabled: !holdOn, title: 'Feed hold (!)',
+        class: 'tint orange', disabled: !holdOn, title: 'Feed hold (!)',
         onClick: () => realtime('!', 'Feed hold'),
       }, 'Feed Hold'),
       h('button', {
@@ -287,7 +287,7 @@ export function Hud() {
         onClick: () => send('suspend'),
       }, 'Suspend'),
       h('button', {
-        class: 'op-stop', disabled: !stopOn, title: 'Abort',
+        class: 'tint red', disabled: !stopOn, title: 'Abort',
         onClick: () => send('abort'),
       }, 'Stop')));
 }

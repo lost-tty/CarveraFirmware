@@ -146,7 +146,7 @@ export function DropUpload() {
         h('div', { class: 'dt-row' },
           h('span', { class: 'pname', title: u.path }, u.path),
           u.done && u.gcode && h('button', {
-            class: 'op-start', disabled: busy,
+            class: 'tint green', disabled: busy,
             onClick: () => setJob(u.path),
           }, 'Set as job'),
           h('button', { class: 'pill-x', onClick: () => dismiss(u.id) }, '×')),
