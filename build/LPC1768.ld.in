@@ -64,6 +64,11 @@ SECTIONS
 
         *(.rodata*)
 
+        . = ALIGN(4);
+        __telemetry_hooks_start = .;
+        KEEP(*(.telemetry_hooks))
+        __telemetry_hooks_end = .;
+
         KEEP(*(.eh_frame*))
     } > FLASH
 

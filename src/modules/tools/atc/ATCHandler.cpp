@@ -418,3 +418,29 @@ void ATCHandler::set_ref_tool_mz()
     persist.set_reference_z(persist.tool_z());
     persist.set_tool_length(0);
 }
+
+namespace MachineTelemetry {
+void get_atc_state(AtcState &out) { out = {}; atc_handler.get_state(out); }
+void get_atc_rack(AtcRack &out)   { out = {}; atc_handler.get_rack(out); }
+} // namespace MachineTelemetry
+
+static void atc_fill_live(MachineTelemetry::LiveStatus &out)
+{
+    struct tool_status tool{};
+    if (atc_handler.get_tool_status(&tool)) {
+        out.flags |= MachineTelemetry::LiveStatus::F_HAS_TOOL;
+        out.active_tool = (int16_t)tool.active_tool;
+        out.tool_offset = tool.tool_offset;
+    }
+    out.atc_state = atc_handler.state();
+}
+
+static void atc_fill_diag(MachineTelemetry::DiagnoseState &out)
+{
+    char atc[2] = {};
+    atc_handler.get_pin_status(atc);
+    if (atc[0]) out.probe_bits |= (1u << MachineTelemetry::DiagnoseState::PB_ATC0);
+    if (atc[1]) out.probe_bits |= (1u << MachineTelemetry::DiagnoseState::PB_ATC1);
+}
+
+TELEMETRY_HOOK(atc_telemetry_hook, atc_fill_live, atc_fill_diag);

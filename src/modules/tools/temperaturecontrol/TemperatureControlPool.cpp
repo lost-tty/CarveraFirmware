@@ -108,3 +108,36 @@ void TemperatureControlPool::load_tools()
 
     ADD_MCODE(m305, 305, IMMEDIATE, TemperatureControlPool::sensor_settings_gcode);
 }
+
+namespace MachineTelemetry {
+size_t list_temps(TempInfo *out, size_t max_out)
+{
+    return TemperatureControlPool::poll(out, max_out);
+}
+
+bool get_temp(uint16_t name_cs, TempInfo &out)
+{
+    out = {};
+    return TemperatureControlPool::get_temperature(name_cs, &out);
+}
+
+bool get_temp_history(uint16_t name_cs, TempHistory &out)
+{
+    TemperatureControl *tc = TemperatureControlPool::find(name_cs);
+    if (tc == nullptr) return false;
+    out = {};
+    tc->get_history(out);
+    return true;
+}
+} // namespace MachineTelemetry
+
+static void temp_fill_live(MachineTelemetry::LiveStatus &out)
+{
+    MachineTelemetry::TempInfo temp;
+    if (TemperatureControlPool::get_temperature(spindle_temperature_checksum, &temp)) {
+        out.flags |= MachineTelemetry::LiveStatus::F_HAS_SPINDLE_TEMP;
+        out.spindle_temp = temp.current;
+    }
+}
+
+TELEMETRY_HOOK(temp_telemetry_hook, temp_fill_live, nullptr);

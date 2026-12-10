@@ -1,4 +1,5 @@
 #include "Persist.h"
+#include "libs/MachineControl.h"
 
 #include "I2C.h"
 #include "wait_api.h"
@@ -196,3 +197,7 @@ bool Persist::page_write(uint8_t page, uint8_t len, const uint8_t *from)
     i2c->stop();
     return ok;
 }
+
+namespace MachineControl {
+bool erase_eeprom() { return persist.erase(); }
+} // namespace MachineControl

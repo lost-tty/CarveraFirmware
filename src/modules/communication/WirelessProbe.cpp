@@ -13,6 +13,7 @@ using std::string;
 #include "Gcode.h"
 #include "libs/nuts_bolts.h"
 #include "WirelessProbe.h"
+#include "libs/MachineTelemetry.h"
 #include "libs/RingBuffer.h"
 #include "libs/SerialMessage.h"
 #include "libs/Logging.h"
@@ -211,3 +212,10 @@ void WirelessProbe::stop_transmission(Gcode *gcode)
     printk("Stop 2.4G transmission...\n");
     this->putc(27);
 }
+
+static void wp_fill_live(MachineTelemetry::LiveStatus &out)
+{
+    out.probe_voltage = wireless_probe.get_voltage();
+}
+
+TELEMETRY_HOOK(wp_telemetry_hook, wp_fill_live, nullptr);

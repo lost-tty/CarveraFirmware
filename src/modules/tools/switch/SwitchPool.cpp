@@ -10,6 +10,9 @@
 using namespace std;
 #include <vector>
 #include "SwitchPool.h"
+#include "libs/MachineControl.h"
+#include "libs/MachineTelemetry.h"
+#include "libs/checksumm.h"
 #include "Switch.h"
 #include "SwitchPublicAccess.h"
 #include "Switch.h"
@@ -171,6 +174,54 @@ void SwitchPool::load_tools()
         claim(switches[i].get_off_mcode(), switches[i].get_subcode(), when);
     }
 }
+
+namespace MachineTelemetry {
+bool get_switch(uint16_t name_cs, bool &state)
+{
+    struct pad_switch pad{};
+    if (!SwitchPool::get_state(name_cs, &pad))
+        return false;
+    state = pad.state;
+    return true;
+}
+} // namespace MachineTelemetry
+
+namespace MachineControl {
+bool set_switch(uint16_t name_cs, bool on) { return SwitchPool::set_state(name_cs, on); }
+} // namespace MachineControl
+
+static void switch_fill_live(MachineTelemetry::LiveStatus &out)
+{
+    bool st = false;
+    if (MachineTelemetry::get_switch(CHECKSUM("vacuum"), st) && st)
+        out.flags |= MachineTelemetry::LiveStatus::F_VACUUM_ON;
+    if (MachineTelemetry::get_switch(CHECKSUM("light"), st) && st)
+        out.flags |= MachineTelemetry::LiveStatus::F_LIGHT_ON;
+}
+
+static uint8_t clamp_u8(float v) { return !(v > 0.0F) ? 0u : (v >= 255.0F ? 255u : (uint8_t)v); }
+
+static void switch_fill_diag(MachineTelemetry::DiagnoseState &out)
+{
+    using DS = MachineTelemetry::DiagnoseState;
+    auto read_sw = [&](uint16_t cs, uint8_t bit, uint8_t *val) {
+        struct pad_switch pad{};
+        if (SwitchPool::get_state(cs, &pad)) {
+            out.switch_present |= (uint8_t)(1u << bit);
+            if (pad.state) out.switch_state |= (uint8_t)(1u << bit);
+            if (val != nullptr) *val = clamp_u8(pad.value);
+        }
+    };
+    read_sw(CHECKSUM("vacuum"),       DS::SW_VACUUM,     &out.vac_val);
+    read_sw(CHECKSUM("spindlefan"),   DS::SW_FAN,        &out.fan_val);
+    read_sw(CHECKSUM("light"),        DS::SW_LIGHT,      nullptr);
+    read_sw(CHECKSUM("extend"),       DS::SW_EXTEND,     &out.ext_val);
+    read_sw(CHECKSUM("toolsensor"),   DS::SW_TOOLSENSOR, nullptr);
+    read_sw(CHECKSUM("air"),          DS::SW_AIR,        nullptr);
+    read_sw(CHECKSUM("probecharger"), DS::SW_CHARGER,    nullptr);
+}
+
+TELEMETRY_HOOK(switch_telemetry_hook, switch_fill_live, switch_fill_diag);
 
 
 

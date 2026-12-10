@@ -406,3 +406,11 @@ void CartGridStrategy::reset_bed_level()
     for (uint16_t i = 0; i < MAX_CELLS; i++) grid[i] = NAN;
     THEROBOT.set_max_delta(0.0f);
 }
+
+namespace MachineTelemetry {
+void get_level_info(LevelGridInfo &out) { out = {}; CartGridStrategy::get_info(out); }
+bool get_level_chunk(uint8_t nx, uint8_t ny, uint8_t y, uint8_t x0, float *out, uint8_t n)
+{
+    return CartGridStrategy::get_chunk(nx, ny, y, x0, out, n);
+}
+} // namespace MachineTelemetry

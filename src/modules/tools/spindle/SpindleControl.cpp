@@ -10,6 +10,8 @@
 #include "Gcode.h"
 #include "Conveyor.h"
 #include "SpindleControl.h"
+#include "SpindlePublicAccess.h"
+#include "libs/MachineTelemetry.h"
 #include "libs/Logging.h"
 #include "SwitchPublicAccess.h"
 #include "SwitchPool.h"
@@ -76,3 +78,28 @@ void SpindleControl::handle_pid(Gcode *gcode)
     if(gcode->has_letter('D')) set_d_term(gcode->get_value('D'));
     report_settings();
 }
+
+static void spindle_fill_live(MachineTelemetry::LiveStatus &out)
+{
+    if (spindle_control == nullptr) return;
+    struct spindle_status ss{};
+    spindle_control->get_status(&ss);
+    out.flags |= MachineTelemetry::LiveStatus::F_HAS_SPINDLE;
+    if (ss.state)                  out.flags |= MachineTelemetry::LiveStatus::F_SPINDLE_ON;
+    if (THEROBOT.is_vacuum_mode()) out.flags |= MachineTelemetry::LiveStatus::F_VACUUM_MODE;
+    out.spindle_rpm = ss.current_rpm;
+    out.spindle_target = ss.target_rpm;
+    out.spindle_ovr = ss.factor;
+}
+
+static void spindle_fill_diag(MachineTelemetry::DiagnoseState &out)
+{
+    if (spindle_control == nullptr) return;
+    struct spindle_status ss{};
+    spindle_control->get_status(&ss);
+    out.flags |= MachineTelemetry::DiagnoseState::F_HAS_SPINDLE;
+    if (ss.state) out.flags |= MachineTelemetry::DiagnoseState::F_SPINDLE_ON;
+    out.spindle_rpm = MachineTelemetry::clamp_u16(ss.target_rpm);
+}
+
+TELEMETRY_HOOK(spindle_telemetry_hook, spindle_fill_live, spindle_fill_diag);

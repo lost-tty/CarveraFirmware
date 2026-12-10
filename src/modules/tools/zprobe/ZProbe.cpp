@@ -6,6 +6,7 @@
 */
 
 #include "ZProbe.h"
+#include "libs/MachineTelemetry.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "Endstops.h"
@@ -466,4 +467,12 @@ void ZProbe::home()
 {
     endstops.home_all();
 }
+
+static void zprobe_fill_diag(MachineTelemetry::DiagnoseState &out)
+{
+    if (zprobe.getProbeStatus())     out.probe_bits |= (1u << MachineTelemetry::DiagnoseState::PB_PROBE);
+    if (zprobe.getCalibrateStatus()) out.probe_bits |= (1u << MachineTelemetry::DiagnoseState::PB_CALIBRATE);
+}
+
+TELEMETRY_HOOK(zprobe_telemetry_hook, nullptr, zprobe_fill_diag);
 

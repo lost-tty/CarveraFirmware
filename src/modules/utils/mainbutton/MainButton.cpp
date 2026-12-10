@@ -1,4 +1,6 @@
 #include "MainButton.h"
+#include "libs/MachineControl.h"
+#include "libs/MachineTelemetry.h"
 #include "libs/StatusSummary.h"
 #include "modules/robot/Conveyor.h"
 #include "checksumm.h"
@@ -367,3 +369,21 @@ void MainButton::button_tick()
         }
     }
 }
+
+namespace MachineControl {
+void sleep() { mainbutton.sleep(); }
+bool wake()  { return mainbutton.wake(); }
+void set_power(PowerRail rail, bool on)
+{
+    if (rail == PowerRail::V12) mainbutton.set_power_12(on);
+    else if (rail == PowerRail::V24) mainbutton.set_power_24(on);
+}
+} // namespace MachineControl
+
+static void mainbutton_fill_diag(MachineTelemetry::DiagnoseState &out)
+{
+    if (mainbutton.e_stop_state())
+        out.probe_bits |= (1u << MachineTelemetry::DiagnoseState::PB_ESTOP);
+}
+
+TELEMETRY_HOOK(mainbutton_telemetry_hook, nullptr, mainbutton_fill_diag);

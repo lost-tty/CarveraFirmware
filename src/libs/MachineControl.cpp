@@ -7,9 +7,6 @@
 #include "modules/communication/WirelessProbe.h"
 #include "modules/robot/MachineTask.h"
 #include "modules/robot/Robot.h"
-#include "modules/tools/laser/Laser.h"
-#include "modules/tools/switch/SwitchPool.h"
-#include "modules/utils/mainbutton/MainButton.h"
 #include "us_ticker_api.h"
 #include "system_LPC17xx.h"
 
@@ -19,20 +16,6 @@
 #include <cstdlib>
 
 namespace MachineControl {
-
-void sleep() { mainbutton.sleep(); }
-bool wake()  { return mainbutton.wake(); }
-
-void set_power(PowerRail rail, bool on)
-{
-    if (rail == PowerRail::V12) mainbutton.set_power_12(on);
-    else if (rail == PowerRail::V24) mainbutton.set_power_24(on);
-}
-
-bool set_switch(uint16_t name_cs, bool on) { return SwitchPool::set_state(name_cs, on); }
-bool set_laser_mode(bool on)               { return laser.set_mode(on); }
-bool set_laser_test(bool on)               { return laser.set_test(on); }
-bool erase_eeprom()                        { return persist.erase(); }
 
 static void emit(DiagSink sink, void *ctx, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 static void emit(DiagSink sink, void *ctx, const char *fmt, ...)

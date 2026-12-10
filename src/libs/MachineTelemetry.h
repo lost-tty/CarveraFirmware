@@ -198,6 +198,15 @@ static_assert(std::is_trivially_copyable<TempInfo>::value      && sizeof(TempInf
 static_assert(std::is_trivially_copyable<TempHistory>::value   && sizeof(TempHistory)   == 32,  "TempHistory layout");
 static_assert(std::is_trivially_copyable<LevelGridInfo>::value && sizeof(LevelGridInfo) == 24,  "LevelGridInfo layout");
 
+inline uint16_t clamp_u16(float v) { return !(v > 0.0F) ? 0u : (v >= 65535.0F ? 65535u : (uint16_t)v); }
+
+struct Hook {
+    void (*fill_live)(LiveStatus &);
+    void (*fill_diag)(DiagnoseState &);
+};
+#define TELEMETRY_HOOK(name, live_fn, diag_fn) \
+    static const MachineTelemetry::Hook name __attribute__((used, section(".telemetry_hooks"))) = { (live_fn), (diag_fn) }
+
 void   get_live_status(LiveStatus &out);
 void   get_diagnose(DiagnoseState &out);
 bool   get_switch(uint16_t name_cs, bool &state);

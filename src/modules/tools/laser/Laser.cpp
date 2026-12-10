@@ -22,6 +22,8 @@
 #include "Conveyor.h"
 
 #include "LaserPublicAccess.h"
+#include "libs/MachineControl.h"
+#include "libs/MachineTelemetry.h"
 
 
 
@@ -329,3 +331,29 @@ void Laser::cleanup()
     this->testing = false;
     laser_mode.store(false, std::memory_order_relaxed);
 }
+
+namespace MachineControl {
+bool set_laser_mode(bool on) { return laser.set_mode(on); }
+bool set_laser_test(bool on) { return laser.set_test(on); }
+} // namespace MachineControl
+
+static void laser_fill_live(MachineTelemetry::LiveStatus &out)
+{
+    struct laser_status ls{};
+    laser.get_status(&ls);
+    if (ls.mode)    out.laser_flags |= MachineTelemetry::LiveStatus::L_MODE;
+    if (ls.state)   out.laser_flags |= MachineTelemetry::LiveStatus::L_STATE;
+    if (ls.testing) out.laser_flags |= MachineTelemetry::LiveStatus::L_TESTING;
+    out.laser_power = ls.power;
+    out.laser_scale = ls.scale;
+}
+
+static void laser_fill_diag(MachineTelemetry::DiagnoseState &out)
+{
+    struct laser_status ls{};
+    laser.get_status(&ls);
+    if (ls.state) out.flags |= MachineTelemetry::DiagnoseState::F_LASER_ON;
+    out.laser_power = MachineTelemetry::clamp_u16(ls.power);
+}
+
+TELEMETRY_HOOK(laser_telemetry_hook, laser_fill_live, laser_fill_diag);
