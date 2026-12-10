@@ -409,7 +409,7 @@ int FrameStream::puts(const char* s, int size)
 // are several writes, so a record from another task while one is under way is skipped too.
 void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
 {
-    if (xSemaphoreTake(lock, wait ? pdMS_TO_TICKS(50) : 0) != pdTRUE) {
+    if (xSemaphoreTake(lock, wait ? pdMS_TO_TICKS(WIFI_TX_STUCK_MS) : 0) != pdTRUE) {
         if (type == Frame::INFO)
             lost.fetch_add(1, std::memory_order_relaxed);
         return;
@@ -427,16 +427,13 @@ void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
         return;
     }
     WifiLink* link = owner->wifi_link();
-    TickType_t deadline = wait ? xTaskGetTickCount() + pdMS_TO_TICKS(50) : 0;
-    auto wait_room = [&](WebPeer* p, WebPeer::State want, size_t need) -> bool {
-        if (need <= link->room()) return true;
-        if (!wait) return false;
-        while (p->state == want && link->room() < need) {
-            if ((int32_t)(xTaskGetTickCount() - deadline) >= 0) return false;
-            vTaskDelay(1);
-            watchdog.alive();
-        }
-        return p->state == want && link->room() >= need;
+    // wait == true uses WifiLink::write()'s tx_room semaphore (bounded by WIFI_TX_STUCK_MS);
+    // wait == false checks room upfront so broadcasts/status never block.
+    auto try_write = [&](WebPeer* p, WebPeer::State want, const uint8_t* data, size_t n) -> bool {
+        if (p->state != want) return false;
+        if (!wait && n > link->room()) return false;
+        watchdog.alive();
+        return link->write(p, data, n) == (int)n;
     };
     char tmp[9];
     const char* name = event_name(type, tmp);
@@ -477,9 +474,9 @@ void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
                 WebPeer* p = ws_peers[i];
                 if (throttle_status && p->tx.queued > SNAPSHOT_BACKLOG)
                     continue;
-                if (lfn != 0 && wait_room(p, WebPeer::WS, lfn) && link->write(p, lf, lfn) > 0)
+                if (lfn != 0 && try_write(p, WebPeer::WS, lf, lfn))
                     sent_lost = true;
-                if (wait_room(p, WebPeer::WS, need) && link->write(p, record, h + plen) > 0)
+                if (try_write(p, WebPeer::WS, record, h + plen))
                     continue;
                 missed = true;
             }
@@ -517,8 +514,7 @@ void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
             for (int i = 0; i < n_sse; i++) {
                 if (throttle_status && sse_peers[i]->tx.queued > SNAPSHOT_BACKLOG)
                     continue;
-                if (wait_room(sse_peers[i], WebPeer::STREAM, total) &&
-                    link->write(sse_peers[i], record, total) > 0) {
+                if (try_write(sse_peers[i], WebPeer::STREAM, record, total)) {
                     if (lost_len != 0) sent_lost = true;
                 } else {
                     missed = true;
@@ -914,7 +910,7 @@ void WebServer::take_ws(WebPeer* p, uint8_t c)
             link->write(p, pong, n);
         } else if (op == 0x1 && len > 0) {
             p->line[len] = 0;
-            SimpleShell::run(std::string(p->line, len), &console);
+            SimpleShell::run(std::string(p->line, len), &cmd_console);
         }
     };
 
@@ -1131,7 +1127,7 @@ void WebServer::run_command(WebPeer* p, const char* name, const char* args)
             line += ' ';
             line += args;
         }
-        player_task.run_command(line, &console);
+        player_task.run_command(line, &cmd_console);
         return;
     }
     WebReply reply(link, p);

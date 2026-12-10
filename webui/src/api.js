@@ -82,6 +82,9 @@ function dispatchEvent(type, d) {
       if (prb) update(s => { s.lastProbe = { x: +prb[1], y: +prb[2], z: +prb[3], seq: (s.lastProbe ? s.lastProbe.seq : 0) + 1 }; });
       if (/^error:/i.test(line)) update(s => { s.err = line.replace(/^error:\s*/i, ''); s.wantJob = ''; });
     }
+  } else if (type === 'lost') {
+    const n = parseInt(d, 10);
+    if (n > 0) log(`[dropped ${n} console chunk${n === 1 ? '' : 's'}]`);
   } else if (type === 'diag') {
     update(s => { s.diag = d; });
   }
