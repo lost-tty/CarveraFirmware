@@ -44,7 +44,7 @@ function ConfigRow({ item, rev, onSave, onReset }) {
     h('span', {
       class: item.dflt != null ? 'orange' : '',
       title: item.dflt != null ? `${item.key} (default: ${item.dflt})` : item.key,
-    }, item.key),
+    }, item.key, item.dflt != null && h('span', { class: 'dim' }, ` (default: ${item.dflt})`)),
     h('input', {
       type: 'text', value: val, readOnly: busy,
       onInput: e => setVal(e.target.value), onKeyDown: onKey,
