@@ -14,6 +14,7 @@ import { Console } from './ui/console.js';
 import { View3d } from './ui/view3d.js';
 import { Dialog } from './ui/dialog.js';
 import { WcsRotModal } from './ui/wcsrot.js';
+import { ConfigModal } from './ui/config.js';
 import { Menu } from './ui/menu.js';
 import { DropUpload } from './ui/drop.js';
 
@@ -54,6 +55,7 @@ function App() {
       h('div', { class: 'tab' }, h(tab.draw))),
     h(Dialog),
     h(WcsRotModal),
+    h(ConfigModal),
     h(Menu),
     h(DropUpload));
 }

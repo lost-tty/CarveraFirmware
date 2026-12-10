@@ -18,9 +18,9 @@ button { font-family: inherit; font-size: var(--fs-md); line-height: 1.35; color
   touch-action: manipulation; }
 button:hover { background: #3d4049; }
 button.on { background: rgba(242, 189, 77, .4); }
-select, input[type=search], input.num { background: var(--s0); border: 1px solid var(--grid);
+select, input[type=search], input[type=text], input.num { background: var(--s0); border: 1px solid var(--grid);
   border-radius: 4px; color: var(--text); font: inherit; padding: 3px 7px; outline: 0; min-width: 0; }
-select:focus, input[type=search]:focus, input.num:focus { border-color: var(--line); }
+select:focus, input[type=search]:focus, input[type=text]:focus, input.num:focus { border-color: var(--line); }
 input.num { width: 100%; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
 input.num::-webkit-inner-spin-button, input.num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 input.num:disabled { opacity: .5; }
@@ -252,7 +252,7 @@ button:disabled { opacity: .4; cursor: default; }
 .dialog .row button { min-width: 52px; white-space: nowrap; }
 .dialog.preview { width: min(760px, 92vw); max-width: none; height: min(560px, 82vh);
   padding: 0; display: flex; flex-direction: column; overflow: hidden; }
-.pv-hdr { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+.pv-hdr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px;
   background: #1d1f24; border-bottom: 1px solid var(--grid); }
 .pv-hdr .pname { min-width: 0; }
 .pv-meta { font: var(--fs-xs) var(--mono); white-space: nowrap; margin-left: auto; }
@@ -261,6 +261,10 @@ button:disabled { opacity: .4; cursor: default; }
 .pv-foot { display: flex; align-items: center; gap: 6px; padding: 8px 12px;
   background: #1d1f24; border-top: 1px solid var(--grid); }
 .pv-close { margin-left: auto; }
+.list { overflow-y: auto; padding: 4px 10px; font: var(--fs-xs) var(--mono); }
+.list > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 150px) 54px; gap: 8px;
+  align-items: center; padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, .04); }
+.list > div > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drop-veil { position: fixed; inset: 6px; z-index: 12; pointer-events: none;
   border: 2px dashed var(--orange); border-radius: 6px; background: rgba(15, 17, 22, .25); }
 .drop-toasts { position: fixed; left: 12px; bottom: 46px; z-index: 9; display: flex;

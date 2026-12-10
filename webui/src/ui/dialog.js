@@ -8,8 +8,8 @@ export function Modal({ cls, onClose, children }) {
   ref.current = onClose;
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); ref.current(); } };
-    addEventListener('keydown', onKey, true);
-    return () => removeEventListener('keydown', onKey, true);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
   }, []);
   return h('div', { class: 'veil', onPointerDown: onClose },
     h('div', { class: cls ? 'dialog ' + cls : 'dialog', onPointerDown: e => e.stopPropagation() },

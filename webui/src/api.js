@@ -203,12 +203,22 @@ export function putFile(path, body, progress) {
 }
 
 // A setting of the machine's config by its key: its value; 404 when there is no such key.
+const cfg = key => '/config/' + encodeURIComponent(key);
+
+export async function listConfig() {
+  return (await asked(await fetch('/config'), 200)).text();
+}
+
 export async function getConfig(key) {
-  return (await asked(await fetch('/config/' + key), 200)).text().then(t => t.trim());
+  return (await asked(await fetch(cfg(key)), 200)).text().then(t => t.trim());
 }
 
 export async function setConfig(key, value) {
-  await asked(await fetch('/config/' + key, { method: 'PUT', body: String(value) }), 200);
+  await asked(await fetch(cfg(key), { method: 'PUT', body: String(value) }), 200);
+}
+
+export async function resetConfig(key) {
+  await asked(await fetch(cfg(key), { method: 'DELETE' }), 200);
 }
 
 // A file's address for the browser to save it.

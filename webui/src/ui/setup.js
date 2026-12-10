@@ -17,6 +17,7 @@ import { TOOL_TYPES, toolShape, toolLabel, toolProfile, nextToolId, normalizeToo
 import { programLines } from '../programs.js';
 import { toolpath } from '../toolpath.js';
 import { ask, Modal } from './dialog.js';
+import { openConfig } from './config.js';
 import { NumInput } from './num.js';
 import { LevelGrid, refreshLevel } from './levelgrid.js';
 
@@ -650,5 +651,9 @@ export function Setup() {
         } }), `${ANCHOR_TALL_MM} mm tall`)),
     hold.mount === 'rotary' ? h(Round, { hold, s }) : h(Block, { hold, s }),
     h(ToolRack, { db: s.tools }),
-    hold.mount !== 'rotary' && h(AutoLevel, { s }));
+    hold.mount !== 'rotary' && h(AutoLevel, { s }),
+    h('section', null,
+      h('div', { class: 'sec-hdr' },
+        h('h4', null, 'Machine'),
+        h('button', { onClick: openConfig }, 'Config…'))));
 }
