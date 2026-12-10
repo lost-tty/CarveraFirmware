@@ -9,7 +9,6 @@
 #include "Module.h"
 #include "libs/StepTicker.h"
 #include "GcodeDispatch.h"
-#include "SimpleShell.h"
 #include "nuts_bolts.h"
 #include "ConfigTable.h"
 #include "Logging.h"
@@ -122,60 +121,32 @@ void Laser::on_module_loaded()
     ADD_MCODE(m323, 323, IMMEDIATE, Laser::test_mode_on);
     ADD_MCODE(m324, 324, IMMEDIATE, Laser::test_mode_off);
     ADD_MCODE(m325, 325, BESIDE_JOB, Laser::set_scale);
-    static const SimpleShell::Command k_cmds[] = {
-        { "laser", &Laser::shell, "laser on|off|status|test - laser mode", SimpleShell::ACTION },
-        { nullptr, nullptr, nullptr, SimpleShell::ACTION },
-    };
-    SimpleShell::add_commands(shell_slot, k_cmds, this);
 
     // no point in updating the power more than the PWM frequency, but not faster than 1KHz
     uint32_t tick_hz = std::min<uint32_t>(1000, std::max<uint32_t>(1, 1000000 / period));
     ms_per_tick = 1000 / tick_hz;
     laser_power_timer.setFrequency(tick_hz);
 	laser_power_timer.start();
-    // THEKERNEL->attach_periodic_timer(std::min(4000UL, 1000000 / period), this, &Laser::set_proportional_power);
-    // THEKERNEL->attach_periodic_timer(1, this, &Laser::set_proportional_power);
-
 }
 
-const SimpleShell::Sub<Laser> Laser::SUBS[] = {
-    {"on",     &Laser::sub_on,     "laser mode on"},
-    {"off",    &Laser::sub_off,    "laser mode off, back to CNC"},
-    {"status", &Laser::sub_status, "is laser mode on"},
-    {"test",   &Laser::sub_test,   "fire at the test power, laser mode only"},
-    {nullptr, nullptr, nullptr},
-};
-
-void Laser::shell(void *self, const char *cmd, std::string args, StreamOutput *stream)
+bool Laser::set_mode(bool on)
 {
-    SimpleShell::dispatch(static_cast<Laser *>(self), SUBS, cmd, args, stream);
+    if(laser_pin == nullptr || pwm_pin == nullptr) return false;
+    laser_mode.store(on, std::memory_order_relaxed);
+    laser_pin->set(on);
+    if(!on) {
+        testing = false;
+        set_laser_power(0);
+    }
+    return true;
 }
 
-void Laser::sub_on(std::string, StreamOutput *)
+bool Laser::set_test(bool on)
 {
-    laser_mode.store(true, std::memory_order_relaxed);
-    laser_pin->set(true);
-    printk("turning laser mode on\n");
-}
-
-void Laser::sub_off(std::string, StreamOutput *)
-{
-    laser_mode.store(false, std::memory_order_relaxed);
-    laser_pin->set(false);
-    testing = false;
-    set_laser_power(0);
-    printk("turning laser mode off and return to CNC mode\n");
-}
-
-void Laser::sub_status(std::string, StreamOutput *)
-{
-    printk("laser mode state: %s\n", is_laser_mode() ? "on" : "off");
-}
-
-void Laser::sub_test(std::string, StreamOutput *stream)
-{
-    if(is_laser_mode()) testing = true;
-    else stream->printf("error:not in laser mode\n");
+    if(laser_pin == nullptr || pwm_pin == nullptr) return false;
+    if(on && !is_laser_mode()) return false;
+    testing = on;
+    return true;
 }
 
 // returns instance
@@ -191,8 +162,12 @@ void Laser::get_status(struct laser_status *t)
     t->mode = is_laser_mode();
     t->state = this->laser_on;
     t->testing = this->testing;
-    float p = pwm_pin->read();
-    t->power = (this->pwm_inverting ? 1 - p : p) * 100;
+    if(pwm_pin != nullptr) {
+        float p = pwm_pin->read();
+        t->power = (this->pwm_inverting ? 1 - p : p) * 100;
+    } else {
+        t->power = 0;
+    }
     t->scale = this->scale * 100;
 }
 

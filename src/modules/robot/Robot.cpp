@@ -175,7 +175,6 @@ void Robot::on_module_loaded()
 {
     GcodeDispatch::add_handler(this);
     Settings::add(settings_slot, &Robot::report_settings, this);
-    register_shell();
 
     ADD_MCODE(m2,     2, BARRIER,   Robot::end_of_program);
     ADD_MCODE(m30,   30, BARRIER,   Robot::end_of_program);
@@ -462,19 +461,8 @@ bool Robot::jog_travel(const float dir[], uint8_t naxis, float out[]) const
     return true;
 }
 
-bool Robot::move_to_machine_position(const float pos[3])
-{
-    float cur[3];
-    get_axis_position(cur);
-
-    float delta[k_max_actuators]{0};
-    for (int i = 0; i <= Z_AXIS; ++i) delta[i]= pos[i] - cur[i];
-
-    return machine_task.post_move(delta, get_seek_rate());
-}
-
 // steps one motor past the planner, so the position is recovered from the actuator afterwards
-bool Robot::step_motor(uint8_t axis, bool dir, unsigned steps, unsigned steps_per_sec, std::string &err)
+bool Robot::step_motor(uint8_t axis, bool dir, unsigned steps, unsigned steps_per_sec, const char *&err)
 {
     if(axis > C_AXIS) { err= "axis must be x, y, z, a, b, c"; return false; }
     if(axis >= n_motors) { err= "axis is out of range"; return false; }

@@ -124,12 +124,9 @@ class Robot : public Module {
         bool delta_move(const float delta[], float rate_mm_s, uint8_t naxis);
         bool delta_move_watch(const float delta[], float rate_mm_s, uint8_t naxis, Watch &w);
         bool delta_move_sync(const float delta[], float rate_mm_s, uint8_t naxis);
-        void print_state(StreamOutput *stream);
-        void register_shell();
         bool jog_move(const float delta[], uint8_t naxis, float scale);
         bool jog_travel(const float dir[], uint8_t naxis, float out[]) const;
-        bool move_to_machine_position(const float pos[3]);
-        bool step_motor(uint8_t axis, bool dir, unsigned steps, unsigned steps_per_sec, std::string &err);
+        bool step_motor(uint8_t axis, bool dir, unsigned steps, unsigned steps_per_sec, const char *&err);
         uint8_t register_motor(StepperMotor*);
         bool homes_on_boot() const { return cfg.home_on_boot; }
         void configure(int group, const void *cfg);   // Only while the config is built.

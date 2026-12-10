@@ -7,12 +7,7 @@
 
 #pragma once
 
-#include "SimpleShell.h"
 class Gcode;
-
-#include <string>
-
-class StreamOutput;
 
 #include "libs/Module.h"
 #include "libs/Killable.h"
@@ -45,13 +40,8 @@ class Laser : public Module, public Killable {
         McodeRegistry::Mcode m321, m322, m323, m324, m325;
         void start(Gcode *gcode);
         void stop(Gcode *gcode);
-        static void shell(void *self, const char *name, std::string args, StreamOutput *stream);
-        static const SimpleShell::Sub<Laser> SUBS[];
-        void sub_on(std::string args, StreamOutput *stream);
-        void sub_off(std::string args, StreamOutput *stream);
-        void sub_status(std::string args, StreamOutput *stream);
-        void sub_test(std::string args, StreamOutput *stream);
-        SimpleShell::RegisteredTable shell_slot;
+        bool set_mode(bool on);
+        bool set_test(bool on);
 
         void kill() override;
         void cleanup() override;
