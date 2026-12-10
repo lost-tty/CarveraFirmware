@@ -6,6 +6,7 @@
 #include "libs/Persist.h"
 #include "libs/StepTicker.h"
 #include "libs/StatusSummary.h"
+#include "libs/MachineTelemetry.h"
 #include "libs/StreamOutput.h"
 #include "libs/Frame.h"
 #include "libs/checksumm.h"
@@ -132,24 +133,29 @@ static void get_cmd(void *self, const char *, string parameters, StreamOutput *s
     string what = shift_parameter(parameters);
 
     if (what == "temp") {
-        struct pad_temperature temp;
         string type = shift_parameter(parameters);
         if (type == "history") {
             string dev = shift_parameter(parameters);
-            TemperatureControl *tc = TemperatureControlPool::find(get_checksum(dev.empty() ? "spindle" : dev));
-            if (tc != nullptr) tc->dump_history(stream);
-            else stream->printf("error:unknown temperature device\n");
+            MachineTelemetry::TempHistory h;
+            if (!MachineTelemetry::get_temp_history(get_checksum(dev.empty() ? "spindle" : dev), h)) {
+                stream->printf("error:unknown temperature device\n");
+                return;
+            }
+            stream->printf("%u %1.1f %d ", (unsigned)h.period_s, h.warn_c, (int)h.max_c);
+            for (uint8_t i = 0; i < h.count; ++i)
+                stream->printf(i ? ",%1.1f" : "%1.1f", h.half_c[i] * 0.5F);
+            stream->printf("\n");
         } else if (type.empty()) {
-            std::vector<struct pad_temperature> controllers;
-            TemperatureControlPool::poll(controllers);
-            if (controllers.empty()) stream->printf("no heaters found\r\n");
-            for (auto &c : controllers) {
-                stream->printf("%s (%d) temp: %f/%f @%d\r\n", c.designator.c_str(), c.id, c.current_temperature, c.target_temperature, c.pwm);
+            MachineTelemetry::TempInfo list[4];
+            size_t n = MachineTelemetry::list_temps(list, 4);
+            if (n == 0) stream->printf("no heaters found\r\n");
+            for (size_t i = 0; i < n; ++i) {
+                stream->printf("%s (%d) temp: %f/%f @%d\r\n", list[i].designator, list[i].id, list[i].current, list[i].target, (int)list[i].pwm);
             }
         } else {
-            bool ok = TemperatureControlPool::get_temperature(get_checksum(type), &temp);
-            if (ok) {
-                stream->printf("%s temp: %f/%f @%d\r\n", type.c_str(), temp.current_temperature, temp.target_temperature, temp.pwm);
+            MachineTelemetry::TempInfo t;
+            if (MachineTelemetry::get_temp(get_checksum(type), t)) {
+                stream->printf("%s temp: %f/%f @%d\r\n", type.c_str(), t.current, t.target, (int)t.pwm);
             } else {
                 stream->printf("%s is not a known temperature device\r\n", type.c_str());
             }

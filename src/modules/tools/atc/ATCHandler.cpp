@@ -23,7 +23,7 @@
 #include "libs/Logging.h"
 #include "SwitchPool.h"
 #include "ATCHandlerPublicAccess.h"
-#include "SimpleShell.h"
+#include "libs/MachineTelemetry.h"
 #include "us_ticker_api.h"
 #include "modules/robot/MachineTask.h"
 
@@ -60,11 +60,6 @@ void ATCHandler::on_module_loaded()
     this->on_config_reload(this);
 
     this->register_params();
-    static const SimpleShell::Command k_cmds[] = {
-        { "atc", &ATCHandler::shell, "atc [rack] - tool and clamp state, rack geometry", SimpleShell::QUERY },
-        { nullptr, nullptr, nullptr, SimpleShell::ACTION },
-    };
-    SimpleShell::add_commands(shell_slot, k_cmds, this);
 }
 
 void ATCHandler::on_config_reload(void *argument)
@@ -336,36 +331,31 @@ float ATCHandler::param_active_tool(void *) { return (float)persist.tool(); }
 template<float ATCConfigT::*M> static float config_param(void *) { return atc_config.*M; }
 template<float (*F)()> static float derived_param(void *) { return F(); }
 
-const SimpleShell::Sub<ATCHandler> ATCHandler::SUBS[] = {
-    {"",      &ATCHandler::sub_state, "tool, offsets and clamp state"},
-    {"rack",  &ATCHandler::sub_rack,  "where each slot and the probe sit"},
-    {nullptr, nullptr, nullptr},
-};
-
-void ATCHandler::shell(void *self, const char *cmd, std::string args, StreamOutput *stream)
+void ATCHandler::get_state(MachineTelemetry::AtcState &out) const
 {
-    SimpleShell::dispatch(static_cast<ATCHandler *>(self), SUBS, cmd, args, stream);
+    out.tool = (int16_t)persist.tool();
+    out.tool_length = persist.tool_length();
+    out.reference_z = persist.reference_z();
+    out.tool_z = persist.tool_z();
+    static_assert((uint8_t)ATCHandler::UNHOMED == (uint8_t)MachineTelemetry::ClampState::UNHOMED &&
+                  (uint8_t)ATCHandler::CLAMPED == (uint8_t)MachineTelemetry::ClampState::CLAMPED &&
+                  (uint8_t)ATCHandler::LOOSED  == (uint8_t)MachineTelemetry::ClampState::LOOSED,
+                  "ClampState enum mismatch");
+    out.clamp = static_cast<MachineTelemetry::ClampState>(atc_home_info.clamp_status);
+    out.tool_detected = tool_detected ? 1 : 0;
 }
 
-void ATCHandler::sub_state(std::string, StreamOutput *stream)
+void ATCHandler::get_rack(MachineTelemetry::AtcRack &out) const
 {
-    stream->printf("tool %d, length offset %1.3f\r\n", persist.tool(), persist.tool_length());
-    stream->printf("reference tool z %1.3f, current tool z %1.3f\r\n", persist.reference_z(), persist.tool_z());
-    stream->printf("clamp %s, slot %s\r\n", atc_home_info.clamp_status == CLAMPED ? "clamped" :
-                   atc_home_info.clamp_status == LOOSED ? "loosed" : "unhomed",
-                   tool_detected ? "occupied" : "empty");
-}
-
-void ATCHandler::sub_rack(std::string, StreamOutput *stream)
-{
-    for (int i = 0; i <= 6; i++) {
-        stream->printf("tool%d  x %1.1f  y %1.1f  z %1.1f\r\n", i,
-                       atc_config.anchor1_x + atc_config.toolrack_offset_x,
-                       atc_config.anchor1_y + atc_config.toolrack_offset_y
-                           + (i == 0 ? 210 : (6 - i) * 30),
-                       atc_config.toolrack_z);
+    for (int i = 0; i < (int)MachineTelemetry::k_rack_slots; i++) {
+        out.slot[i][0] = atc_config.anchor1_x + atc_config.toolrack_offset_x;
+        out.slot[i][1] = atc_config.anchor1_y + atc_config.toolrack_offset_y
+            + (i == 0 ? 210 : (6 - i) * 30);
+        out.slot[i][2] = atc_config.toolrack_z;
     }
-    stream->printf("probe  x %1.1f  y %1.1f  z %1.1f\r\n", probe_mx(), probe_my(), probe_mz());
+    out.probe[0] = probe_mx();
+    out.probe[1] = probe_my();
+    out.probe[2] = probe_mz();
 }
 
 void ATCHandler::register_params()

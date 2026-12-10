@@ -11,6 +11,7 @@ using namespace std;
 #include <vector>
 #include "TemperatureControlPool.h"
 #include "TemperatureControl.h"
+#include "libs/MachineTelemetry.h"
 #include "SpindleTempConfig.h"
 #include "TemperatureControlPublicAccess.h"
 #include "Gcode.h"
@@ -46,7 +47,7 @@ TemperatureControl *TemperatureControlPool::find(uint16_t name)
     return nullptr;
 }
 
-bool TemperatureControlPool::get_temperature(uint16_t name, struct pad_temperature *t)
+bool TemperatureControlPool::get_temperature(uint16_t name, MachineTelemetry::TempInfo *t)
 {
     TemperatureControl *c = find(name);
     if(c == nullptr) return false;
@@ -54,13 +55,14 @@ bool TemperatureControlPool::get_temperature(uint16_t name, struct pad_temperatu
     return true;
 }
 
-void TemperatureControlPool::poll(std::vector<struct pad_temperature> &v)
+size_t TemperatureControlPool::poll(MachineTelemetry::TempInfo *out, size_t max_out)
 {
+    size_t n = 0;
     for(TemperatureControl *c : controls) {
-        struct pad_temperature t;
-        c->get_status(&t);
-        v.push_back(t);
+        if(n >= max_out) break;
+        c->get_status(&out[n++]);
     }
+    return n;
 }
 
 // every controller that asked for this code answers on one line

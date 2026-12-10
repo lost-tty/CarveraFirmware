@@ -12,8 +12,6 @@
 #include "modules/tools/laser/Laser.h"
 #include "modules/tools/spindle/SpindleControl.h"
 #include "modules/tools/spindle/SpindlePublicAccess.h"
-#include "modules/tools/switch/SwitchPool.h"
-#include "modules/tools/switch/SwitchPublicAccess.h"
 #include "modules/tools/ToolHead.h"
 
 #include <atomic>
@@ -32,12 +30,6 @@ bool MachineExec::homes_on_boot() const
 ExecProgress MachineExec::progress() const
 {
     Conveyor::Fenced f = THECONVEYOR.fenced();
-    struct spindle_status ss{};
-    bool has_spindle = spindle_control != nullptr;
-    if (has_spindle) spindle_control->get_status(&ss);
-    struct pad_switch vac{}, lit{};
-    bool vac_on = SwitchPool::get_state(CHECKSUM("vacuum"), &vac) && vac.state;
-    bool lit_on = SwitchPool::get_state(CHECKSUM("light"), &lit) && lit.state;
     return ExecProgress{
         machine_task.where().mark,
         f.mark,
@@ -54,10 +46,6 @@ ExecProgress MachineExec::progress() const
         machine_task.is_jogging(),
         machine_task.homed(),
         gcode_dispatch.homed_check_enabled(),
-        has_spindle && ss.state,
-        has_spindle && ss.target_rpm > 0,
-        vac_on,
-        lit_on,
         f.any,
         THECONVEYOR.fence_settled(),
         THECONVEYOR.fence_reached(),
@@ -370,14 +358,4 @@ bool MachineExec::read_named_param_at(unsigned index, char *name, size_t name_ca
         index -= t->count;
     }
     return false;
-}
-
-void MachineExec::print_modal_state(StreamOutput *stream) const
-{
-    THEROBOT.print_state(stream);
-}
-
-void MachineExec::print_atc_state(StreamOutput *stream) const
-{
-    atc_handler.print_state(stream);
 }

@@ -18,7 +18,7 @@
 #include "Robot.h"
 #include "MachineTask.h"
 #include "Logging.h"
-#include "StreamOutput.h"
+#include "libs/MachineTelemetry.h"
 #include "Gcode.h"
 #include "ZProbeConfig.h"
 #include "nuts_bolts.h"
@@ -33,7 +33,10 @@ CONFIG_GROUPS(cart_grid_strategy_config_groups,
     CFG_GROUP("leveling-strategy.rectangular-grid", cartgrid_config_keys, CartGridConfigT,
               nullptr));
 
-CartGridStrategy::CartGridStrategy(ZProbe *zprobe) : LevelingStrategy(zprobe) {}
+CartGridStrategy *CartGridStrategy::instance = nullptr;
+
+CartGridStrategy::CartGridStrategy(ZProbe *zprobe) : LevelingStrategy(zprobe) { instance = this; }
+CartGridStrategy::~CartGridStrategy() { if (instance == this) instance = nullptr; }
 
 bool CartGridStrategy::handleConfig()
 {
@@ -169,63 +172,44 @@ void CartGridStrategy::register_mcodes()
     ADD_MCODE(m561, 561, BARRIER, CartGridStrategy::clear_bed);
     ADD_MCODE(m374, 374, BARRIER, CartGridStrategy::save_grid_gcode);
     ADD_MCODE(m375, 375, BARRIER, CartGridStrategy::load_grid_gcode);
-    static const SimpleShell::Command k_cmds[] = {
-        { "level", level_command, "level - show active bed-leveling grid", SimpleShell::QUERY },
-        { nullptr, nullptr, nullptr, SimpleShell::ACTION },
-    };
-    SimpleShell::add_commands(level_cmd, k_cmds, this);
 }
 
-void CartGridStrategy::level_command(void *self, const char *, std::string, StreamOutput *stream)
+void CartGridStrategy::get_info(MachineTelemetry::LevelGridInfo &out)
 {
-    auto *s = static_cast<CartGridStrategy *>(self);
-    uint8_t nx, ny;
-    float xs, ys, xsz, ysz, md;
-    bool valid = false, active = false;
-    {
-        vTaskSuspendAll();
-        nx = s->current_grid_x_size;
-        ny = s->current_grid_y_size;
-        if(s->grid_valid()) {
-            valid = true;
-            active = THEROBOT.is_compensating();
-            xs = s->x_start; ys = s->y_start;
-            xsz = s->x_size; ysz = s->y_size;
-            md = THEROBOT.get_max_delta();
+    out = {};
+    if (instance == nullptr) return;
+    vTaskSuspendAll();
+    out.nx = instance->current_grid_x_size;
+    out.ny = instance->current_grid_y_size;
+    if (instance->grid_valid()) {
+        out.valid = 1;
+        out.active = THEROBOT.is_compensating() ? 1 : 0;
+        out.x_start = instance->x_start;
+        out.y_start = instance->y_start;
+        out.x_size = instance->x_size;
+        out.y_size = instance->y_size;
+        out.max_delta = THEROBOT.get_max_delta();
+    }
+    xTaskResumeAll();
+}
+
+bool CartGridStrategy::get_chunk(uint8_t nx, uint8_t ny, uint8_t y, uint8_t x0, float *out, uint8_t n)
+{
+    if (instance == nullptr || out == nullptr) return false;
+    if (y >= ny || (unsigned)x0 + n > nx || (size_t)nx * ny > MAX_CELLS) return false;
+    bool ok = true;
+    vTaskSuspendAll();
+    if (instance->current_grid_x_size == nx && instance->current_grid_y_size == ny) {
+        for (uint8_t i = 0; i < n; i++) {
+            float v = instance->grid[x0 + i + (size_t)nx * y];
+            if (!std::isfinite(v)) { ok = false; break; }
+            out[i] = v;
         }
-        xTaskResumeAll();
+    } else {
+        ok = false;
     }
-    if(!valid) {
-        stream->printf("off\n");
-        return;
-    }
-    stream->printf("%s %u %u %.3f %.3f %.3f %.3f %.3f\n",
-                   active ? "on" : "paused", nx, ny, xs, ys, xsz, ysz, md);
-    for (uint8_t y = 0; y < ny; y++) {
-        for (uint8_t x0 = 0; x0 < nx; x0 += 8) {
-            float chunk[8];
-            uint8_t n = (nx - x0) < 8 ? (nx - x0) : 8;
-            vTaskSuspendAll();
-            if(s->current_grid_x_size == nx && s->current_grid_y_size == ny) {
-                for(uint8_t i = 0; i < n; i++) {
-                    float v = s->grid[x0 + i + (size_t)nx * y];
-                    if(!std::isfinite(v)) { valid = false; break; }
-                    chunk[i] = v;
-                }
-            } else {
-                valid = false;
-            }
-            xTaskResumeAll();
-            if(!valid) {
-                if(x0 > 0) stream->printf("\n");
-                return;
-            }
-            for(uint8_t i = 0; i < n; i++) {
-                stream->printf((x0 + i) ? " %.4f" : "%.4f", chunk[i]);
-            }
-        }
-        stream->printf("\n");
-    }
+    xTaskResumeAll();
+    return ok;
 }
 
 // M370, M561: clear the bed and erase saved EEPROM grid

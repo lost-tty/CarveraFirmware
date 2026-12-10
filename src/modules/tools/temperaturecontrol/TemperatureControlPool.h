@@ -13,17 +13,18 @@
 
 #include "libs/McodeRegistry.h"
 
+namespace MachineTelemetry { struct TempInfo; }
+
 class TemperatureControl;
 class Gcode;
-struct pad_temperature;
 
 class TemperatureControlPool {
     public:
         void load_tools();
 
         static TemperatureControl *find(uint16_t name);
-        static bool get_temperature(uint16_t name, struct pad_temperature *t);
-        static void poll(std::vector<struct pad_temperature> &v);
+        static bool get_temperature(uint16_t name, MachineTelemetry::TempInfo *t);
+        static size_t poll(MachineTelemetry::TempInfo *out, size_t max_out);
         static void configure_all(int group, const void *cfg);
 
     private:

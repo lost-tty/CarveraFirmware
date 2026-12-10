@@ -14,7 +14,7 @@
 #include "Logging.h"
 #include "Gcode.h"
 #include "utils.h"
-#include "StreamOutput.h"
+#include "libs/MachineTelemetry.h"
 
 // Temp sensor implementations:
 #include "Thermistor.h"
@@ -103,12 +103,13 @@ void TemperatureControl::sensor_settings_gcode(Gcode *gcode)
     }
 }
 
-void TemperatureControl::get_status(struct pad_temperature *t)
+void TemperatureControl::get_status(MachineTelemetry::TempInfo *t)
 {
-    t->current_temperature = this->get_temperature();
-    t->target_temperature = 0;
+    t->current = this->get_temperature();
+    t->target = 0;
     t->pwm = 0;
-    t->designator = cfg.designator;
+    strncpy(t->designator, cfg.designator, sizeof(t->designator) - 1);
+    t->designator[sizeof(t->designator) - 1] = '\0';
     t->id = this->name_checksum;
 }
 
@@ -166,7 +167,7 @@ void TemperatureControl::read_tick()
     drive_fan(t);
 }
 
-void TemperatureControl::dump_history(StreamOutput *stream) const
+void TemperatureControl::get_history(MachineTelemetry::TempHistory &out) const
 {
     uint8_t snap[k_hist_slots];
     uint32_t s1, s2;
@@ -177,14 +178,16 @@ void TemperatureControl::dump_history(StreamOutput *stream) const
         s2= hist_seq.load(std::memory_order_relaxed);
     } while(s1 != s2);
 
-    stream->printf("%u %1.1f %d ", (unsigned)k_hist_period_s, warn_temp(), (int)cfg.max_temp);
+    static_assert(k_hist_len <= MachineTelemetry::TempHistory::k_max_samples, "TempHistory capacity");
+    out.period_s = k_hist_period_s;
+    out.warn_c = warn_temp();
+    out.max_c = (int16_t)cfg.max_temp;
     uint8_t count= s2 < k_hist_len ? (uint8_t)s2 : k_hist_len;
+    if(count > MachineTelemetry::TempHistory::k_max_samples) count = MachineTelemetry::TempHistory::k_max_samples;
+    out.count = count;
     uint32_t first= s2 - count;
-    for(uint8_t i= 0; i < count; i++) {
-        uint8_t v= snap[(first + i) % k_hist_slots];
-        stream->printf(i ? ",%1.1f" : "%1.1f", v * 0.5F);
-    }
-    stream->printf("\n");
+    for(uint8_t i= 0; i < count; i++)
+        out.half_c[i] = snap[(first + i) % k_hist_slots];
 }
 
 // The fan is a limiter, not a controller: off below the threshold, rising with the temperature

@@ -10,7 +10,7 @@
 
 #include "Module.h"
 class Gcode;
-class StreamOutput;
+namespace MachineTelemetry { struct TempInfo; struct TempHistory; }
 #include "TempSensor.h"
 #include "TemperatureControlPublicAccess.h"
 #include "SoftTimer.h"
@@ -23,7 +23,7 @@ class TemperatureControl : public Module {
         uint16_t get_name() const { return name_checksum; }
         uint16_t get_report_mcode() const;
         int get_pool_index() const { return pool_index; }
-        void get_status(struct pad_temperature *t);
+        void get_status(MachineTelemetry::TempInfo *t);
         TemperatureControl(uint16_t name, int index)
         : read_timer("SpindleTemp", 1000, true, this, &TemperatureControl::read_tick),
         pool_index(index),
@@ -39,7 +39,7 @@ class TemperatureControl : public Module {
 
         void configure(int group, const void *cfg);
         float get_temperature();
-        void dump_history(StreamOutput *stream) const;
+        void get_history(MachineTelemetry::TempHistory &out) const;
 
     private:
         void load_config();

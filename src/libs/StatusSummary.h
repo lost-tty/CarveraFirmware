@@ -52,3 +52,5 @@ inline uint8_t status_merge_state(uint8_t a, uint8_t b)
 const char *status_query_string(size_t &len);
 void status_send_query(StreamOutput *to, uint8_t type);
 void status_send_diagnose(StreamOutput *to, uint8_t type);
+void status_format_modal(StreamOutput *to);
+void status_format_atc(StreamOutput *to);

@@ -3,6 +3,7 @@
 #include "libs/Logging.h"
 #include "libs/StreamOutputPool.h"
 #include "libs/MachineExec.h"
+#include "libs/MachineTelemetry.h"
 #include "libs/MainWake.h"
 #include "libs/SerialMessage.h"
 #include "libs/StatusSummary.h"
@@ -297,16 +298,23 @@ void Pendant::key_down(uint8_t key, bool shifted)
             case HOME:    post(Request::HOME); break;
             case PARK:    post(Request::PARK); break;
             case RESUME:  post(Request::RESUME); break;
-            case VACUUM:
-                post(machine_exec.progress().vacuum_on ? Request::VACUUM_OFF : Request::VACUUM_ON);
+            case VACUUM: {
+                MachineTelemetry::LiveStatus s;
+                MachineTelemetry::get_live_status(s);
+                post((s.flags & MachineTelemetry::LiveStatus::F_VACUUM_ON) ? Request::VACUUM_OFF : Request::VACUUM_ON);
                 break;
-            case LIGHT:
-                post(machine_exec.progress().light_on ? Request::LIGHT_OFF : Request::LIGHT_ON);
+            }
+            case LIGHT: {
+                MachineTelemetry::LiveStatus s;
+                MachineTelemetry::get_live_status(s);
+                post((s.flags & MachineTelemetry::LiveStatus::F_LIGHT_ON) ? Request::LIGHT_OFF : Request::LIGHT_ON);
                 break;
+            }
             case SPINDLE: {
-                ExecProgress p = machine_exec.progress();
-                if (p.spindle_on) post(Request::SPINDLE_OFF);
-                else if (p.spindle_ready) post(Request::SPINDLE_ON);
+                MachineTelemetry::LiveStatus s;
+                MachineTelemetry::get_live_status(s);
+                if (s.flags & MachineTelemetry::LiveStatus::F_SPINDLE_ON) post(Request::SPINDLE_OFF);
+                else if (s.spindle_target > 0.0F) post(Request::SPINDLE_ON);
                 break;
             }
         }

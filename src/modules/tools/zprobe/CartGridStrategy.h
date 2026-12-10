@@ -2,12 +2,10 @@
 
 #include "LevelingStrategy.h"
 #include "libs/McodeRegistry.h"
-#include "SimpleShell.h"
 
 #include <cstdint>
-#include <string>
 
-class StreamOutput;
+namespace MachineTelemetry { struct LevelGridInfo; }
 class Gcode;
 
 class CartGridStrategy : public LevelingStrategy
@@ -16,6 +14,7 @@ public:
     static constexpr uint16_t MAX_CELLS = 225; // up to 15x15 (or e.g. 25x9)
 
     CartGridStrategy(ZProbe *zprobe);
+    ~CartGridStrategy() override;
     bool handleGcode(Gcode *gcode) override;
     bool handleConfig() override;
     void register_mcodes() override;
@@ -26,11 +25,12 @@ public:
     void grid_apply_gcode(Gcode *);
     void save_grid_gcode(Gcode *);
     void load_grid_gcode(Gcode *);
+    static void get_info(MachineTelemetry::LevelGridInfo &out);
+    static bool get_chunk(uint8_t nx, uint8_t ny, uint8_t y, uint8_t x0, float *out, uint8_t n);
 
 private:
-    static void level_command(void *self, const char *, std::string, StreamOutput *stream);
     McodeRegistry::Mcode m370, m371, m372, m373, m374, m375, m561;
-    SimpleShell::RegisteredTable level_cmd;
+    static CartGridStrategy *instance;
 
     void setAdjustFunction(bool on);
     void print_bed_level();

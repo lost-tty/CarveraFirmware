@@ -59,6 +59,10 @@ public:
         void *context;
         RegisteredTable *next;
     };
+    struct AutoTable {
+        RegisteredTable slot;
+        AutoTable(const Command *cmds, void *ctx = nullptr) { add_commands(slot, cmds, ctx); }
+    };
     static void add_commands(RegisteredTable &slot, const Command *cmds, void *context);
     // false: no such command
     bool find(const char *cmd, Access &access) const;

@@ -8,10 +8,11 @@ class Gcode;
 #include "Pin.h"
 
 #include "SoftTimer.h"
-#include "SimpleShell.h"
 #include "libs/McodeRegistry.h"
 #include "libs/Watch.h"
 #include "libs/MachineParams.h"
+
+namespace MachineTelemetry { struct AtcState; struct AtcRack; }
 
 class ATCHandler : public Module, public Killable
 {
@@ -31,7 +32,8 @@ public:
 
     void on_module_loaded();
     void clamp_gcode(Gcode *);
-    void print_state(StreamOutput *stream) { sub_state("", stream); }
+    void get_state(MachineTelemetry::AtcState &out) const;
+    void get_rack(MachineTelemetry::AtcRack &out) const;
     void detect_gcode(Gcode *);
     void tool_gcode(Gcode *);
     void probe_laser_gcode(Gcode *);
@@ -47,11 +49,6 @@ private:
     static float param_tool_detected(void *c);
     static float param_active_tool(void *);
     void register_params();
-    static void shell(void *self, const char *name, std::string args, StreamOutput *stream);
-    static const SimpleShell::Sub<ATCHandler> SUBS[];
-    void sub_state(std::string args, StreamOutput *stream);
-    void sub_rack(std::string args, StreamOutput *stream);
-    SimpleShell::RegisteredTable shell_slot;
     MachineParamTable params_slot;
     volatile uint8_t atc_state{0};
 

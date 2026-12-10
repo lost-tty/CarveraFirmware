@@ -5,8 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 
-class StreamOutput;
-
 enum class SubmitResult : uint8_t { ACCEPTED, FULL, REJECTED };
 
 // Result of reading a machine-state parameter after queued motion completes.
@@ -43,10 +41,6 @@ struct ExecProgress {
     bool jogging;             // jog motion active
     bool homed;               // all axes homed
     bool homed_check;         // M887/M888 homing check enabled
-    bool spindle_on;          // spindle currently running
-    bool spindle_ready;       // spindle configured with non-zero target RPM
-    bool vacuum_on;           // vacuum switch currently on
-    bool light_on;            // work light switch currently on
     bool fence_any;           // a fenced block exists
     bool fence_settled;       // pending fence request has settled
     bool fence_reached;       // machine stopped at the fence
@@ -64,10 +58,6 @@ public:
     bool homes_on_boot() const;
     ExecProgress progress() const;
     bool take_error(uint32_t &source_mark);
-    size_t status_fields(char *buf, size_t cap) const;
-    size_t diagnose_fields(char *buf, size_t cap) const;
-    void print_modal_state(StreamOutput *stream) const;
-    void print_atc_state(StreamOutput *stream) const;
 
     // Synchronized machine-state parameter access (motion-dependent reads wait for prior motion)
     bool has_param(int n) const;
