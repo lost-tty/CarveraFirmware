@@ -196,6 +196,12 @@ export function Hud() {
                               (j.stack && j.stack.length > 0));
   const onStart = () => (suspended ? send('resume')
                        : feedHeld ? realtime('~', 'Cycle Start') : send('play'));
+  const pauseText = (() => {
+    const m = (s.msg || '').match(/^((?:Install|Remove) T)(\d+)\b(.*)$/i);
+    if (!m) return s.msg || 'Paused';
+    const tn = +m[2], t = slotTool(s.tools, tn) || (s.tools.tools || []).find(x => x.id === tn);
+    return t ? `${m[1]}${tn} — ${toolLabel(t)}${m[3]}` : s.msg;
+  })();
 
   return h('div', { class: 'hud' + (offline ? ' stale' : '') },
     h('div', { class: 'hud-top' },
@@ -229,7 +235,13 @@ export function Hud() {
         info.action === 'home' && h('button', { disabled: offline, onClick: () => send('$H') }, 'Home'),
         h('button', { disabled: offline, title: 'Unlock alarm ($X)', onClick: () => send('$X') }, 'Unlock'))),
 
-    !info && s.err && h('div', { class: 'halt warn' },
+    !info && paused && h('div', { class: 'halt warn' },
+      h('span', null, pauseText),
+      h('div', { class: 'row' },
+        h('button', { class: 'tint green', disabled: offline, onClick: () => send('resume') }, 'Resume'),
+        h('button', { class: 'tint red', disabled: offline, onClick: () => send('abort') }, 'Stop'))),
+
+    !info && !paused && s.err && h('div', { class: 'halt warn' },
       h('span', null, s.err),
       h('button', { class: 'pill-x', title: 'Dismiss',
                     onClick: () => update(st => { st.err = ''; }) }, '×')),

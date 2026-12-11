@@ -99,7 +99,7 @@ button.tint:hover:not(:disabled), .op-panel button:hover:not(:disabled) {
   padding: 6px 10px; border-radius: 6px; font-size: var(--fs-sm);
   box-shadow: 0 4px 16px rgba(0, 0, 0, .55); }
 .halt.warn { color: var(--orange); background: #2b2419; border-color: color-mix(in srgb, var(--orange) 50%, transparent); }
-.halt button { font-size: var(--fs-sm); background: color-mix(in srgb, var(--red) 35%, transparent); }
+.halt button:not(.tint) { font-size: var(--fs-sm); background: color-mix(in srgb, var(--red) 35%, transparent); }
 .halt .pill-x { background: none; color: inherit; }
 .hud-grid { margin-top: 8px; display: grid; grid-template-columns: auto 1fr; gap: 10px;
   align-items: center; }

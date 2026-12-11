@@ -1,9 +1,9 @@
 // src/libs/Frame.h's frames, as sim/main/FrameCodec.h has them: 86 68, length (type,
 // payload, CRC), type, payload, CRC16-CCITT over length, type and payload, 55 AA.
 export const T = { STATUS: 0x81, DIAG: 0x82, LOAD_INFO: 0x83, LOAD_FINISH: 0x84,
-                   LOAD_ERROR: 0x85, JOB: 0x86, MODAL: 0x87, INFO: 0x90, CTRL_SINGLE: 0xA1,
-                   CTRL_MULTI: 0xA2, FILE_START: 0xB0, FILE_MD5: 0xB1, FILE_VIEW: 0xB2,
-                   FILE_DATA: 0xB3, FILE_END: 0xB4, FILE_CAN: 0xB5, FILE_RETRY: 0xB6 };
+                   LOAD_ERROR: 0x85, JOB: 0x86, MODAL: 0x87, ATC: 0x88, MSG: 0x89, INFO: 0x90,
+                   CTRL_SINGLE: 0xA1, CTRL_MULTI: 0xA2, FILE_START: 0xB0, FILE_MD5: 0xB1,
+                   FILE_VIEW: 0xB2, FILE_DATA: 0xB3, FILE_END: 0xB4, FILE_CAN: 0xB5, FILE_RETRY: 0xB6 };
 
 const MOST = 16384;          // a frame's length at most: a transfer's packet is 8 KiB and more
 

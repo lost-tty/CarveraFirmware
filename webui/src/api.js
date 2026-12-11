@@ -16,7 +16,7 @@ export const whenUp = fn => ups.push(fn);
 
 function up() {
   if (S.link === 'up') return;
-  update(s => { s.link = 'up'; s.err = ''; });
+  update(s => { s.link = 'up'; s.err = ''; s.msg = ''; });
   ups.forEach(fn => fn());
 }
 
@@ -56,8 +56,11 @@ function dispatchEvent(type, d) {
     const now = Date.now();
     const pushTemp = Number.isFinite(temp) && (S.tempHist.length === 0 || now - lastTempAt >= 15000);
     if (pushTemp) lastTempAt = now;
-    const wasAlarm = /^Alarm/.test(parseStatus(S.status || '').state);
+    const prevState = parseStatus(S.status || '').state;
+    const wasAlarm = /^Alarm/.test(prevState);
     const isAlarm = /^Alarm/.test(parsed.state);
+    const isPaused = /^Pause/.test(parsed.state);
+    const isJog = /^Jog/.test(parsed.state);
     update(s => {
       s.status = d;
       if (pct != null && !isNaN(pct)) s.percent = pct;
@@ -65,12 +68,15 @@ function dispatchEvent(type, d) {
         s.tempHist = [...s.tempHist.slice(-19), temp];
       }
       if (wasAlarm !== isAlarm) s.err = '';
+      if (!isPaused && !isJog && s.msg) s.msg = '';
     }, 'status');
   } else if (type === 'modal') {
     update(s => { s.modal = d; }, 'modal');
   } else if (type === 'atc') {
     const m = d.match(/\bclamp\s+(clamped|loosed|unhomed)\b/);
     if (m) update(s => { s.clamp = m[1]; });
+  } else if (type === 'msg') {
+    update(s => { s.msg = d.trim(); });
   } else if (type === 'job') {
     heads(d);
   } else if (type === 'info') {
@@ -108,7 +114,7 @@ export function connect() {
     };
     sock.onclose = () => {
       if (ws === sock) ws = null;
-      update(s => { s.link = 'down'; s.err = ''; });
+      update(s => { s.link = 'down'; s.err = ''; s.msg = ''; });
       if (!retry) retry = setTimeout(() => { retry = 0; open(); }, 1000);
     };
     sock.onerror = () => sock.close();
@@ -117,7 +123,7 @@ export function connect() {
   // the machine pushes at least once a second while watched
   setInterval(() => {
     if (S.link === 'up' && Date.now() - heard > STALE_MS) {
-      update(s => { s.link = 'down'; s.err = ''; });
+      update(s => { s.link = 'down'; s.err = ''; s.msg = ''; });
       if (ws && ws.readyState === WebSocket.OPEN) ws.close();
     }
   }, 1000);

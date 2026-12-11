@@ -53,6 +53,7 @@ export const S = {
   tempWarn: 51,                       // firmware spindle warning threshold (C)
   tempMax: 60,                        // firmware spindle max_temp (C)
   err: '',                            // latest firmware error: refusal (cleared on dismiss or next command)
+  msg: '',                            // latest operator prompt/message shown during <Pause>
   job: load('job', { known: false }),
   done: load('done', { key: '', line: 0 }),
   selLine: 0,

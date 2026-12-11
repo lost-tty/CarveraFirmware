@@ -28,7 +28,7 @@ const HTTP = arg('--http', '');
 
 const EVENT = { [T.STATUS]: 'status', [T.INFO]: 'info', [T.LOAD_INFO]: 'load',
                 [T.LOAD_FINISH]: 'load-end', [T.LOAD_ERROR]: 'load-error', [T.JOB]: 'job',
-                [T.MODAL]: 'modal', [T.DIAG]: 'diag' };
+                [T.MODAL]: 'modal', [T.ATC]: 'atc', [T.MSG]: 'msg', [T.DIAG]: 'diag' };
 const REALTIME = new Set(['?', '!', '~', '*', '\x18']);
 
 // the web console: one session that watches, its output to every event stream
@@ -79,7 +79,7 @@ function command(text) {
       resolve({ status: status || 200, body: Buffer.concat(out), frames });
     };
     const un = new Unframer((type, payload) => {
-      if (type === T.STATUS || type === T.JOB || type === T.MODAL) return;
+      if (type === T.STATUS || type === T.JOB || type === T.MODAL || type === T.ATC || type === T.MSG) return;
       if (!status) status = type === T.LOAD_ERROR ? 404
                           : payload.toString('latin1').startsWith('error:') ? 400 : 200;
       out.push(payload);
