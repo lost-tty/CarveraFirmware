@@ -65,13 +65,22 @@ void ATCHandler::on_module_loaded()
 void ATCHandler::on_config_reload(void *argument)
 {
     atc_config = ConfigTable::config<ATCConfigT>(atc_config_groups);
+    if (atc_config.tools < 0) atc_config.tools = 0;
+    if (atc_config.tools > 6) atc_config.tools = 6;
 	atc_home_info.pin.from_spec(atc_config.homing_endstop_pin)->as_input();
 	detector_info.detect_pin.from_spec(atc_config.detect_pin)->as_input();
 }
 
-float ATCHandler::probe_mx() { return atc_config.anchor1_x + atc_config.toolrack_offset_x; }
-float ATCHandler::probe_my() { return atc_config.anchor1_y + atc_config.toolrack_offset_y + 180; }
-float ATCHandler::probe_mz() { return atc_config.toolrack_z - 40; }
+float ATCHandler::atc_tools() { return static_cast<float>(atc_config.tools); }
+float ATCHandler::probe_mx() {
+    return atc_config.anchor1_x + (atc_config.tools > 0 ? atc_config.toolrack_offset_x : atc_config.probe_offset_x);
+}
+float ATCHandler::probe_my() {
+    return atc_config.anchor1_y + (atc_config.tools > 0 ? atc_config.toolrack_offset_y + 180.0f : atc_config.probe_offset_y);
+}
+float ATCHandler::probe_mz() {
+    return atc_config.tools > 0 ? atc_config.toolrack_z - 40.0f : atc_config.probe_z;
+}
 
 void ATCHandler::cleanup()
 {
@@ -389,6 +398,7 @@ void ATCHandler::register_params()
         {"_atc_probe_retract", &config_param<&ATCConfigT::probe_retract_mm>, false},
         {"_atc_probe_height", &config_param<&ATCConfigT::probe_height_mm>, false},
         {"_atc_probe_tip_diameter", &config_param<&ATCConfigT::probe_tip_diameter_mm>, false},
+        {"_atc_tools", &derived_param<&ATCHandler::atc_tools>, false},
         {"_probe_mx", &derived_param<&ATCHandler::probe_mx>, false},
         {"_probe_my", &derived_param<&ATCHandler::probe_my>, false},
         {"_probe_mz", &derived_param<&ATCHandler::probe_mz>, false},

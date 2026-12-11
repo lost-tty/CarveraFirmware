@@ -1,8 +1,5 @@
-(change to tool #1; -1 empties the spindle, 0 is the wireless probe)
+(change to tool #1; -1 empties the spindle, 0 is the wireless probe, > _atc_tools is manual)
 o<atc_change> sub
-  o1 if [#1 GT 6]
-    o<atc_change> abort [6]
-  o1 endif
   M5
   o2 if [#<_spindle_on> NE 0]
     o<atc_change> abort [5]
@@ -12,7 +9,7 @@ o<atc_change> sub
     G94
   o11 endif
   o3 if [#1 EQ #<_active_tool>]
-    o4 if [[#1 EQ -1] AND [#<_laser_mode> NE 0]]
+    o4 if [[#1 EQ -1] AND [#<_laser_mode> NE 0] AND [#<_atc_tools> GT 0]]
       #<sx> = #5021
       #<sy> = #5022
       o<calibrate_at> call [#<_clearance_z>] [0]
@@ -32,22 +29,65 @@ o<atc_change> sub
   o5 endif
   #<sx> = #5021
   #<sy> = #5022
-  (DEBUG, tool change T#<_active_tool> -> T#1)
-  o6 if [#<_active_tool> LT 0]
-    o<atc_pick> call [#1] [1]
-    o<calibrate_at> call [#<_atc_safe_z>] [#1 EQ 0]
-    M493.2 T#1
-  o6 elseif [#1 LT 0]
-    o<atc_drop> call [#<_active_tool>]
-    o7 if [#<_laser_mode> NE 0]
+  #<cur> = #<_active_tool>
+  (DEBUG, tool change T#<cur> -> T#1)
+  #<cur_man> = 0
+  o18 if [#<cur> GE 0]
+    o19 if [#<_atc_tools> EQ 0]
+      #<cur_man> = 1
+    o19 elseif [#<cur> GT #<_atc_tools>]
+      #<cur_man> = 1
+    o19 endif
+  o18 endif
+  #<new_man> = 0
+  o20 if [#1 GE 0]
+    o21 if [#<_atc_tools> EQ 0]
+      #<new_man> = 1
+    o21 elseif [#1 GT #<_atc_tools>]
+      #<new_man> = 1
+    o21 endif
+  o20 endif
+  #<from_clear> = 1
+
+  (1. unload current tool)
+  o12 if [#<cur> GE 0]
+    o13 if [#<cur_man> EQ 0]
+      o<atc_drop> call [#<cur>]
+      #<from_clear> = 0
+    o13 elseif [#<new_man> EQ 0]
+      G53 G0 Z#<_clearance_z>
+      G53 G0 X#<_clearance_x> Y#<_clearance_y>
+      o14 if [#<_atc_tools> GT 0]
+        M490.2
+      o14 endif
+      M600 (Remove T#<cur> and resume)
+      M493.2 T-1
+    o13 endif
+  o12 endif
+
+  (2. load target tool)
+  o15 if [#1 LT 0]
+    o7 if [[#<_laser_mode> NE 0] AND [#<_atc_tools> GT 0]]
       o<calibrate_at> call [#<_atc_safe_z>] [0]
     o7 endif
-  o6 else
-    o<atc_drop> call [#<_active_tool>]
-    o<atc_pick> call [#1] [0]
+  o15 elseif [#<new_man> EQ 0]
+    o<atc_pick> call [#1] [#<from_clear>]
     o<calibrate_at> call [#<_atc_safe_z>] [#1 EQ 0]
     M493.2 T#1
-  o6 endif
+  o15 else
+    G53 G0 Z#<_clearance_z>
+    G53 G0 X#<_clearance_x> Y#<_clearance_y>
+    o16 if [#<_atc_tools> GT 0]
+      M490.2
+    o16 endif
+    M600 (Install T#1 and resume)
+    o17 if [#<_atc_tools> GT 0]
+      M490.1
+    o17 endif
+    o<calibrate_at> call [#<_clearance_z>] [#1 EQ 0]
+    M493.2 T#1
+  o15 endif
+
   G53 G0 Z#<_clearance_z>
   G53 G0 X#<sx> Y#<sy>
   o10 if [#<fm> EQ 93]

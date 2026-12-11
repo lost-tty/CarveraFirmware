@@ -4,6 +4,7 @@
 
 // One struct serves the prefixes atc, atc.detector, atc.probe and coordinate.
 #define ATC_ROOT_CONFIG(X) \
+    X(int,   tools,                "tools",                  6) \
     X(pin,   homing_endstop_pin,   "homing_endstop_pin",     "1.0^") \
     X(int,   homing_debounce_ms,   "homing_debounce_ms",     1) \
     X(float, homing_max_travel_mm, "homing_max_travel_mm",   8.0f) \
@@ -13,7 +14,7 @@
     X(float, action_rate_mm_s,     "action_rate_mm_s",       0.25f) \
     X(float, safe_z_mm,            "safe_z_mm",              -20.0f) \
     X(float, safe_z_empty_mm,      "safe_z_empty_mm",        -50.0f) \
-    X(float, safe_z_offset_mm,     "safe_z_offset_mm",       15.0f) \
+    X(float, safe_z_offset_mm,     "safe_z_offset_mm",       27.0f) \
     X(float, fast_z_rate_mm_m,     "fast_z_rate_mm_m",       1000.0f) \
     X(float, slow_z_rate_mm_m,     "slow_z_rate_mm_m",       200.0f) \
     X(float, margin_rate_mm_m,     "margin_rate_mm_m",       1000.0f)
@@ -38,6 +39,9 @@
     X(float, toolrack_offset_x,    "toolrack_offset_x",      356.0f) \
     X(float, toolrack_offset_y,    "toolrack_offset_y",      0.0f) \
     X(float, toolrack_z,           "toolrack_z",             -112.5f) \
+    X(float, probe_offset_x,       "probe_offset_x",         356.0f) \
+    X(float, probe_offset_y,       "probe_offset_y",         180.0f) \
+    X(float, probe_z,              "probe_z",                -152.5f) \
     X(float, bed_z,                "bed_z",                  -160.6f) \
     X(float, rotation_offset_x,    "rotation_offset_x",      -8.0f) \
     X(float, rotation_offset_y,    "rotation_offset_y",      37.5f) \

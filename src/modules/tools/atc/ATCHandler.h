@@ -111,6 +111,7 @@ private:
     };
     detector_info_t detector_info;
 
+    static float atc_tools();
     static float probe_mx();
     static float probe_my();
     static float probe_mz();

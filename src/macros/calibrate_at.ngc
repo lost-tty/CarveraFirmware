@@ -2,7 +2,7 @@
 o<calibrate_at> sub
   M497.3
   G23
-  o1 if [#<_laser_mode> NE 0]
+  o1 if [[#<_laser_mode> NE 0] AND [#<_atc_tools> GT 0]]
     M490.1
   o1 endif
   G53 G0 Z#1
