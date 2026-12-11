@@ -1210,29 +1210,25 @@ static bool format_value(char *buf, size_t size, float v)
     return true;
 }
 
-// (MSG, text) as is; (DEBUG, text) and (PRINT, text) with #n and #<name> replaced by their values
-bool Runner::message(const char *text, std::string &out, std::string &err)
+bool expand_params(const char *begin, const char *end, const gcode::ParamStore &store,
+                   std::string &out, std::string &err)
 {
-    const char *c = strchr(text, ','), *r = strrchr(text, ')');
-    size_t comma = c ? size_t(c - text) : std::string::npos;
-    // an unclosed comment runs to the end
-    size_t close = c != nullptr && r != nullptr && r > c ? size_t(r - text) : strlen(text);
-    bool expand = strncasecmp(text, "(MSG", 4) != 0;
+    while (begin < end && *begin == ' ') ++begin;
     out.clear();
-    for (size_t i = comma + 1; i < close; i++) {
-        if (text[i] == ' ' && out.empty()) continue;
-        if (text[i] != '#' || !expand) {
-            out += text[i];
+    for (const char *cur = begin; cur < end; ++cur) {
+        if (*cur != '#') {
+            out += *cur;
             continue;
         }
-        const char *p = text + i + 1;
+        const char *p = cur + 1;
         float v;
         bool ok;
-        if (*p == '<') {
-            char name[MAX_NAME + 1];
-            const char *e = strchr(++p, '>');
+        if (p < end && *p == '<') {
+            char name[Runner::MAX_NAME + 1];
+            ++p;
+            const char *e = static_cast<const char *>(memchr(p, '>', size_t(end - p)));
             size_t n = e != nullptr ? size_t(e - p) : 0;
-            ok = n != 0 && n <= MAX_NAME;
+            ok = n != 0 && n <= Runner::MAX_NAME;
             if (ok) {
                 memcpy(name, p, n);
                 name[n] = '\0';
@@ -1241,14 +1237,19 @@ bool Runner::message(const char *text, std::string &out, std::string &err)
             }
             if (!ok) {
                 err = n == 0 ? "bad parameter name"
-                             : "no value for parameter #<" + std::string(name, n) + ">";
+                             : "no value for parameter #<" + std::string(p, n) + ">";
             }
         } else {
-            char *end;
-            long n = strtol(p, &end, 10);
-            ok = end != p && store.get(n, v);
-            if (!ok) err = end == p ? "bad parameter number" : "no value for parameter #" + std::string(p, end - p);
-            p = end;
+            char nbuf[12];
+            size_t len = 0;
+            while (p + len < end && len < sizeof(nbuf) - 1 && isdigit(static_cast<unsigned char>(p[len]))) {
+                nbuf[len] = p[len];
+                ++len;
+            }
+            nbuf[len] = '\0';
+            ok = len != 0 && store.get(strtol(nbuf, nullptr, 10), v);
+            if (!ok) err = len == 0 ? "bad parameter number" : "no value for parameter #" + std::string(nbuf, len);
+            p += len;
         }
         if (!ok) return false;
         char buf[24];
@@ -1257,9 +1258,24 @@ bool Runner::message(const char *text, std::string &out, std::string &err)
             return false;
         }
         out += buf;
-        i = p - text - 1;
+        cur = p - 1;
     }
     return true;
+}
+
+// (MSG, text) as is; (DEBUG, text) and (PRINT, text) with #n and #<name> replaced by their values
+bool Runner::message(const char *text, std::string &out, std::string &err)
+{
+    const char *c = strchr(text, ','), *r = strrchr(text, ')');
+    const char *begin = c ? c + 1 : text;
+    // an unclosed comment runs to the end
+    const char *end = c != nullptr && r != nullptr && r > c ? r : text + strlen(text);
+    if (strncasecmp(text, "(MSG", 4) == 0) {
+        while (begin < end && *begin == ' ') ++begin;
+        out.assign(begin, size_t(end - begin));
+        return true;
+    }
+    return expand_params(begin, end, store, out, err);
 }
 
 Runner::Result Runner::step(std::string &out, std::string &err)

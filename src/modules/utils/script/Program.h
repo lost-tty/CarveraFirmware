@@ -79,10 +79,12 @@ public:
     bool set_modal_command(unsigned g); // G0..G3 or G81..G89, without moving
     float get_cycle_initial() const { return cycle_initial; }
     void suspend();
+    void pause_all(const char *msg = nullptr);
     void resume();
+    size_t pause_message(char *out, size_t cap) const;
     enum Step { INTO, OVER, OUT };
     bool step(Step how);   // resume, pause before the next line on that level
-    void ask_pause() { pause_asked= playing(); }  // at the next job line
+    void ask_pause(const char *msg = nullptr);  // at the next job line
     bool cancel_pause();
     bool jump(unsigned line, std::string &err);
     void stop();            // the job and any sub on it, or a sub alone
@@ -229,6 +231,8 @@ private:
     Rest remap_rest{};  // outer line waiting for a remap sub to finish
     void resume_rest(Rest &r);
     bool remap_ok= true;
+    char operator_msg[80]= {};     // active pause prompt (set atomically with pause)
+    char pending_pause_msg[80]= {}; // inline comment on M0/M1/M600 awaiting drain
     Parameters params;
 };
 

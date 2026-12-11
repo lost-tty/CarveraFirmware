@@ -296,10 +296,12 @@ void Program::run_mdi(const char *text, size_t len, StreamOutput *stream)
             if(!remapped) {
                 bool halted= machine_exec.progress().halted;
                 if(!halted && parsed.words().size() == 1
-                   && parsed.words()[0].letter == 'M' && unsigned(parsed.words()[0].value) == 27
-                   && parsed.words()[0].subcode == 0) {
-                    player.run_host_mcode(27);
-                    return;
+                   && parsed.words()[0].letter == 'M' && parsed.words()[0].subcode == 0) {
+                    unsigned m= unsigned(parsed.words()[0].value);
+                    if(m == 27 || m == 601) {
+                        player.run_host_mcode(m);
+                        return;
+                    }
                 }
                 if((!halted || gcode::allowed_when_halted(parsed.words()))
                    && machine_exec.try_immediate_mdi(parsed.words()))
@@ -477,7 +479,14 @@ Program::EvalResult Program::run_plan(gcode::Plan &p, size_t from)
                     full_rest.save(p, n, true);
                     return EvalResult::SENT;
                 }
-                player.run_host_mcode(unsigned(cmd_word->value));
+                unsigned mc= unsigned(cmd_word->value);
+                player.run_host_mcode(mc, pending_pause_msg);
+                if(mc == 0 || mc == 1 || mc == 600)
+                    pending_pause_msg[0]= '\0';
+                if(frozen() && n + 1 < p.n_order) {
+                    full_rest.save(p, n + 1);
+                    return EvalResult::SENT;
+                }
                 continue;
             }
         }
@@ -504,6 +513,22 @@ Program::EvalResult Program::run_plan(gcode::Plan &p, size_t from)
     }
     return EvalResult::SENT;
 }
+
+namespace {
+__attribute__((noinline)) bool extract_pause_comment(const std::string &s, const gcode::ParamStore &ps,
+                                                     char *out, size_t cap)
+{
+    size_t lp= s.find('(');
+    size_t rp= lp != std::string::npos ? s.find(')', lp + 1) : std::string::npos;
+    if(rp == std::string::npos || rp <= lp + 1) return true;
+    std::string expanded, perr;
+    if(!script::expand_params(s.data() + lp + 1, s.data() + rp, ps, expanded, perr))
+        return false;
+    while(!expanded.empty() && expanded.back() == ' ') expanded.pop_back();
+    snprintf(out, cap, "%s", expanded.c_str());
+    return true;
+}
+} // namespace
 
 Program::EvalResult Program::eval_and_submit(const std::string &s, uint32_t mark, bool no_smooth,
                                              const gcode::ParamStore *store)
@@ -615,6 +640,15 @@ Program::EvalResult Program::eval_and_submit(const std::string &s, uint32_t mark
                            plan, err, sizeof(err))) {
         printk("error:%s\n", err);
         return EvalResult::FAILED;
+    }
+    pending_pause_msg[0]= '\0';
+    for(const gcode::Word &w : parsed.words()) {
+        if(w.letter == 'M' && w.subcode == 0 &&
+           (unsigned(w.value) == 0 || unsigned(w.value) == 1 || unsigned(w.value) == 600)) {
+            if(!extract_pause_comment(s, *ps, pending_pause_msg, sizeof(pending_pause_msg)) && params.behind())
+                return EvalResult::WAIT;
+            break;
+        }
     }
     return run_plan(plan, 0);
 }
@@ -1035,13 +1069,46 @@ void Program::suspend()
     machine_exec.hold(true);
 }
 
+void Program::ask_pause(const char *msg)
+{
+    Guard g;
+    if(!playing()) return;
+    if(msg && msg[0]) snprintf(operator_msg, sizeof(operator_msg), "%s", msg);
+    pause_asked= true;
+}
+
+void Program::pause_all(const char *msg)
+{
+    Guard g;
+    if(msg && msg[0]) snprintf(operator_msg, sizeof(operator_msg), "%s", msg);
+    pause= ALL;
+    if(operator_msg[0]) printk("%s\n", operator_msg);
+    printk("Suspended, resume to continue\n");
+}
+
 void Program::resume()
 {
     Guard g;
+    operator_msg[0]= '\0';
     lift_fence();
     stepper.stop_depth= 0;
     pause= NONE;
     release();
+}
+
+size_t Program::pause_message(char *out, size_t cap) const
+{
+    if(!out || cap == 0) return 0;
+    Guard g;
+    if(!paused() || operator_msg[0] == '\0') {
+        out[0]= '\0';
+        return 0;
+    }
+    size_t n= strlen(operator_msg);
+    if(n >= cap) n= cap - 1;
+    memcpy(out, operator_msg, n);
+    out[n]= '\0';
+    return n;
 }
 
 void Program::release()
@@ -1094,6 +1161,7 @@ bool Program::step(Step how)
         machine_exec.ask_fence(stepper.fencing ? MachineExec::FENCE_PASS : MachineExec::FENCE_LINE);
         stepper.fencing= true;
         pause= ALL;
+        operator_msg[0]= '\0';
         release();
     } else {
         resume();
@@ -1134,6 +1202,7 @@ void Program::follow_fence()
 
     lift_fence();
     pause= NONE;
+    operator_msg[0]= '\0';
 }
 
 bool Program::toggle_breakpoint(unsigned &line, bool &added, const char **err)
@@ -1199,10 +1268,12 @@ unsigned Program::get_breakpoints(uint32_t *out) const
 
 bool Program::cancel_pause()
 {
+    Guard g;
     if(!pause_asked)
         return false;
 
     pause_asked= false;
+    operator_msg[0]= '\0';
     return true;
 }
 
@@ -1240,6 +1311,8 @@ void Program::reset_run_state()
 {
     stepper= Stepper{};
     pause= NONE;
+    operator_msg[0]= '\0';
+    pending_pause_msg[0]= '\0';
     waiting= false;
     stopping= false;
     pause_asked= false;
@@ -1309,6 +1382,8 @@ void Program::finish()
 void Program::forget()
 {
     Guard g;
+    operator_msg[0]= '\0';
+    pending_pause_msg[0]= '\0';
     if(!runner->running() && !playing())
         library.reset();
 }

@@ -2,6 +2,7 @@
 
 #include "ConsoleServer.h"
 #include "Player.h"
+#include "Program.h"
 #include "libs/StatusSummary.h"
 #include "libs/Frame.h"
 #include "task.h"
@@ -64,7 +65,7 @@ bool ConsoleWatch::add(StreamOutput *stream)
 
     *slot = stream;
     TickType_t again = xTaskGetTickCount() - pdMS_TO_TICKS(AGAIN_MS);
-    job.at = status.at = modal.at = atc.at = again;
+    job.at = status.at = modal.at = atc.at = msg.at = again;
     due = true;
     push_timer.start();
     return true;
@@ -87,6 +88,15 @@ void ConsoleWatch::service()
     FixedStream text;
     player.job_status("", &text);
     push(Frame::JOB, job, text.buf, text.len, now);
+
+    char pmsg[80];
+    size_t mn = program.pause_message(pmsg, sizeof(pmsg));
+    if (mn > 0) {
+        push(Frame::MSG, msg, pmsg, mn, now);
+    } else {
+        msg.crc = 0;
+        msg.at = now - pdMS_TO_TICKS(AGAIN_MS);
+    }
 
     size_t n;
     const char *s = status_query_string(n);

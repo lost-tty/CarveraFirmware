@@ -33,7 +33,7 @@ class Player : public Module {
         // Host-side job M-codes (M0, M1, M27, M333, M334, M600, M601).
         // Returns true if claimed; sets needs_drain for barrier M-codes (M0, M1, M600).
         bool is_host_mcode(unsigned m, uint8_t subcode, bool &needs_drain) const;
-        void run_host_mcode(unsigned m);
+        void run_host_mcode(unsigned m, const char *msg = nullptr);
         void job_ended(Program::Outcome how);
         void job_status(string parameters, StreamOutput *stream);
         void suspend(StreamOutput *stream);

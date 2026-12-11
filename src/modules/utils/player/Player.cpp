@@ -86,16 +86,18 @@ bool Player::is_host_mcode(unsigned m, uint8_t subcode, bool &needs_drain) const
     }
 }
 
-void Player::run_host_mcode(unsigned m)
+void Player::run_host_mcode(unsigned m, const char *msg)
 {
     switch(m) {
         case 0:
+            program.ask_pause(msg);
+            break;
         case 600:
-            program.ask_pause();
+            program.pause_all(msg);
             break;
         case 1:
             if(m1_stops)
-                program.ask_pause();
+                program.ask_pause(msg);
             break;
         case 27:
             progress_command("-b", &console_bus);

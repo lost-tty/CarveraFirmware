@@ -275,4 +275,8 @@ private:
     float abort_reason = 0;
 };
 
+// Expand #n and #<name> references in [begin, end) using store (leading/trailing spaces trimmed).
+bool expand_params(const char *begin, const char *end, const gcode::ParamStore &store,
+                   std::string &out, std::string &err);
+
 }

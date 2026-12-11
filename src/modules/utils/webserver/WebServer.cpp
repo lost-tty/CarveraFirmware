@@ -256,6 +256,7 @@ namespace {
             case Frame::JOB: return "job";
             case Frame::MODAL: return "modal";
             case Frame::ATC: return "atc";
+            case Frame::MSG: return "msg";
             case Frame::INFO: return "info";
         }
         snprintf(tmp, 9, "frame-%02x", type);

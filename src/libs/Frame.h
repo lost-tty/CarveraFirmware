@@ -18,6 +18,7 @@ enum Type : uint8_t {
     JOB         = 0x86,  // job status
     MODAL       = 0x87,  // modal state, as $G prints it
     ATC         = 0x88,  // ATC tool and clamp state
+    MSG         = 0x89,  // operator message from (MSG,...) / (DEBUG,...) during pause
     INFO        = 0x90,  // any other text, including "ok"
     // client -> firmware
     CTRL_SINGLE = 0xA1,  // one realtime byte: ? ! ~ ^X
