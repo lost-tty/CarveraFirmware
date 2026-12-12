@@ -947,10 +947,11 @@ void WifiProvider::init_wifi_module()
     M8266HostIf_Init();
     M8266WIFI_Module_Hardware_Reset();
     if (!M8266WIFI_Module_Init_Via_SPI()) {
-        // Retry before any link task or clients start. Reset also restores the module's
-        // SPI mode if the first handshake failed after switching clock phase.
+        // Retry before any link task or clients start. Re-init SSP1 so LPC CR0 (CPHA=0)
+        // matches the module's post-reset SPI mode if the first handshake switched phase.
+        M8266HostIf_Init();
         M8266WIFI_Module_Hardware_Reset();
-        delay_ms(1000);
+        M8266HostIf_delay_ms(1000);
         if (!M8266WIFI_Module_Init_Via_SPI()) {
             printk("error:wifi module init failed after retry\n");
             return;
@@ -997,13 +998,13 @@ void WifiProvider::init_wifi_module()
 void WifiProvider::M8266WIFI_Module_Hardware_Reset(void)
 {
     M8266HostIf_Set_SPI_nCS_Pin(0);
-    delay_ms(1);
+    M8266HostIf_delay_ms(2);
     M8266HostIf_Set_nRESET_Pin(0);
-    delay_ms(5);
+    M8266HostIf_delay_ms(10);
     M8266HostIf_Set_nRESET_Pin(1);
-    delay_ms(300);
+    M8266HostIf_delay_ms(300);
     M8266HostIf_Set_SPI_nCS_Pin(1);
-    delay_ms(800 - 300 - 5 - 2);
+    M8266HostIf_delay_ms(600);
 }
 
 u8 WifiProvider::M8266WIFI_Module_Init_Via_SPI()
