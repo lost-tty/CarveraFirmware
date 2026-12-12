@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
+#include "modules/robot/ActuatorCoordinates.h"
 
 // Pure machine -> host telemetry POD structs (fixed-width, trivially copyable,
 // zero implicit padding, no pointers, no std::string, no RTOS headers).
@@ -10,11 +11,7 @@
 
 namespace MachineTelemetry {
 
-#ifdef MAX_ROBOT_ACTUATORS
 static constexpr uint8_t k_max_axes   = MAX_ROBOT_ACTUATORS;
-#else
-static constexpr uint8_t k_max_axes   = 6;
-#endif
 static constexpr uint8_t k_max_wcs    = 9;
 static constexpr uint8_t k_rack_slots = 7;
 
