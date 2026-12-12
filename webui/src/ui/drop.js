@@ -1,5 +1,4 @@
-// Global file drag-and-drop upload overlay: routes uploads into the open folder, except
-// firmware.bin which always goes to /sd, draining uploads serially.
+// Global file drag-and-drop upload bar docked at the bottom of the sidebar.
 import { h } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { S, useStore, log } from '../store.js';
@@ -7,151 +6,111 @@ import { putFile } from '../api.js';
 import { runOf, active } from '../run.js';
 import { PROGRAM, setJob } from './files.js';
 
-const FW_FILE = /^firmware\.bin$/i;
-
-export function targetDir(name, curDir) {
-  if (FW_FILE.test(name)) return '/sd';
-  return curDir && curDir.startsWith('/sd') ? curDir : '/sd/gcodes';
-}
-
-function droppedFiles(dt) {
-  if (dt.items && dt.items.length) {
-    const out = [];
-    for (const it of dt.items) {
-      if (it.kind !== 'file') continue;
-      const entry = it.webkitGetAsEntry && it.webkitGetAsEntry();
-      if (entry && entry.isDirectory) continue;
-      const f = it.getAsFile();
-      if (f) out.push(f);
-    }
-    return out;
-  }
-  return [...(dt.files || [])];
-}
-
 export function DropUpload() {
   const s = useStore();
   const [over, setOver] = useState(false);
-  const [items, setItems] = useState([]); // { id, name, dir, path, part, done, error, gcode, fw }
+  const [card, setCard] = useState(null);
   const depth = useRef(0);
-  const nextId = useRef(1);
-  const queue = useRef([]);
-  const draining = useRef(false);
+  const st = useRef({ q: [], busy: false, done: 0, total: 0, u: null, err: [] });
   const busy = s.link !== 'up' || active(runOf(s.job));
   const lastJob = useRef(s.job.known ? s.job.path : '');
+  const dismiss = () => setCard(null);
 
   useEffect(() => {
     const cur = s.job.known ? s.job.path : '';
-    if (cur && cur !== lastJob.current) {
-      setItems(xs => xs.filter(x => !(x.done && x.gcode)));
-    }
+    if (cur && cur !== lastJob.current && !st.current.busy) dismiss();
     lastJob.current = cur;
   }, [s.job.known, s.job.path]);
 
-  const dismiss = id => setItems(xs => xs.filter(x => x.id !== id));
+  useEffect(() => {
+    if (!card || card.busy || card.err.length) return;
+    const u = card.total === 1 && card.u;
+    if (u && (u.fw || (u.gcode && busy))) return;
+    const id = setTimeout(dismiss, u && u.gcode ? 8000 : 4000);
+    return () => clearTimeout(id);
+  }, [card, busy]);
 
-  const drain = async () => {
-    if (draining.current) return;
-    draining.current = true;
+  const enqueue = async (files, curDir) => {
+    if (!files.length) return;
+    const b = st.current;
+    const base = (curDir || S.ui.dir || '').startsWith('/sd') ? (curDir || S.ui.dir) : '/sd/gcodes';
+    const todo = files.map(file => {
+      const fw = /^firmware\.bin$/i.test(file.name);
+      const dir = fw ? '/sd' : base;
+      return { file, name: file.name, dir, path: `${dir}/${file.name}`, gcode: PROGRAM.test(file.name), fw };
+    });
+    if (!b.busy) Object.assign(b, { done: 0, total: todo.length, u: null, err: [] });
+    else b.total += todo.length;
+    b.q.push(...todo);
+    if (b.busy) return;
+
+    b.busy = true;
     const dirs = new Set();
+    const snap = part => setCard({ ...b, part, err: b.err.slice() });
     try {
-      while (queue.current.length) {
-        const u = queue.current.shift();
+      while (b.q.length) {
+        const u = b.u = b.q.shift();
+        snap(0);
         try {
-          await putFile(u.path, u.file, part => {
-            u.part = part;
-            setItems(xs => [...xs]);
-          });
-          u.done = true;
-          u.part = 1;
+          await putFile(u.path, u.file, snap);
+          b.done++;
           dirs.add(u.dir);
           log('uploaded ' + u.path);
-          setItems(xs => [...xs]);
-          if (!u.gcode && !u.fw) setTimeout(() => dismiss(u.id), 2500);
         } catch (err) {
-          u.error = err.message;
-          setItems(xs => [...xs]);
+          b.err.push(`${u.name}: ${err.message}`);
         }
       }
     } finally {
-      draining.current = false;
+      b.busy = false;
       for (const dir of dirs) dispatchEvent(new CustomEvent('carvera-files-changed', { detail: dir }));
+      snap(1);
     }
   };
 
-  const enqueue = (files, curDir) => {
-    if (!files.length) return;
-    const todo = files.map(file => {
-      const dir = targetDir(file.name, curDir || S.ui.dir);
-      return {
-        id: nextId.current++, file, name: file.name, dir, path: `${dir}/${file.name}`,
-        part: 0, done: false, error: '',
-        gcode: PROGRAM.test(file.name), fw: /^firmware\.bin$/i.test(file.name),
-      };
-    });
-    setItems(xs => [...xs, ...todo]);
-    queue.current.push(...todo);
-    drain();
-  };
-
   useEffect(() => {
-    const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-    const onEnter = e => {
-      if (!hasFiles(e) || S.link !== 'up') return;
-      depth.current++;
-      setOver(true);
-    };
-    const onOver = e => {
-      if (!hasFiles(e) || S.link !== 'up') return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
-      setOver(true);
-    };
-    const onLeave = e => {
-      if (!hasFiles(e)) return;
-      depth.current = Math.max(0, depth.current - 1);
-      if (depth.current === 0) setOver(false);
-    };
-    const onDrop = e => {
-      depth.current = 0;
-      setOver(false);
-      if (!hasFiles(e) || S.link !== 'up') return;
-      e.preventDefault();
-      enqueue(droppedFiles(e.dataTransfer));
-    };
-    const onUpload = e => {
-      if (S.link !== 'up' || !e.detail) return;
-      enqueue(e.detail.files || [], e.detail.dir);
-    };
-    addEventListener('dragenter', onEnter);
-    addEventListener('dragover', onOver);
-    addEventListener('dragleave', onLeave);
-    addEventListener('drop', onDrop);
-    addEventListener('carvera-upload', onUpload);
-    return () => {
-      removeEventListener('dragenter', onEnter);
-      removeEventListener('dragover', onOver);
-      removeEventListener('dragleave', onLeave);
-      removeEventListener('drop', onDrop);
-      removeEventListener('carvera-upload', onUpload);
-    };
+    const ok = e => S.link === 'up' && e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    const evs = [
+      ['dragenter', e => { if (ok(e)) { depth.current++; setOver(true); } }],
+      ['dragover',  e => { if (ok(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setOver(true); } }],
+      ['dragleave', e => { if (ok(e) && !(depth.current = Math.max(0, depth.current - 1))) setOver(false); }],
+      ['drop', e => {
+        depth.current = 0; setOver(false);
+        if (!ok(e)) return;
+        e.preventDefault();
+        const dt = e.dataTransfer;
+        const files = dt.items && dt.items.length
+          ? [...dt.items].filter(i => i.kind === 'file' && !i.webkitGetAsEntry?.()?.isDirectory).map(i => i.getAsFile()).filter(Boolean)
+          : [...(dt.files || [])];
+        enqueue(files);
+      }],
+      ['carvera-upload', e => { if (S.link === 'up' && e.detail) enqueue(e.detail.files || [], e.detail.dir); }],
+    ];
+    for (const [k, f] of evs) addEventListener(k, f);
+    return () => { for (const [k, f] of evs) removeEventListener(k, f); };
   }, []);
 
-  if (!over && !items.length) return null;
+  if (!over && !card) return null;
 
-  return h('div', null,
-    over && h('div', { class: 'drop-veil' }),
-    items.length > 0 && h('div', { class: 'drop-toasts' },
-      items.map(u => h('div', { key: u.id, class: 'drop-toast' },
-        h('div', { class: 'dt-row' },
-          h('span', { class: 'pname', title: u.path }, u.path),
-          u.done && u.gcode && h('button', {
-            class: 'tint green', disabled: busy,
-            onClick: () => setJob(u.path),
-          }, 'Set as job'),
-          h('button', { class: 'pill-x', onClick: () => dismiss(u.id) }, '×')),
-        u.error ? h('span', { class: 'red dt-sub' }, u.error)
-                : u.done ? h('span', { class: 'green dt-sub' },
-                    u.fw ? 'Uploaded (reset to flash)' : 'Uploaded')
-                         : h('div', { class: 'bar' }, h('div', { style: `width:${u.part * 100}%` }))))));
+  const u = card && card.u;
+  const single = card && card.total === 1 && u;
+  const title = !card ? ''
+    : card.busy ? (card.total > 1 ? `(${card.done + 1}/${card.total}) ${u.name}` : u.name)
+    : single ? u.name : `Uploaded ${card.done}/${card.total} files`;
+
+  return h('div', { class: card ? 'drop-bar' : '' },
+    over && h('div', { class: 'drop-veil' }, h('span', { class: 'menu' }, `Upload to ${s.ui.dir || '/sd/gcodes'}`)),
+    card && [
+      h('div', { class: 'dt-row' },
+        h('span', { class: 'pname', title: u ? u.path : title }, title),
+        !card.busy && !card.err.length && single && u.gcode && h('button', {
+          class: 'tint green', disabled: busy,
+          onClick: () => { setJob(u.path); dismiss(); },
+        }, 'Set as job'),
+        !card.busy && h('button', { class: 'pill-x', onClick: dismiss }, '×')),
+      card.busy
+        ? h('div', { class: 'bar' }, h('div', { style: `width:${card.part * 100}%` }))
+        : card.err.length
+          ? h('span', { class: 'red dt-sub' }, card.err.join(' · '))
+          : h('span', { class: 'green dt-sub' },
+              single && u.fw ? 'Uploaded (reset to flash)' : `Uploaded to ${u ? u.dir : '/sd'}`)]);
 }

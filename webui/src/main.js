@@ -52,12 +52,12 @@ function App() {
     h('aside', { class: 'side' },
       h(Hud),
       h(TabBar, { tab: tab.name }),
-      h('div', { class: 'tab' }, h(tab.draw))),
+      h('div', { class: 'tab' }, h(tab.draw)),
+      h(DropUpload)),
     h(Dialog),
     h(WcsRotModal),
     h(ConfigModal),
-    h(Menu),
-    h(DropUpload));
+    h(Menu));
 }
 
 const root = document.createElement('div');

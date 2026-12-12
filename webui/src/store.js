@@ -6,7 +6,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { normalizeTools } from './tools.js';
 
 const PREFIX = 'carvera.';
-const LOG_KEEP = 500;
+const LOG_PERSIST = 500;
 
 function load(key, fallback) {
   try {
@@ -24,7 +24,8 @@ function flush() {
   flushing = 0;
   for (const key of dirty) {
     try {
-      localStorage.setItem(PREFIX + key, JSON.stringify(S[key]));
+      const val = key === 'log' ? S.log.slice(-LOG_PERSIST) : S[key];
+      localStorage.setItem(PREFIX + key, JSON.stringify(val));
     } catch (e) {
       // full: the programs give way first
       if (key !== 'programs' && S.programs) {
@@ -99,8 +100,5 @@ export function useStore() {
 }
 
 export function log(line) {
-  update(s => {
-    s.log.push(line);
-    if (s.log.length > LOG_KEEP) s.log.splice(0, s.log.length - LOG_KEEP);
-  }, 'log');
+  update(s => { s.log.push(line); }, 'log');
 }

@@ -55,7 +55,7 @@ th { color: var(--dim); font-weight: 500; border-bottom: 1px solid var(--grid); 
 .pill-x, .tabbar button, .menu button, .crumb, .fcols .col,
 .view-seg button, .tl th button, .tl aside > nav button, .tl footer div button { background: none; }
 
-.dialog, .drop-toast, .menu { background: var(--s2); border: 1px solid var(--grid); border-radius: 6px; }
+.dialog, .menu { background: var(--s2); border: 1px solid var(--grid); border-radius: 6px; }
 .hud-job, .al-viz, .fbox, .rack li, .tl figure {
   background: var(--s0); border: 1px solid var(--grid); border-radius: 4px; }
 .pv-hdr, .pv-foot, .tl > header, .phdr, .mdi-dhead {
@@ -75,7 +75,7 @@ th { color: var(--dim); font-weight: 500; border-bottom: 1px solid var(--grid); 
   padding: 4px 12px; border-radius: 4px; }
 
 /* the sidebar: HUD, horizontal labeled tab bar, and active tab */
-.side { width: var(--side); display: flex; flex-direction: column; background: var(--bg);
+.side { position: relative; width: var(--side); display: flex; flex-direction: column; background: var(--bg);
   border-left: 1px solid var(--grid); }
 .hud { padding: 10px 12px; border-bottom: 1px solid var(--grid); }
 .hud.stale .dro, .hud.stale .ov-box, .hud.stale .hud-chips { opacity: .45; }
@@ -259,11 +259,12 @@ button.tint:hover:not(:disabled), .op-panel button:hover:not(:disabled) {
 .list > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 150px) 54px; gap: 8px;
   align-items: center; padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, .04); }
 .drop-veil { position: fixed; inset: 6px; z-index: 12; pointer-events: none;
+  display: flex; align-items: center; justify-content: center;
   border: 2px dashed var(--orange); border-radius: 6px; background: rgba(15, 17, 22, .25); }
-.drop-toasts { position: fixed; left: 12px; bottom: 46px; z-index: 9; display: flex;
-  flex-direction: column; gap: 6px; width: min(340px, calc(100vw - 24px)); }
-.drop-toast { padding: 8px 10px; display: flex; flex-direction: column; gap: 5px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, .5); }
+.drop-veil .menu { position: static; padding: 6px 12px; font: var(--fs-sm) var(--mono); }
+.drop-bar { position: absolute; inset: auto 0 0; z-index: 4; padding: 8px 12px;
+  display: flex; flex-direction: column; gap: 5px;
+  border-top: 1px solid var(--grid); background: var(--s2); }
 .dt-row { display: flex; align-items: center; gap: 6px; }
 .dt-row .pname { flex: 1; min-width: 0; font-size: var(--fs-xs); }
 .dt-row .tint { flex: none; padding: 1px 7px; font-size: var(--fs-xs); }
@@ -581,6 +582,7 @@ input.fname { border-color: var(--orange); border-radius: 3px; padding: 1px 4px;
     overflow-y: auto; -webkit-overflow-scrolling: touch; }
   .tabbar { position: sticky; top: 0; z-index: 2; }
   .tab { flex: none; overflow: visible; }
+  .drop-bar { position: sticky; }
   .files { height: auto; }
   .flist { max-height: 50vh; }
   .halt { left: 50%; max-width: calc(100vw - 24px); }

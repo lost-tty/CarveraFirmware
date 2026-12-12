@@ -54,7 +54,7 @@ export function Console() {
   const [pos, setPos] = useState(-1);
   const [open, setOpen] = useState(false);
   const [io, setIo] = useState(false);
-  const logRef = useRef(null), inRef = useRef(null), atEnd = useRef(true);
+  const logRef = useRef(null), inRef = useRef(null), atEnd = useRef(true), rendered = useRef(0);
 
   useEffect(() => {
     const onKey = e => {
@@ -77,12 +77,22 @@ export function Console() {
 
   useLayoutEffect(() => {
     const el = logRef.current;
-    if (el && open && atEnd.current) el.scrollTop = el.scrollHeight;
+    if (!el || !open) { rendered.current = 0; return; }
+    if (!rendered.current || s.log.length < rendered.current) {
+      el.textContent = s.log.join('\n');
+      if (!rendered.current) atEnd.current = true;
+    } else if (s.log.length > rendered.current) {
+      const chunk = (rendered.current ? '\n' : '') + s.log.slice(rendered.current).join('\n');
+      if (el.firstChild) el.firstChild.appendData(chunk);
+      else el.textContent = chunk;
+    }
+    rendered.current = s.log.length;
+    if (atEnd.current) el.scrollTop = el.scrollHeight;
   }, [s.log.length, open]);
 
   const scrolled = e => {
     const el = e.currentTarget;
-    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4;
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 16;
   };
 
   const submit = () => {
@@ -128,8 +138,8 @@ export function Console() {
     open && h('div', { class: 'mdi-drawer' },
       h('div', { class: 'mdi-dhead' },
         h('span', null, 'Log'),
-        h('button', { onClick: () => update(st => { st.log = []; }, 'log') }, 'Clear')),
-      h('pre', { class: 'log', ref: logRef, onScroll: scrolled }, s.log.join('\n'))),
+        h('button', { onClick: () => { atEnd.current = true; update(st => { st.log = []; }, 'log'); } }, 'Clear')),
+      h('pre', { class: 'log', ref: logRef, onScroll: scrolled })),
     h('div', { class: 'mdi-bar' },
       prompt && h('span', { class: 'prompt', title: 'Modal state' }, prompt),
       h('span', { class: 'dim' }, '>'),
