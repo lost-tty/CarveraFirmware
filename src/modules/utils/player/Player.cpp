@@ -268,9 +268,18 @@ void Player::break_command( string parameters, StreamOutput *stream )
     stream->printf("\r\n");
 }
 
-// Goto a certain line when playing a file
+// Goto a certain line when playing or stopped on a file
 void Player::goto_command( string parameters, StreamOutput *stream )
 {
+    if (!program.busy() && !program.suspended()) {
+        if (last.path.empty()) {
+            stream->errorf("Missing file handle!");
+            return;
+        }
+        if (!open_job(last.path, stream))
+            return;
+    }
+
     if (!program.suspended()) {
         stream->errorf("Can only jump when pausing!");
         return;

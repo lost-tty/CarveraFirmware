@@ -211,7 +211,8 @@ function Program({ path, name, size, macro, args, line, read, choosable, caller,
                        bp: choosable && bpSet.has(n), sel: choosable && selLine === n,
                        onSel, onBp }));
   }
-  const mayJump = choosable && !offline && (r === RUN.READY || r === RUN.SUSPENDED);
+  const mayJump = choosable && !offline
+    && (r === RUN.READY || r === RUN.SUSPENDED || r === RUN.STOPPED || r === RUN.FINISHED);
   const menu = e => {
     const el = e.target.closest('.line');
     if (!el || !choosable) return;
