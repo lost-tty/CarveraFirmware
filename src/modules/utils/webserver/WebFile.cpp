@@ -6,17 +6,18 @@
 #include <cstring>
 #include <unistd.h>
 
-void FdSource::start(int fd, size_t size)
+void FdSource::start(int fd, size_t size, size_t base)
 {
     this->fd = fd;
     len = size;
+    this->base = base;
     file_at = -1;
     read_failed = false;
 }
 
 void FdSource::read(size_t at, uint8_t* p, size_t n)
 {
-    long want = (long)at;
+    long want = (long)(base + at);
     if (file_at != want)
         file_at = ::lseek(fd, want, SEEK_SET) == want ? want : -1;
 

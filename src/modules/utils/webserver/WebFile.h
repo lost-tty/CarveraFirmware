@@ -33,7 +33,7 @@ private:
 // A file going out as an HTTP body: read below stdio into the driver's pieces as they go.
 class FdSource : public TxSource {
 public:
-    void start(int fd, size_t size);
+    void start(int fd, size_t size, size_t base = 0);
     bool failed() const { return read_failed; }
 
     size_t size() const override { return len; }
@@ -42,6 +42,7 @@ public:
 private:
     int fd = -1;
     size_t len = 0;
+    size_t base = 0;
     long file_at = -1;                   // where fd stands, -1: unknown
     volatile bool read_failed = false;
 };

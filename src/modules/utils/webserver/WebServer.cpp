@@ -110,6 +110,61 @@ namespace {
         return v;
     }
 
+    uint32_t flash_asset_mtime()
+    {
+        const char* p = _binary_web_cpio_start;
+        if (p + 110 <= _binary_web_cpio_end && memcmp(p, "070701", 6) == 0)
+            return hex8(p + 46);
+        return 0;
+    }
+
+    // Look up an entry in /sd/web.cpio if it exists and is strictly newer than min_mtime.
+    // On hit, returns an open fd positioned for FdSource::start(fd, size, offset).
+    int find_sd_asset(const char* want, uint32_t min_mtime, size_t& offset, size_t& size,
+                      uint32_t& mtime)
+    {
+        int fd = open("/sd/web.cpio", O_RDONLY);
+        if (fd < 0)
+            return -1;
+        off_t pos = 0;
+        char hdr[110];
+        char name[WEB_PATH_MAX + 8];
+        bool checked_mtime = false;
+        while (::read(fd, hdr, sizeof(hdr)) == (ssize_t)sizeof(hdr)) {
+            if (memcmp(hdr, "070701", 6) != 0)
+                break;
+            uint32_t mt = hex8(hdr + 46);
+            uint32_t fsize = hex8(hdr + 54);
+            uint32_t nsize = hex8(hdr + 94);
+            if (!checked_mtime) {
+                checked_mtime = true;
+                if (mt <= min_mtime)
+                    break;
+            }
+            if (nsize == 0 || nsize >= sizeof(name))
+                break;
+            if (::read(fd, name, nsize) != (ssize_t)nsize)
+                break;
+            name[nsize - 1] = 0;
+            if (strcmp(name, "TRAILER!!!") == 0)
+                break;
+            off_t body = pos + 110 + (off_t)nsize;
+            body += (4 - (body & 3)) & 3;
+            if (strcmp(name, want) == 0) {
+                offset = (size_t)body;
+                size = fsize;
+                mtime = mt;
+                return fd;
+            }
+            pos = body + (off_t)fsize;
+            pos += (4 - (pos & 3)) & 3;
+            if (::lseek(fd, pos, SEEK_SET) != pos)
+                break;
+        }
+        close(fd);
+        return -1;
+    }
+
     bool find_asset(const char* want, const uint8_t*& data, size_t& size)
     {
         const char* p = _binary_web_cpio_start;
@@ -153,9 +208,9 @@ namespace {
         return h + len;
     }
 
-    const TickType_t REQUEST_MS = 10000;     // a request's head, from its first byte
-    const TickType_t UPLOAD_MS = 10000;      // an upload's silence
-    const TickType_t LINGER_MS = 2000;       // a reply handed to the module, then the client
+    const TickType_t REQUEST_MS = pdMS_TO_TICKS(10000);     // a request's head, from its first byte
+    const TickType_t UPLOAD_MS = pdMS_TO_TICKS(10000);      // an upload's silence
+    const TickType_t LINGER_MS = pdMS_TO_TICKS(2000);       // a reply handed to the module, then the client
                                              // is dropped if it has not closed
     const size_t LIST_LINE = 300;            // the longest entry line, NAME_MAX and the numbers
     const size_t BODY_MAX = WEB_LINE_MAX - 1;
@@ -857,6 +912,17 @@ void WebServer::dispatch(WebPeer* p)
         dispatch_fs(p);
     } else if (strcmp(path, "/config") == 0 || strncmp(path, "/config/", 8) == 0) {
         dispatch_config(p);
+    } else if (strcmp(path, "/update") == 0) {
+        if (p->method != WebPeer::POST) {
+            fail(p, 405);
+        } else if (!p->have_length || p->content_length == 0) {
+            fail(p, 411);
+        } else if (being_played("/sd/firmware.bin") || path_busy(p, "/sd/firmware.bin")) {
+            fail(p, 409, "busy");
+        } else {
+            strcpy(p->path, "/sd/firmware.bin");
+            put_file(p);
+        }
     } else if (p->method == WebPeer::GET && get_asset(p)) {
         // served from flash web.cpio
     } else {
@@ -991,7 +1057,10 @@ bool WebServer::get_asset(WebPeer* p)
 
     const uint8_t* data = nullptr;
     size_t size = 0;
-    if (!find_asset(gz, data, size))
+    size_t sd_off = 0;
+    uint32_t mtime = flash_asset_mtime();
+    int sd_fd = find_sd_asset(gz, mtime, sd_off, size, mtime);
+    if (sd_fd < 0 && !find_asset(gz, data, size))
         return false;
 
     const char* ext = strrchr(req, '.');
@@ -1003,18 +1072,32 @@ bool WebServer::get_asset(WebPeer* p)
     }
     const char* extra = "Content-Encoding: gzip\r\nCache-Control: no-cache\r\n";
     if (!head(p, 200, type, (long)size, extra)) {
+        if (sd_fd >= 0) close(sd_fd);
         release(p);
         return true;
     }
     if (size == 0) {
+        if (sd_fd >= 0) close(sd_fd);
         done(p);
         return true;
     }
-    p->fd = -1;
-    p->mem.start(data, size);
-    if (!link->write_source(p, &p->mem)) {
-        release(p);
-        return true;
+    if (sd_fd >= 0) {
+        p->fd = sd_fd;
+        p->file.start(sd_fd, size, sd_off);
+        if (!link->write_source(p, &p->file)) {
+            close(sd_fd);
+            p->fd = -1;
+            release(p);
+            return true;
+        }
+        p->since = xTaskGetTickCount();
+    } else {
+        p->fd = -1;
+        p->mem.start(data, size);
+        if (!link->write_source(p, &p->mem)) {
+            release(p);
+            return true;
+        }
     }
     p->state = WebPeer::DOWNLOAD;
     return true;
