@@ -8,6 +8,7 @@
 #include "libs/utils.h"
 
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <string>
 
@@ -86,6 +87,18 @@ static void get_cmd(void *, const char *, string parameters, StreamOutput *strea
         status_format_modal(stream);
     } else if (what == "status") {
         status_send_query(stream, Frame::INFO);
+    } else if (what == "keepout") {
+        MachineTelemetry::KeepoutState k;
+        MachineTelemetry::get_keepout(k);
+        stream->printf("[G22:%u,reach:%1.3f]\n", (unsigned)k.enabled, k.reach);
+        for (uint8_t n = 0; n < MachineTelemetry::KeepoutState::k_zones; ++n) {
+            bool any = false;
+            for (int i = 0; i < 3; ++i)
+                any = any || !std::isnan(k.min[n][i]) || !std::isnan(k.max[n][i]);
+            if (!any) continue;
+            stream->printf("[G22.%u:%1.3f,%1.3f,%1.3f,%1.3f,%1.3f,%1.3f]\n", (unsigned)n + 1,
+                           k.min[n][0], k.max[n][0], k.min[n][1], k.max[n][1], k.min[n][2], k.max[n][2]);
+        }
     } else if (what == "compensation") {
         MachineControl::run_diag(DiagOp::COMPENSATION, 0, 0, 0, to_stream, stream);
     } else if (what == "wp" || what == "wp_state") {

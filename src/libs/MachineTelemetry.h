@@ -144,6 +144,15 @@ struct Coords {
     uint8_t _pad[2];
 };
 
+struct KeepoutState {
+    static constexpr uint8_t k_zones = 4;
+    float   min[k_zones][3];
+    float   max[k_zones][3];
+    float   reach;
+    uint8_t enabled;
+    uint8_t _pad[3];
+};
+
 struct AtcState {
     float      tool_length;
     float      reference_z;
@@ -192,6 +201,7 @@ static_assert(std::is_trivially_copyable<LiveStatus>::value    && sizeof(LiveSta
 static_assert(std::is_trivially_copyable<DiagnoseState>::value && sizeof(DiagnoseState) == 12,  "DiagnoseState layout");
 static_assert(std::is_trivially_copyable<ModalState>::value    && sizeof(ModalState)    == 24,  "ModalState layout");
 static_assert(std::is_trivially_copyable<Coords>::value        && sizeof(Coords)        == 196, "Coords layout");
+static_assert(std::is_trivially_copyable<KeepoutState>::value  && sizeof(KeepoutState)  == 104, "KeepoutState layout");
 static_assert(std::is_trivially_copyable<AtcState>::value      && sizeof(AtcState)      == 16,  "AtcState layout");
 static_assert(std::is_trivially_copyable<AtcRack>::value       && sizeof(AtcRack)       == 96,  "AtcRack layout");
 static_assert(std::is_trivially_copyable<TempInfo>::value      && sizeof(TempInfo)      == 28,  "TempInfo layout");
@@ -212,6 +222,7 @@ void   get_diagnose(DiagnoseState &out);
 bool   get_switch(uint16_t name_cs, bool &state);
 void   get_modal_state(ModalState &out);
 void   get_coords(Coords &out);
+void   get_keepout(KeepoutState &out);
 void   get_atc_state(AtcState &out);
 void   get_atc_rack(AtcRack &out);
 size_t list_temps(TempInfo *out, size_t max_out);

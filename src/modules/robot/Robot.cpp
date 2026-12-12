@@ -2111,14 +2111,19 @@ bool Robot::within_soft_limits(const float transformed_target[], Gcode *gcode)
     return true;
 }
 
+float Robot::get_keepout_reach() const
+{
+    float tz= persist.tool_z();
+    return isnan(cfg.keepout_tool_z) || tz == 0 ? 0 : tz - cfg.keepout_tool_z;
+}
+
 // Returns the 0-based index of the first keepout zone hit (inflated by pad), or -1 if clear.
 int Robot::keepout_hit(const float from[], const float to[], float pad) const
 {
     if(!keepout_on || !is_homed_all_axes() || step_ticker.watching()) return -1;
 
     // the position is the spindle nose, so the zones shift with how far the tool reaches past it
-    float tz= persist.tool_z();
-    float reach= isnan(cfg.keepout_tool_z) || tz == 0 ? 0 : tz - cfg.keepout_tool_z;
+    float reach= get_keepout_reach();
     float tip_from[3]{from[X_AXIS], from[Y_AXIS], from[Z_AXIS] - reach};
     float tip_to[3]{to[X_AXIS], to[Y_AXIS], to[Z_AXIS] - reach};
     bool not_lower= pad == 0.0F && tip_to[X_AXIS] == tip_from[X_AXIS] &&
@@ -2145,8 +2150,11 @@ bool Robot::clear_of_keepout(const float from[], const float to[], Gcode *gcode)
     int hit= keepout_hit(from, to, 0.0F);
     if(hit < 0) return true;
 
-    char msg[32];
-    snprintf(msg, sizeof(msg), "G22 zone %u in the way", (unsigned)hit + 1);
+    char msg[96];
+    snprintf(msg, sizeof(msg), "G22 zone %u in the way (%.1f,%.1f,%.1f -> %.1f,%.1f,%.1f)",
+             (unsigned)hit + 1,
+             from[X_AXIS], from[Y_AXIS], from[Z_AXIS],
+             to[X_AXIS], to[Y_AXIS], to[Z_AXIS]);
     if(gcode == nullptr) {
         printk("error:%s\n", msg);
     } else {

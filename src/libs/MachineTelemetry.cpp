@@ -148,4 +148,18 @@ void get_coords(Coords &out)
     out.probe[2] = THEROBOT.from_millimeters(pz);
 }
 
+void get_keepout(KeepoutState &out)
+{
+    out = {};
+    out.enabled = THEROBOT.get_stroke_code() == 22 ? 1 : 0;
+    out.reach = THEROBOT.get_keepout_reach();
+    for (uint8_t n = 0; n < KeepoutState::k_zones; ++n) {
+        const KeepOut &z = THEROBOT.get_keepout(n);
+        for (int i = 0; i < 3; ++i) {
+            out.min[n][i] = z.min[i];
+            out.max[n][i] = z.max[i];
+        }
+    }
+}
+
 } // namespace MachineTelemetry

@@ -112,6 +112,8 @@ class Robot : public Module {
         uint8_t get_distance_code() const { return absolute_mode ? 90 : 91; }
         uint8_t get_stroke_code() const { return keepout_on ? 22 : 23; }
         void set_keepout(bool on) { keepout_on= on; }
+        const KeepOut &get_keepout(uint8_t n) const { return keepout[n]; }
+        float get_keepout_reach() const;
         wcs_t get_wcs_offset(uint8_t wcs) const { return wcs_offsets[wcs < MAX_WCS ? wcs : 0]; }
         float get_wcs_rotation(uint8_t wcs) const;
         float get_current_wcs_rotation() const { return get_wcs_rotation(current_wcs); }
