@@ -69,7 +69,7 @@ void Program::on_module_loaded()
     SimpleShell::add_commands(shell_slot, k_cmds, this);
 }
 
-bool Program::remap(const char *sub, const gcode::Words &words, std::string &err)
+bool Program::remap(const char *sub, const gcode::Plan &plan, uint8_t block, std::string &err)
 {
     Guard g;
     // a sub's own lines keep the codes' built-in meaning
@@ -77,7 +77,10 @@ bool Program::remap(const char *sub, const gcode::Words &words, std::string &err
         return false;
 
     if(call(sub, nullptr, 0, &console_bus, err)) {
-        for (const gcode::Word &w : words) {
+        for (size_t i= 0; i < plan.all.size(); i++) {
+            if(plan.block_of[i] != block)
+                continue;
+            const gcode::Word &w= plan.all[i];
             char local[2]= {(char)tolower(w.letter), 0};
             if(w.letter != 'G' && w.letter != 'M' && !runner->set_local(local, w.value)) {
                 finish();
@@ -171,8 +174,8 @@ bool Program::unload()
 
 bool Program::can_call(std::string &err) const
 {
-    if(holding() || full_rest.active || remap_rest.active) {
-        err= (params.behind() || full_rest.active || remap_rest.active)
+    if(holding() || full_rest.active || remap_rest.active || remap_pending) {
+        err= (params.behind() || full_rest.active || remap_rest.active || remap_pending)
                  ? "a line waits for the machine"
                  : "paused before a line, step or resume first";
         return false;
@@ -196,6 +199,10 @@ bool Program::called(const char *sub, StreamOutput *stream, bool on_job)
 bool Program::call(const char *sub, const float *args, unsigned nargs, StreamOutput *stream,
                    std::string &err)
 {
+    if(player_task.stack_low()) {
+        err= "macro stack limit";
+        return false;
+    }
     Guard g;
     bool on_job= runner->at_main();
     return can_call(err) && runner->call(sub, args, nargs, err) && called(sub, stream, on_job);
@@ -203,6 +210,10 @@ bool Program::call(const char *sub, const float *args, unsigned nargs, StreamOut
 
 bool Program::call_line(const std::string &text, StreamOutput *stream, std::string &err)
 {
+    if(player_task.stack_low()) {
+        err= "macro stack limit";
+        return false;
+    }
     Guard g;
     bool on_job= runner->at_main();
     char sub[script::MAX_LABEL + 1];
@@ -456,16 +467,17 @@ Program::EvalResult Program::run_plan(gcode::Plan &p, size_t from)
                     printk("error:Machine has not been homed, home first (M888 disables this check)\n");
                     return EvalResult::FAILED;
                 }
-                std::string err;
-                if(!remap(sub, block_words, err) || !err.empty()) {
-                    if(!err.empty())
-                        printk("error:%s\n", err.c_str());
-                    return EvalResult::FAILED;
-                }
+                // Defer the macro call to Program::service() so eval_and_submit/run_plan unwind
+                // their stack frames before Library::find/check parses the macro file.
                 apply_modal();
                 remap_ok= true;
-                if(n + 1 < p.n_order)
-                    remap_rest.save(p, n + 1);
+                remap_rest.save(p, n + 1);
+                remap_rest.active= false;
+                strncpy(remap_sub, sub, sizeof(remap_sub) - 1);
+                remap_sub[sizeof(remap_sub) - 1]= '\0';
+                remap_block= c.block;
+                remap_pending= true;
+                player_task.wake();
                 return EvalResult::SENT;
             }
         }
@@ -530,9 +542,128 @@ __attribute__((noinline)) bool extract_pause_comment(const std::string &s, const
 }
 } // namespace
 
+__attribute__((noinline)) Program::EvalResult
+Program::eval_announce(const std::string &s, size_t j, uint32_t mark, bool sub1,
+                       const gcode::ParamStore *ps)
+{
+    if(machine_exec.progress().halted) {
+        printk("error:Alarm lock\n");
+        return EvalResult::FAILED;
+    }
+    std::string expanded;
+    if(sub1) {
+        const char *p= s.c_str() + j + 6;
+        while(*p == ' ' || *p == '\t') p++;
+        if((*p == 'P' || *p == 'p') && p[1] == '#') {
+            char *end;
+            int n= strtol(p + 2, &end, 10);
+            if(end != p + 2) {
+                char buf[32];
+                snprintf(buf, sizeof(buf), "#%d = [#%d]", n, n);
+                if(!expand_announce(buf, 0, ps, expanded))
+                    return params.behind() ? EvalResult::WAIT : EvalResult::FAILED;
+            } else {
+                printk("error:M118.1 needs P#<n>\n");
+                return EvalResult::FAILED;
+            }
+        } else {
+            printk("error:M118.1 needs P#<n>\n");
+            return EvalResult::FAILED;
+        }
+    } else if(!expand_announce(s, j + 4, ps, expanded)) {
+        return params.behind() ? EvalResult::WAIT : EvalResult::FAILED;
+    }
+
+    SubmitResult r= machine_exec.submit_announce(expanded.data(), expanded.size(), mark);
+    return r == SubmitResult::ACCEPTED ? EvalResult::SENT
+         : r == SubmitResult::FULL     ? EvalResult::WAIT
+                                       : EvalResult::FAILED;
+}
+
+__attribute__((noinline)) bool
+Program::parse_and_plan(const std::string &s, size_t i, uint32_t mark, bool no_smooth,
+                        const gcode::ParamStore *ps, gcode::Plan &plan, EvalResult &early)
+{
+    gcode::Line parsed;
+    if(!parsed.parse(s.c_str() + i, ps)) {
+        if(params.behind()) {
+            early= EvalResult::WAIT;
+            return false;
+        }
+        printk("error:%s\n", parsed.error_text().c_str());
+        early= EvalResult::FAILED;
+        return false;
+    }
+    if(parsed.words().empty()) {
+        early= EvalResult::SENT;
+        return false;
+    }
+
+    // Whole-line halt and homing gates match RS274/dev semantics before any word executes.
+    ExecProgress ep= machine_exec.progress();
+    if(ep.halted) {
+        for(size_t k= 0; k < parsed.words().size(); k++) {
+            const gcode::Word &w= parsed.words()[k];
+            if(w.letter == 'M' && unsigned(w.value) == 999) {
+                ExecCmd ec{&parsed.words(), uint8_t(k), modal_motion, mark, false, no_smooth, false, false, true};
+                early= machine_exec.submit_cmd(ec) == SubmitResult::ACCEPTED
+                    ? EvalResult::SENT : EvalResult::FAILED;
+                return false;
+            }
+        }
+        if(!gcode::allowed_when_halted(parsed.words())) {
+            printk("error:Alarm lock\n");
+            early= EvalResult::FAILED;
+            return false;
+        }
+    }
+    for(size_t k= 0; k < parsed.words().size(); k++) {
+        const gcode::Word &w= parsed.words()[k];
+        if(w.letter == 'M' && (unsigned(w.value) == 887 || unsigned(w.value) == 888)) {
+            ExecCmd ec{&parsed.words(), uint8_t(k), modal_motion, mark, false, no_smooth, false, false, false};
+            early= machine_exec.submit_cmd(ec) == SubmitResult::ACCEPTED
+                ? EvalResult::SENT : EvalResult::FAILED;
+            return false;
+        }
+    }
+    if(ep.homed_check && !ep.homed) {
+        for(const gcode::Word &w : parsed.words()) {
+            if(gcode::is_command(w) && (gcode::classify(w).flags & gcode::NEEDS_HOMED)) {
+                printk("error:Machine has not been homed, home first (M888 disables this check)\n");
+                early= EvalResult::FAILED;
+                return false;
+            }
+        }
+    }
+
+    char err[64];
+    if(!gcode::Plan::build(parsed.words(), mark, no_smooth, modal_motion, modal_cycle,
+                           plan, err, sizeof(err))) {
+        printk("error:%s\n", err);
+        early= EvalResult::FAILED;
+        return false;
+    }
+    pending_pause_msg[0]= '\0';
+    for(const gcode::Word &w : parsed.words()) {
+        if(w.letter == 'M' && w.subcode == 0 &&
+           (unsigned(w.value) == 0 || unsigned(w.value) == 1 || unsigned(w.value) == 600)) {
+            if(!extract_pause_comment(s, *ps, pending_pause_msg, sizeof(pending_pause_msg)) && params.behind()) {
+                early= EvalResult::WAIT;
+                return false;
+            }
+            break;
+        }
+    }
+    return true;
+}
+
 Program::EvalResult Program::eval_and_submit(const std::string &s, uint32_t mark, bool no_smooth,
                                              const gcode::ParamStore *store)
 {
+    if(player_task.stack_low()) {
+        printk("error:macro stack limit\n");
+        return EvalResult::FAILED;
+    }
     size_t i= s.find_first_not_of(" \t");
     if(i == std::string::npos)
         return EvalResult::SENT;
@@ -555,101 +686,14 @@ Program::EvalResult Program::eval_and_submit(const std::string &s, uint32_t mark
         bool sub1= s.size() - j >= 6 && s[j + 4] == '.' && s[j + 5] == '1'
                    && (j + 6 == s.size() || s[j + 6] == ' ' || s[j + 6] == '\t');
         bool sub0= j + 4 == s.size() || s[j + 4] == ' ' || s[j + 4] == '\t';
-        if(sub0 || sub1) {
-            if(machine_exec.progress().halted) {
-                printk("error:Alarm lock\n");
-                return EvalResult::FAILED;
-            }
-            std::string expanded;
-            if(sub1) {
-                const char *p= s.c_str() + j + 6;
-                while(*p == ' ' || *p == '\t') p++;
-                if((*p == 'P' || *p == 'p') && p[1] == '#') {
-                    char *end;
-                    int n= strtol(p + 2, &end, 10);
-                    if(end != p + 2) {
-                        char buf[32];
-                        snprintf(buf, sizeof(buf), "#%d = [#%d]", n, n);
-                        if(!expand_announce(buf, 0, ps, expanded))
-                            return params.behind() ? EvalResult::WAIT : EvalResult::FAILED;
-                    } else {
-                        printk("error:M118.1 needs P#<n>\n");
-                        return EvalResult::FAILED;
-                    }
-                } else {
-                    printk("error:M118.1 needs P#<n>\n");
-                    return EvalResult::FAILED;
-                }
-            } else if(!expand_announce(s, j + 4, ps, expanded)) {
-                return params.behind() ? EvalResult::WAIT : EvalResult::FAILED;
-            }
-
-            SubmitResult r= machine_exec.submit_announce(expanded.data(), expanded.size(), mark);
-            return r == SubmitResult::ACCEPTED ? EvalResult::SENT
-                 : r == SubmitResult::FULL     ? EvalResult::WAIT
-                                               : EvalResult::FAILED;
-        }
+        if(sub0 || sub1)
+            return eval_announce(s, j, mark, sub1, ps);
     }
 
-    gcode::Line parsed;
-    if(!parsed.parse(s.c_str() + i, ps)) {
-        if(params.behind())
-            return EvalResult::WAIT;
-        printk("error:%s\n", parsed.error_text().c_str());
-        return EvalResult::FAILED;
-    }
-    if(parsed.words().empty())
-        return EvalResult::SENT;
-
-    // Whole-line halt and homing gates match RS274/dev semantics before any word executes.
-    ExecProgress ep= machine_exec.progress();
-    if(ep.halted) {
-        for(size_t k= 0; k < parsed.words().size(); k++) {
-            const gcode::Word &w= parsed.words()[k];
-            if(w.letter == 'M' && unsigned(w.value) == 999) {
-                ExecCmd ec{&parsed.words(), uint8_t(k), modal_motion, mark, false, no_smooth, false, false, true};
-                return machine_exec.submit_cmd(ec) == SubmitResult::ACCEPTED
-                    ? EvalResult::SENT : EvalResult::FAILED;
-            }
-        }
-        if(!gcode::allowed_when_halted(parsed.words())) {
-            printk("error:Alarm lock\n");
-            return EvalResult::FAILED;
-        }
-    }
-    for(size_t k= 0; k < parsed.words().size(); k++) {
-        const gcode::Word &w= parsed.words()[k];
-        if(w.letter == 'M' && (unsigned(w.value) == 887 || unsigned(w.value) == 888)) {
-            ExecCmd ec{&parsed.words(), uint8_t(k), modal_motion, mark, false, no_smooth, false, false, false};
-            return machine_exec.submit_cmd(ec) == SubmitResult::ACCEPTED
-                ? EvalResult::SENT : EvalResult::FAILED;
-        }
-    }
-    if(ep.homed_check && !ep.homed) {
-        for(const gcode::Word &w : parsed.words()) {
-            if(gcode::is_command(w) && (gcode::classify(w).flags & gcode::NEEDS_HOMED)) {
-                printk("error:Machine has not been homed, home first (M888 disables this check)\n");
-                return EvalResult::FAILED;
-            }
-        }
-    }
-
-    char err[64];
     gcode::Plan plan;
-    if(!gcode::Plan::build(parsed.words(), mark, no_smooth, modal_motion, modal_cycle,
-                           plan, err, sizeof(err))) {
-        printk("error:%s\n", err);
-        return EvalResult::FAILED;
-    }
-    pending_pause_msg[0]= '\0';
-    for(const gcode::Word &w : parsed.words()) {
-        if(w.letter == 'M' && w.subcode == 0 &&
-           (unsigned(w.value) == 0 || unsigned(w.value) == 1 || unsigned(w.value) == 600)) {
-            if(!extract_pause_comment(s, *ps, pending_pause_msg, sizeof(pending_pause_msg)) && params.behind())
-                return EvalResult::WAIT;
-            break;
-        }
-    }
+    EvalResult early= EvalResult::FAILED;
+    if(!parse_and_plan(s, i, mark, no_smooth, ps, plan, early))
+        return early;
     return run_plan(plan, 0);
 }
 
@@ -675,6 +719,26 @@ bool Program::run_rest()
             return true;
 
         resume_rest(full_rest);
+        return true;
+    }
+
+    if(remap_pending) {
+        remap_pending= false;
+        uint32_t mark= remap_rest.plan.mark;
+        std::string err;
+        bool ok= remap(remap_sub, remap_rest.plan, remap_block, err) && err.empty();
+        if(!ok) {
+            if(!err.empty())
+                printk("error:%s\n", err.c_str());
+            remap_rest.clear();
+            if(mark != 0)
+                refused(mark);
+        } else if(remap_rest.from < remap_rest.plan.n_order) {
+            remap_rest.active= true;
+        } else {
+            remap_rest.clear();
+        }
+        player_task.wake();
         return true;
     }
 
@@ -1287,6 +1351,7 @@ bool Program::jump(unsigned to, std::string &err)
     stepper= Stepper{};
     full_rest.clear();
     remap_rest.clear();
+    remap_pending= false;
     return true;
 }
 
@@ -1334,6 +1399,7 @@ void Program::stop()
     reset_run_state();
     full_rest.clear();
     remap_rest.clear();
+    remap_pending= false;
     remap_ok= true;
     modal_motion= 0;
     modal_cycle= 0;

@@ -104,7 +104,7 @@ private:
         bool no_smooth= false;
     };
     bool call_line(const std::string &line, StreamOutput *reply, std::string &err);
-    bool remap(const char *sub, const gcode::Words &words, std::string &err);
+    bool remap(const char *sub, const gcode::Plan &plan, uint8_t block, std::string &err);
     Next step(SourceLine &msg);
     void refused(uint32_t mark);
     void park(const SourceLine &msg);
@@ -200,6 +200,10 @@ private:
     enum class EvalResult : uint8_t { SENT, WAIT, FAILED };
     EvalResult eval_and_submit(const std::string &line, uint32_t mark, bool no_smooth,
                                const gcode::ParamStore *store);
+    EvalResult eval_announce(const std::string &s, size_t j, uint32_t mark, bool sub1,
+                             const gcode::ParamStore *ps);
+    bool parse_and_plan(const std::string &s, size_t i, uint32_t mark, bool no_smooth,
+                        const gcode::ParamStore *ps, gcode::Plan &plan, EvalResult &early);
     EvalResult run_plan(gcode::Plan &p, size_t from);
     bool parameter_statement(const char *p);
     bool expand_announce(const std::string &line, size_t from, const gcode::ParamStore *store,
@@ -229,6 +233,9 @@ private:
     };
     Rest full_rest{};   // mid-plan line waiting for room or drain (may be inside a remap sub)
     Rest remap_rest{};  // outer line waiting for a remap sub to finish
+    char remap_sub[16]= {};
+    uint8_t remap_block= 0;
+    bool remap_pending= false;
     void resume_rest(Rest &r);
     bool remap_ok= true;
     char operator_msg[80]= {};     // active pause prompt (set atomically with pause)

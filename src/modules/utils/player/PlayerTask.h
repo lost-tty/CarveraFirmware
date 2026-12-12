@@ -17,6 +17,13 @@ public:
     void start();
     void wake();
     bool on_task() const { return xTaskGetCurrentTaskHandle() == handle; }
+    bool stack_low(size_t reserve = 512) const
+    {
+        volatile uintptr_t sp = reinterpret_cast<uintptr_t>(&sp);
+        uintptr_t base = reinterpret_cast<uintptr_t>(stack);
+        uintptr_t top = base + sizeof(stack);
+        return on_task() && sp >= base && sp < top && (sp - base) < reserve;
+    }
     bool pending() const { return lines != nullptr && uxQueueMessagesWaiting(lines) != 0; }
 
     // a G-code line from a console, run in turn with the job's

@@ -505,46 +505,62 @@ bool Library::evict(std::string &err)
     return true;
 }
 
+static __attribute__((noinline)) void line_error(std::string &err, unsigned line, const char *msg,
+                                                 const char *extra = nullptr)
+{
+    char lbuf[24];
+    snprintf(lbuf, sizeof(lbuf), "line %u: ", line);
+    err = lbuf;
+    err += msg;
+    if (extra != nullptr)
+        err += extra;
+}
+
+static __attribute__((noinline)) bool check_non_control(const char *t, gcode::ParamStore &permissive,
+                                                        std::string &err)
+{
+    if (t[0] == '#')
+        return gcode::assign(t, permissive, err);
+    gcode::Line l;
+    if (l.parse(t, &permissive))
+        return true;
+    err = l.error_text();
+    return false;
+}
+
+static __attribute__((noinline)) bool check_control_args(const char *p,
+                                                         const gcode::ParamStore *params,
+                                                         unsigned &nargs, std::string &err)
+{
+    float args[Runner::MAX_ARGS];
+    return parse_args(p, args, nargs, params, err);
+}
+
 bool Library::check(int segment, std::string &err)
 {
     Source &src = *source;
     blocks.n = 0;
     Permissive permissive;
     std::string e;
-    float args[Runner::MAX_ARGS];
     const Source::Segment &seg = src.segment(segment);
     unsigned end = seg.base + seg.size, n = 0;
     error_offset = seg.base;
 
-    auto unclosed = [&]() {
-        char buf[48];
-        error_offset = blocks.open[blocks.n - 1].offset;
-        snprintf(buf, sizeof(buf), "line %u: unclosed %s", blocks.open[blocks.n - 1].line,
-                 KEYWORDS[blocks.open[blocks.n - 1].kind]);
-        err = buf;
-        return false;
-    };
-
     size_t size;
     for (unsigned at = seg.base, next; at < end && src.line_at(at, text, sizeof(text), size, next);
          at = next, n++) {
-        char lbuf[24];
-        snprintf(lbuf, sizeof(lbuf), "line %u: ", n + 1);
         error_offset = at;
         if (size >= sizeof(text)) {
-            err = std::string(lbuf) + "line too long";
+            line_error(err, n + 1, "line too long");
             return false;
         }
         const char *t = trim(text, size);
         if (size == 0 || t[0] == ';')
             continue;
 
-
         if (!is_control(t)) {
-            gcode::Line l;
-            bool ok = t[0] == '#' ? gcode::assign(t, permissive, e) : l.parse(t, &permissive);
-            if (!ok) {
-                err = lbuf + (t[0] == '#' ? e : l.error_text());
+            if (!check_non_control(t, permissive, e)) {
+                line_error(err, n + 1, e.c_str());
                 return false;
             }
             continue;
@@ -555,16 +571,16 @@ bool Library::check(int segment, std::string &err)
         Kind kind;
         uint8_t arg;
         if (!split_control(t, label, length, kind, arg, e)) {
-            err = lbuf + e;
+            line_error(err, n + 1, e.c_str());
             return false;
         }
         if (length > MAX_LABEL) {
-            err = std::string(lbuf) + "label too long";
+            line_error(err, n + 1, "label too long");
             return false;
         }
         unsigned nargs;
-        if (!parse_args(t + arg, args, nargs, &permissive, e)) {
-            err = lbuf + e;
+        if (!check_control_args(t + arg, &permissive, nargs, e)) {
+            line_error(err, n + 1, e.c_str());
             return false;
         }
         bool needs_one = kind == IF || kind == ELSEIF || kind == WHILE || kind == REPEAT
@@ -572,24 +588,23 @@ bool Library::check(int segment, std::string &err)
         bool any = kind == RETURN || kind == CALL;
         if ((needs_one && nargs != 1) || (kind == RETURN && nargs > 1)
             || (!needs_one && !any && nargs != 0)) {
-            err = lbuf + std::string(needs_one ? "expected one [condition]"
-                                               : "unexpected argument");
+            line_error(err, n + 1, needs_one ? "expected one [condition]" : "unexpected argument");
             return false;
         }
 
         char name[MAX_LABEL + 1];
         copy_label(name, label, length);
         if (kind == SUB && find_sub(name) >= 0) {
-            err = std::string(lbuf) + "duplicate sub " + name;
+            line_error(err, n + 1, "duplicate sub ", name);
             return false;
         }
         if (!blocks.take(kind, label, length, n + 1, at, e)) {
-            err = lbuf + e;
+            line_error(err, n + 1, e.c_str());
             return false;
         }
         if (kind == SUB) {
             if (n_subs == MAX_SUBS && !evict(e)) {
-                err = lbuf + e;
+                line_error(err, n + 1, e.c_str());
                 return false;
             }
             Sub &s = subs[n_subs++];
@@ -599,8 +614,12 @@ bool Library::check(int segment, std::string &err)
             strcpy(s.name, name);
         }
     }
-    if (blocks.n != 0)
-        return unclosed(); // a block ends in the file that opened it
+    if (blocks.n != 0) {
+        error_offset = blocks.open[blocks.n - 1].offset;
+        line_error(err, blocks.open[blocks.n - 1].line, "unclosed ",
+                   KEYWORDS[blocks.open[blocks.n - 1].kind]);
+        return false; // a block ends in the file that opened it
+    }
 
     return true;
 }
@@ -1210,11 +1229,22 @@ static bool format_value(char *buf, size_t size, float v)
     return true;
 }
 
+static __attribute__((noinline)) void set_param_err(std::string &err, const char *prefix,
+                                                    const char *name, size_t len, const char *suffix)
+{
+    err = prefix;
+    if (name != nullptr)
+        err.append(name, len);
+    if (suffix != nullptr)
+        err += suffix;
+}
+
 bool expand_params(const char *begin, const char *end, const gcode::ParamStore &store,
                    std::string &out, std::string &err)
 {
     while (begin < end && *begin == ' ') ++begin;
     out.clear();
+    char tmp[Runner::MAX_NAME + 1];
     for (const char *cur = begin; cur < end; ++cur) {
         if (*cur != '#') {
             out += *cur;
@@ -1224,40 +1254,44 @@ bool expand_params(const char *begin, const char *end, const gcode::ParamStore &
         float v;
         bool ok;
         if (p < end && *p == '<') {
-            char name[Runner::MAX_NAME + 1];
             ++p;
             const char *e = static_cast<const char *>(memchr(p, '>', size_t(end - p)));
             size_t n = e != nullptr ? size_t(e - p) : 0;
             ok = n != 0 && n <= Runner::MAX_NAME;
             if (ok) {
-                memcpy(name, p, n);
-                name[n] = '\0';
-                ok = store.get_named(name, v);
+                memcpy(tmp, p, n);
+                tmp[n] = '\0';
+                ok = store.get_named(tmp, v);
                 p = e + 1;
             }
             if (!ok) {
-                err = n == 0 ? "bad parameter name"
-                             : "no value for parameter #<" + std::string(p, n) + ">";
+                if (n == 0)
+                    err = "bad parameter name";
+                else
+                    set_param_err(err, "no value for parameter #<", p, n, ">");
             }
         } else {
-            char nbuf[12];
             size_t len = 0;
-            while (p + len < end && len < sizeof(nbuf) - 1 && isdigit(static_cast<unsigned char>(p[len]))) {
-                nbuf[len] = p[len];
+            while (p + len < end && len < 11 && isdigit(static_cast<unsigned char>(p[len]))) {
+                tmp[len] = p[len];
                 ++len;
             }
-            nbuf[len] = '\0';
-            ok = len != 0 && store.get(strtol(nbuf, nullptr, 10), v);
-            if (!ok) err = len == 0 ? "bad parameter number" : "no value for parameter #" + std::string(nbuf, len);
+            tmp[len] = '\0';
+            ok = len != 0 && store.get(strtol(tmp, nullptr, 10), v);
+            if (!ok) {
+                if (len == 0)
+                    err = "bad parameter number";
+                else
+                    set_param_err(err, "no value for parameter #", tmp, len, nullptr);
+            }
             p += len;
         }
         if (!ok) return false;
-        char buf[24];
-        if (!format_value(buf, sizeof(buf), v)) {
+        if (!format_value(tmp, 24, v)) {
             err = "value out of range";
             return false;
         }
-        out += buf;
+        out += tmp;
         cur = p - 1;
     }
     return true;
@@ -1276,6 +1310,12 @@ bool Runner::message(const char *text, std::string &out, std::string &err)
         return true;
     }
     return expand_params(begin, end, store, out, err);
+}
+
+static __attribute__((noinline)) bool is_comment_line(const char *text)
+{
+    gcode::Line words;
+    return words.parse(text, nullptr) && words.words().empty();
 }
 
 Runner::Result Runner::step(std::string &out, std::string &err)
@@ -1331,8 +1371,7 @@ Runner::Result Runner::step(std::string &out, std::string &err)
             advance(f, next);
         } else {
             took(f, at, next);
-            gcode::Line words;
-            if (words.parse(text, nullptr) && words.words().empty())
+            if (is_comment_line(text))
                 continue; // a comment
 
             out = text;
