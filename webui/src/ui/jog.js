@@ -4,7 +4,7 @@ import { h } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { S, update, useStore } from '../store.js';
 import { send } from '../api.js';
-import { parseStatus, nums, activeWcs, haltInfo } from '../parse.js';
+import { machineState, haltInfo } from '../parse.js';
 import { runOf, active } from '../run.js';
 import { heldTool, setup, rack, anchorCorner } from '../setup.js';
 import { ATC_SLOTS, MOUNT_LABELS, SPINDLE_RPM } from '../scene/model.js';
@@ -59,33 +59,21 @@ export function Jog() {
   const clamp = s.clamp;
   const set = patch => update(st => Object.assign(st.ui.jog, patch), 'ui');
 
-  const st = parseStatus(s.status || '');
-  const m = nums(st.fields.MPos), w = nums(st.fields.WPos);
-  const known = m.length >= 3 && w.length >= 3;
-  const offline = s.link !== 'up';
+  const { st, m, w, known, uScale, fmtU, wcs, wcsRot, offline, alarm, held, paused, spindleOn } = machineState(s);
   const jr = runOf(s.job);
   const halt = st.fields.H;
-  const alarm = /^Alarm/.test(st.state) || !!halt;
-  const held = /^(Hold|Pause)/.test(st.state);
-  const busy = offline || active(jr) || alarm || held || /^(Run|Home)/.test(st.state);
+  const busy = offline || active(jr) || alarm || held || paused || /^(Run|Home)/.test(st.state);
   const homeDisabled = offline || active(jr) || /^(Home|Run|Jog)/.test(st.state);
   const needsHome = !!(halt && haltInfo(halt).action === 'home') || (!halt && /^Alarm/.test(st.state));
   const doHome = () => (needsHome
     ? send('$H')
     : ask('Re-home all axes ($H)?', () => send('$H'), 'Home All'));
-  const rotary = (s.setup.mount || '') === 'rotary' || (m.length > 3 && Math.abs(m[3]) > 0.001);
-  const wcs = activeWcs(s.modal);
-  const wcsRot = parseFloat(st.fields.R) || 0;
+  const rotary = s.setup.mount === 'rotary' || (m.length > 3 && Math.abs(m[3]) > 0.001);
   const tool = heldTool();
-  const inch = /\bG20\b/.test(s.modal || '');
-
-  const sv = nums(st.fields.S);
-  const spindleOn = (sv[0] || 0) > 50 || /\bM[34]\b/.test(s.modal || '');
 
   const probeZ = () => {
     if (!known) return;
-    const sc = inch ? 25.4 : 1;
-    const go = () => send(`o<z_probe> call [${(w[0] * sc).toFixed(3)}] [${(w[1] * sc).toFixed(3)}]`);
+    const go = () => send(`o<z_probe> call [${(w[0] * uScale).toFixed(3)}] [${(w[1] * uScale).toFixed(3)}]`);
     if (tool.n === 0) go();
     else ask('Probe Z with current tool?', go, 'Probe');
   };
@@ -95,10 +83,8 @@ export function Jog() {
   const anchorName = MOUNT_LABELS[hold.mount] || 'Anchor';
   const xy0Anchor = () => {
     if (!anchor) return;
-    const sc = inch ? 25.4 : 1;
-    const fx = (anchor[0] / sc).toFixed(inch ? 4 : 3);
-    const fy = (anchor[1] / sc).toFixed(inch ? 4 : 3);
-    ask(`Zero ${wcs || 'WCS'} XY at ${anchorName}?`, () => send(`G10 L2 P0 X${fx} Y${fy}`), 'Set XY0');
+    ask(`Zero ${wcs || 'WCS'} XY at ${anchorName}?`,
+        () => send(`G10 L2 P0 X${fmtU(anchor[0])} Y${fmtU(anchor[1])}`), 'Set XY0');
   };
 
   return h('div', { class: 'jog' },

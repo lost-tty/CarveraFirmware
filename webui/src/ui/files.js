@@ -10,22 +10,17 @@ import { h } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { S, update, useStore, log } from '../store.js';
 import { send, listDir, fetchFile, deleteFile, makeDir, moveFile, fileUrl, shellArg } from '../api.js';
-import { parseListing } from '../parse.js';
+import { parseListing, fmtSize } from '../parse.js';
 import { runOf, active } from '../run.js';
-import { pieces } from '../gcode.js';
 import { toolpath } from '../toolpath.js';
+import { PathView } from './pathview.js';
+import { CodeLines } from './codelines.js';
 import { ask, Modal } from './dialog.js';
 import { openMenu } from './menu.js';
 
 const join = (dir, name) => (dir === '/' ? '' : dir) + '/' + name;
 const parent = dir => dir.slice(0, dir.lastIndexOf('/')) || '/';
 export const PROGRAM = /\.(nc|ngc|gcode|gc|tap|cnc)$/i;
-
-function size(n) {
-  if (n < 1000) return `${n} B`;
-  if (n < 1e6) return `${(n / 1e3).toFixed(1)} kB`;
-  return `${(n / 1e6).toFixed(1)} MB`;
-}
 
 // the machine's local time as it wrote it: today's as the time, this year's as the day
 function when(iso) {
@@ -82,7 +77,7 @@ function FileActions({ f, offline, busy, loaded, dirShown, onPreview, onJob, onD
   const isCode = !!(file && PROGRAM.test(f.name));
   const b = (label, on, fn, cls) =>
     h('button', { class: cls, disabled: !on, onClick: fn }, label);
-  const act = fn => () => { if (onClose) onClose(); if (fn) fn(); };
+  const act = fn => () => { if (onClose) onClose(); fn(); };
   return [
     b('Set as job', isCode && !busy, act(onJob), 'tint green'),
     onPreview && b('Preview', file && !offline, onPreview),
@@ -99,28 +94,26 @@ function Details({ f, offline, busy, loaded, dirShown, all, act = {} }) {
   const total = all.reduce((n, e) => n + e.size, 0);
   return h('div', { class: 'details' },
     f ? h('div', { class: 'dline' }, h('span', { class: 'dname' }, f.name),
-          h('span', { class: 'dim' }, f.dir ? 'folder' : size(f.size)),
+          h('span', { class: 'dim' }, f.dir ? 'folder' : fmtSize(f.size)),
           h('span', { class: 'dim' }, f.time.replace('T', ' ').slice(0, 16)))
       : h('div', { class: 'dline dim' },
-          `${all.length} ${all.length === 1 ? 'entry' : 'entries'}, ${size(total)}`),
+          `${all.length} ${all.length === 1 ? 'entry' : 'entries'}, ${fmtSize(total)}`),
     h('div', { class: 'dbtns' },
       h(FileActions, { f, offline, busy, loaded, dirShown,
                        onPreview: act.preview, onJob: act.job, onDownload: act.download,
                        onRename: act.rename, onRemove: act.remove })));
 }
 
-const ROW = 18;
 const BINARY = /\.(bin|img|zip|gz|png|jpe?g|gif|pdf|ico|woff2?)$/i;
 const MAX_PREVIEW = 2 * 1024 * 1024;
 
 function Preview({ f, path, dirShown, offline, busy, loaded, onClose, onJob, onDownload, onRename, onRemove }) {
+  const s = useStore();
   const [state, setState] = useState({ loading: true, lines: null, error: '' });
-  const [view, setView] = useState({ top: 0, h: 420 });
-  const box = useRef(null);
   const isCode = PROGRAM.test(f.name);
   const blocked = offline ? 'Machine offline'
                 : BINARY.test(f.name) ? 'Binary file (use Download to inspect)'
-                : f.size > MAX_PREVIEW ? `File too large to preview (${size(f.size)})` : '';
+                : f.size > MAX_PREVIEW ? `File too large to preview (${fmtSize(f.size)})` : '';
 
   useEffect(() => {
     if (blocked) {
@@ -140,48 +133,30 @@ function Preview({ f, path, dirShown, offline, busy, loaded, onClose, onJob, onD
     return () => ac.abort();
   }, [path, blocked]);
 
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setView({ top: el.scrollTop, h: el.clientHeight }));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [!!state.lines]);
-
   const lines = state.lines;
   const tp = useMemo(() => (isCode && lines ? toolpath(lines) : null), [isCode, lines]);
-  const dims = tp && isFinite(tp.lo[0])
+  const hasPath = !!(tp && isFinite(tp.lo[0]));
+  const tab = s.ui.pvTab === 'path' && hasPath ? 'path' : 'code';
+  const setTab = v => update(st => { st.ui.pvTab = v; }, 'ui');
+  const dims = hasPath
     ? `${(tp.hi[0] - tp.lo[0]).toFixed(1)}×${(tp.hi[1] - tp.lo[1]).toFixed(1)}×${(tp.hi[2] - tp.lo[2]).toFixed(1)} mm`
     : '';
-  const rows = [];
-  if (lines) {
-    const first = Math.max(0, Math.floor(view.top / ROW) - 5);
-    const last = Math.min(lines.length, Math.ceil((view.top + view.h) / ROW) + 5);
-    for (let i = first; i < last; i++) {
-      const text = lines[i];
-      rows.push(h('div', { key: i, class: 'line', style: `top:${i * ROW}px` },
-        h('span', { class: 'no' }, i + 1),
-        h('span', { class: 'code' }, isCode
-          ? pieces(text).map(([t, k]) => h('span', { class: 'k-' + k }, t))
-          : text)));
-    }
-  }
 
   return h(Modal, { cls: 'preview', onClose },
     h('div', { class: 'pv-hdr' },
         h('span', { class: 'pname', title: path }, f.name),
+        hasPath && h('div', { class: 'view-seg' },
+          h('button', { class: tab === 'code' ? 'on' : '', onClick: () => setTab('code') }, 'Code'),
+          h('button', { class: tab === 'path' ? 'on' : '', onClick: () => setTab('path') }, 'Path')),
         h('span', { class: 'dim pv-meta' },
-          [size(f.size), lines && `${lines.length} lines`, dims].filter(Boolean).join(', ')),
+          [fmtSize(f.size), lines && `${lines.length} lines`, dims].filter(Boolean).join(', ')),
         h('button', { class: 'pill-x', title: 'Close (Esc)', onClick: onClose }, '×')),
       h('div', { class: 'pv-body' },
         state.loading && h('p', { class: 'dim empty-prog' }, 'Loading…'),
         state.error && h('p', { class: (blocked ? 'dim' : 'red') + ' empty-prog' },
           blocked ? state.error : `Failed to load: ${state.error}`),
-        lines && h('div', {
-          class: 'lines', ref: box,
-          style: `--nw:${Math.max(2, String(lines.length).length)}ch`,
-          onScroll: e => setView({ top: e.currentTarget.scrollTop, h: e.currentTarget.clientHeight }),
-        }, h('div', { style: `height:${lines.length * ROW}px;position:relative` }, rows))),
+        lines && tab === 'path' && hasPath && h(PathView, { tp }),
+        lines && tab === 'code' && h(CodeLines, { lines, isCode })),
       h('div', { class: 'pv-foot' },
         h(FileActions, { f, offline, busy, loaded, dirShown, onJob, onDownload, onRename, onRemove, onClose })));
 }
@@ -316,7 +291,7 @@ export function Files() {
                       onDblClick: () => (!f.dir && !editing && setPreview(f)),
                       onContextMenu: e => menu(e, f) },
       icon(kind), name,
-      h('span', { class: 'fsize' }, f.dir ? '' : size(f.size)),
+      h('span', { class: 'fsize' }, f.dir ? '' : fmtSize(f.size)),
       h('span', { class: 'ftime' }, when(f.time)));
   };
 

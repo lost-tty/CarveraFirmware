@@ -2,28 +2,17 @@
 // markers, breakpoints, jump-to-line, and Single Block stepping. Transport controls live
 // permanently in the HUD operator panel.
 import { h } from 'preact';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
 import { send } from '../api.js';
 import { RUN, runOf, active } from '../run.js';
-import { fmtDur } from '../parse.js';
-import { pieces } from '../gcode.js';
+import { fmtDur, fmtSize, baseName } from '../parse.js';
 import { programLines, refusedTimes, again } from '../programs.js';
 import { toolpath } from '../toolpath.js';
 import { slotTool, toolLabel } from '../tools.js';
 import { ask, Modal } from './dialog.js';
 import { openMenu } from './menu.js';
-
-const ROW = 18;
-
-const baseName = p => (p || '').split('/').pop();
-
-function fmtSize(bytes) {
-  if (!bytes || bytes < 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
+import { CodeLines, codeSpans } from './codelines.js';
 
 function parseRange(r) {
   if (!r) return null;
@@ -57,7 +46,7 @@ function JobInfoModal({ path, size, info, toolsDb, onClose }) {
             .filter(Boolean).join(' · ') || '—'),
         h('span', { class: 'info-k' }, 'Tools'),
         h('span', { class: 'info-v info-tags' },
-          info.tools && info.tools.length > 0
+          info.tools.length > 0
             ? info.tools.map(t => {
                 const td = slotTool(toolsDb, t);
                 return h('span', { key: 't' + t, class: 'tag t',
@@ -95,7 +84,7 @@ function JobMetaBar({ info, onOpen }) {
   const rx = parseRange(info.x), ry = parseRange(info.y), rz = parseRange(info.z);
   const items = [];
   if (info.est > 0) items.push(`~${fmtDur(info.est)}`);
-  if (info.tools && info.tools.length) items.push(info.tools.map(t => `T${t}`).join(','));
+  if (info.tools.length) items.push(info.tools.map(t => `T${t}`).join(','));
   if (info.rpm > 0) items.push(`${info.rpm} RPM`);
   if (rx && ry && rz) {
     items.push(`${rx.span.toFixed(0)}x${ry.span.toFixed(0)}x${rz.span.toFixed(0)} mm`);
@@ -131,8 +120,7 @@ function Row({ n, text, here, ahead, caller, r, top, bp, sel, onSel, onBp }) {
       bp && here && h('i', { class: 'm-bp' }), mark),
     h('span', { class: 'no' + (onBp ? ' bp-hit' : ''), title: onBp ? 'Toggle breakpoint' : '',
                 onClick: onBp ? e => { e.stopPropagation(); onBp(n); } : undefined }, n),
-    h('span', { class: 'code' },
-      text == null ? '' : pieces(text).map(([t, k]) => h('span', { class: 'k-' + k }, t))));
+    h('span', { class: 'code' }, codeSpans(text)));
 }
 
 function Waiting({ path }) {
@@ -173,24 +161,9 @@ function Caller({ path, more, line }) {
 function Program({ path, name, size, macro, args, line, read, choosable, caller, r, bps, selLine,
                    offline, stepping, showStep, onToggleStep, toolsDb }) {
   const lines = programLines(path);
-  const box = useRef(null);
-  const [view, setView] = useState({ top: 0, h: 400 });
   const [showInfo, setShowInfo] = useState(false);
   const [, redraw] = useState(0);
-  const bpSet = useMemo(() => new Set(bps || []), [bps]);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el || !following || !line) return;
-    const rows = el.clientHeight / ROW;
-    el.scrollTop = Math.max(0, (line - 1 - Math.floor(rows / 3)) * ROW);
-  }, [line, lines, following]);
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setView({ top: el.scrollTop, h: el.clientHeight }));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [!!lines]);
+  const bpSet = useMemo(() => new Set(bps), [bps]);
   if (!lines) return h(Waiting, { path });
 
   const byHand = () => {
@@ -201,16 +174,6 @@ function Program({ path, name, size, macro, args, line, read, choosable, caller,
   };
   const onSel = choosable ? n => update(st => { st.selLine = st.selLine === n ? 0 : n; }) : null;
   const onBp = choosable && !offline ? n => send('break ' + n) : null;
-  const first = Math.max(0, Math.floor(view.top / ROW) - 5);
-  const last = Math.min(lines.length, Math.ceil((view.top + view.h) / ROW) + 5);
-  const rows = [];
-  for (let i = first; i < last; i++) {
-    const n = i + 1;
-    rows.push(h(Row, { key: n, n, text: lines[i], here: n === line, caller, top: i * ROW, r,
-                       ahead: active(r) && n > line && n <= read,
-                       bp: choosable && bpSet.has(n), sel: choosable && selLine === n,
-                       onSel, onBp }));
-  }
   const mayJump = choosable && !offline
     && (r === RUN.READY || r === RUN.SUSPENDED || r === RUN.STOPPED || r === RUN.FINISHED);
   const menu = e => {
@@ -229,7 +192,7 @@ function Program({ path, name, size, macro, args, line, read, choosable, caller,
     if (items.length) openMenu(e, items);
   };
   const mayStep = !offline && (r === RUN.READY || active(r));
-  const canUnload = !macro && !caller && [RUN.READY, RUN.FINISHED, RUN.STOPPED, RUN.HALTED].includes(r);
+  const canUnload = !macro && !caller && r !== RUN.NONE && !active(r);
   const openStep = !caller && (showStep || stepping);
   const argText = (args || '').trim();
   const tp = !macro ? toolpath(lines) : null;
@@ -263,12 +226,22 @@ function Program({ path, name, size, macro, args, line, read, choosable, caller,
                     onClick: () => send('step over') }, 'Over'),
       h('button', { disabled: !mayStep, title: 'Finish current sub',
                     onClick: () => send('step out') }, 'Out')),
-    h('div', { class: 'lines', ref: box, onWheel: byHand, onContextMenu: menu,
-               style: `--nw:${Math.max(2, String(lines.length).length)}ch`,
-               onScroll: e => setView({ top: e.currentTarget.scrollTop,
-                                        h: e.currentTarget.clientHeight }),
-               onPointerDown: e => { if (e.offsetX > e.currentTarget.clientWidth) byHand(); } },
-      h('div', { style: `height:${lines.length * ROW}px;position:relative` }, rows)));
+    h(CodeLines, {
+      lines,
+      scrollToLine: following ? line : 0,
+      onWheel: byHand,
+      onContextMenu: menu,
+      onPointerDown: e => { if (e.offsetX > e.currentTarget.clientWidth) byHand(); },
+      renderRow: (i, text, top) => {
+        const n = i + 1;
+        return h(Row, {
+          key: n, n, text, here: n === line, caller, top, r,
+          ahead: active(r) && n > line && n <= read,
+          bp: choosable && bpSet.has(n), sel: choosable && selLine === n,
+          onSel, onBp,
+        });
+      },
+    }));
 }
 
 export function Job() {
@@ -278,7 +251,7 @@ export function Job() {
   const j = s.job;
   const r = runOf(j);
   const offline = s.link !== 'up';
-  const stack = j.stack || [];
+  const stack = j.stack;
   if (!j.known && !stack.length) {
     return h('div', { class: 'job' }, h('p', { class: 'dim empty-prog' }, 'No program loaded.'));
   }

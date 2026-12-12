@@ -59,7 +59,7 @@ export function tick() {
       queue.unshift(j.path);
     }
   }
-  for (const l of j.stack || [])
+  for (const l of j.stack)
     if (!refused[l.path] || refused[l.path] < 3) want(l.path);
   if (fetching || !queue.length || S.link !== 'up' || Date.now() < retryAt) return;
   const path = (fetching = queue.shift());

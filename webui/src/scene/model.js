@@ -1,8 +1,8 @@
 // Machine profile & 3D geometry for Carvera C1 (from sim/main/SimBoard.h).
-// Swap this file (+ head.bin) to target a different CNC.
+// Swap this file to target a different CNC.
 const ABOVE_BED = 3.18;                 // the model's Z 0 over the bed
 const RACK_BELOW_SEAT = 44.82;          // model Z 0 below toolrack_z on the ATC frame
-const PROBE_LEN = 36.7;                 // Carvera wireless touch probe length below spindle nose
+export const PROBE_LEN = 36.7;          // Carvera wireless touch probe length below spindle nose
 export const CONFIG_KEYS = ['anchor1_x', 'anchor1_y', 'anchor2_offset_x', 'anchor2_offset_y',
                             'toolrack_offset_x', 'toolrack_offset_y', 'toolrack_z',
                             'rotation_offset_y', 'bed_z'];
@@ -11,9 +11,8 @@ export const MOUNT_LABELS = { none: 'None', anchor1: 'Anchor 1', anchor2: 'Ancho
 export const ATC_SLOTS = [1, 2, 3, 4, 5, 6];
 export const SPINDLE_RPM = { min: 1000, max: 15000, step: 500 };
 export const ANCHOR_TALL_MM = 15;
-export const hasRack = r => !!(r && Number.isFinite(r.anchor1_x) && Number.isFinite(r.anchor1_y) &&
-                               Number.isFinite(r.toolrack_z) && Number.isFinite(r.bed_z) &&
-                               Number.isFinite(r.rotation_offset_y));
+const RACK_KEYS = ['anchor1_x', 'anchor1_y', 'toolrack_z', 'bed_z', 'rotation_offset_y'];
+export const hasRack = r => !!(r && RACK_KEYS.every(k => Number.isFinite(r[k])));
 export const PLATE = { x: -15, y: -15, w: 357, d: 240, t: 18 };     // the MDF, from anchor1
 export function bedBounds(r) {
   const x0 = r.anchor1_x + PLATE.x, y0 = r.anchor1_y + PLATE.y;
@@ -53,8 +52,7 @@ const ANCHOR_ARMS = [{ x0: -15, x1: 0, y0: -15, y1: 85 }, { x0: -15, x1: 85, y0:
 // 4th-axis chuck & housings from fixtures.mesh (relative to anchor1_x, anchor1_y, bedZ).
 const CHUCK_Z = 51.82, CHUCK_SEAT = 27;
 
-export const bedZ = (hold, rack) => (hold && Number.isFinite(hold.bedZ) ? hold.bedZ
-  : (rack && Number.isFinite(rack.bed_z) ? rack.bed_z : 0));
+export const bedZ = (hold, rack) => hold?.bedZ ?? rack?.bed_z ?? 0;
 
 // The rotary module's axis, fixed chuck face, and stock seat X in machine coordinates.
 // jawMode: 0 = normal, 1..3 = reversed jaw clamped on step 1 (deepest) .. step 3 (outer).

@@ -41,6 +41,7 @@ addEventListener('pagehide', flush);
 export const AL_DEFAULT = { x: 0, y: 0, w: 50, d: 40, nx: 5, ny: 4, h: 2, margin: 5 };
 
 const savedUi = load('ui', {});
+const savedJob = load('job', {});
 
 export const S = {
   link: 'connecting',                 // connecting, up, down
@@ -55,7 +56,12 @@ export const S = {
   tempMax: 60,                        // firmware spindle max_temp (C)
   err: '',                            // latest firmware error: refusal (cleared on dismiss or next command)
   msg: '',                            // latest operator prompt/message shown during <Pause>
-  job: load('job', { known: false }),
+  job: {
+    known: false,
+    ...savedJob,
+    stack: Array.isArray(savedJob.stack) ? savedJob.stack : [],
+    bps: Array.isArray(savedJob.bps) ? savedJob.bps : [],
+  },
   done: load('done', { key: '', line: 0 }),
   selLine: 0,
   log: load('log', []),

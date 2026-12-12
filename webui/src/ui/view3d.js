@@ -4,18 +4,18 @@
 import { h } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
-import { parseStatus, nums, activeWcs, parseDiag, fmtDur } from '../parse.js';
+import { machineState, nums, parseDiag, fmtDur } from '../parse.js';
 import { send } from '../api.js';
 import { runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
 import { createSim } from '../sim.js';
-import { slotTool, toolLabel, toolProfile, toolShape } from '../tools.js';
+import { slotTool, toolLabel, toolProfile } from '../tools.js';
 import { programLines } from '../programs.js';
 import { machineModel, keepoutBoxes, chuck, chuckJaws, bedZ, hasRack, bedBounds, defaultCameraTarget } from '../scene/model.js';
-import { loadHeadMesh } from '../scene/head.js';
 import { setup, rack, blockPlaced, heldTool, angleA, saveBedZ, probeLength } from '../setup.js';
-import { renderer, solids, wireframe } from '../scene/gl.js';
-import { matrices, ray, screen, rotAroundX, rotAroundZ, rotXY } from '../scene/math.js';
+import { EMPTY, boxLines, solids, wireframe } from '../scene/gl.js';
+import { useViewport } from '../scene/viewport.js';
+import { ray, screen, rotAroundX, rotAroundZ, rotXY } from '../scene/math.js';
 import { openMenu } from './menu.js';
 import { ask } from './dialog.js';
 import { levelBuffers, previewGrid, refreshLevel } from './levelgrid.js';
@@ -27,7 +27,6 @@ const DONE = [0.22, 0.92, 0.52, 1.0], SEL = [1.0, 0.35, 0.85, 1.0];
 const LINE_NOW = [1.0, 0.90, 0.20, 1.0];
 const DROP = [0.22, 0.88, 0.78, 0.65], HOVER = [1.0, 0.68, 0.25, 0.85];
 const BND_OK = [0.36, 0.58, 0.90], BND_WARN = [0.90, 0.43, 0.36];
-const EMPTY = new Float32Array(0);
 const AUX = [
   ['Vac', 'V', 'M801', 'M802', 'Vacuum (M801/M802)'],
   ['Air', 'R', 'M7', 'M9', 'Air assist (M7/M9)'],
@@ -36,20 +35,8 @@ const AUX = [
 
 function boundsBuffers(lo, hi, warn) {
   const c = warn ? BND_WARN : BND_OK;
-  const [x0, y0, z0] = lo, [x1, y1, z1] = hi;
-  const fill = solids([{ kind: 'box', min: lo, max: hi, colour: [...c, 0.14] }]);
-  const ec = [...c, 0.85], e = [];
-  const seg = (a, b) => e.push(a[0], a[1], a[2], ...ec, b[0], b[1], b[2], ...ec);
-  const p = [
-    [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
-    [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
-  ];
-  for (let i = 0; i < 4; i++) {
-    seg(p[i], p[(i + 1) % 4]);
-    seg(p[i + 4], p[(i + 1) % 4 + 4]);
-    seg(p[i], p[i + 4]);
-  }
-  return [fill, new Float32Array(e)];
+  return [solids([{ kind: 'box', min: lo, max: hi, colour: [...c, 0.14] }]),
+          boxLines(lo, hi, [...c, 0.85])];
 }
 
 function crossLines(x, y, z, r, gap, c, dropFrom) {
@@ -69,11 +56,10 @@ function crossLines(x, y, z, r, gap, c, dropFrom) {
 // Revolved 3D spindle tool mesh (tip at z = -len, collet nose at z = 0) + ATC collar (Ø7.5 × 6.5 mm).
 function toolMesh(spec, len, hasCollar) {
   if (!(len > 0)) return EMPTY;
-  const dia = (spec && spec.dia > 0) ? spec.dia : 3.175;
+  const dia = spec.dia > 0 ? spec.dia : 3.175;
   const r = Math.max(0.25, dia * 0.5);
-  const sr = Math.max(r, (spec && spec.shank > 0 ? spec.shank : dia) * 0.5);
-  const loc = Math.min(len, Math.max(0.5, (spec && spec.loc > 0) ? spec.loc : Math.max(6, dia * 3)));
-  const shape = toolShape(spec);
+  const sr = Math.max(r, (spec.shank > 0 ? spec.shank : dia) * 0.5);
+  const loc = Math.min(len, Math.max(0.5, spec.loc > 0 ? spec.loc : Math.max(6, dia * 3)));
   const out = [];
   const N = 16;
   const C_CUT = [0.78, 0.82, 0.88, 1], C_SHK = [0.46, 0.50, 0.56, 1], C_COL = [0.16, 0.72, 0.66, 1];
@@ -112,8 +98,6 @@ function toolMesh(spec, len, hasCollar) {
   }
   return new Float32Array(out);
 }
-
-// Carvera C1 head mesh (Spindle + Laser module) decoded from CarveraC1_Simplified.step.
 
 function defaultCamera() {
   const r = rack();
@@ -173,14 +157,10 @@ function eachSeg(tp, i, wrapA, emit) {
   if (!wrapA || !tp.aVals) { emit(x0, y0, z0, x1, y1, z1); return; }
   const a0 = tp.aVals[i * 2], a1 = tp.aVals[i * 2 + 1];
   const ns = Math.max(1, Math.min(72, Math.ceil(Math.abs(a1 - a0) / 5)));
-  const rot = (y, z, deg) => {
-    const r = -deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
-    return [y * c - z * s, y * s + z * c];
-  };
-  let px = x0, [py, pz] = rot(y0, z0, a0);
+  let px = x0, [py, pz] = rotXY(y0, z0, -a0);
   for (let s = 1; s <= ns; s++) {
     const f = s / ns, cx = x0 + (x1 - x0) * f;
-    const [cy, cz] = rot(y0 + (y1 - y0) * f, z0 + (z1 - z0) * f, a0 + (a1 - a0) * f);
+    const [cy, cz] = rotXY(y0 + (y1 - y0) * f, z0 + (z1 - z0) * f, -(a0 + (a1 - a0) * f));
     emit(px, py, pz, cx, cy, cz);
     px = cx; py = cy; pz = cz;
   }
@@ -191,7 +171,7 @@ function buildPath(tp, hidden, activeTool, follow, multiTool, wrapA) {
   const filterFollow = follow && activeTool >= 0 && tp.toolList.includes(activeTool);
   const dimOthers = !filterFollow && multiTool && activeTool >= 0 && tp.toolList.includes(activeTool);
   const visible = i => {
-    const t = tools ? tools[i] : -1;
+    const t = tools[i];
     return filterFollow ? t === activeTool : !(t >= 0 && hidden[t]);
   };
   let nCut = 0, nRap = 0;
@@ -215,7 +195,7 @@ function buildPath(tp, hidden, activeTool, follow, multiTool, wrapA) {
   for (let i = 0; i < n; i++) {
     if (!visible(i)) continue;
     const isCut = !!tp.cuts[i];
-    const c = isCut && dimOthers && tools && tools[i] !== activeTool ? CUT_DIM : CUT;
+    const c = isCut && dimOthers && tools[i] !== activeTool ? CUT_DIM : CUT;
     eachSeg(tp, i, wrapA, (ax, ay, az, bx, by, bz) => {
       if (!isCut) {
         put(rapids, ri, ax, ay, az, bx, by, bz, RAPID);
@@ -249,9 +229,7 @@ export function View3d() {
   const s = useStore();
   const mode = s.ui.view || '2d';
   const setMode = v => update(st => { st.ui.view = v; }, 'ui');
-  const canvas = useRef(null), wrap = useRef(null), gl = useRef(null), bufs = useRef({});
-  const drag = useRef(null), bedProbe = useRef(null);
-  const [size, setSize] = useState({ w: 400, h: 300 });
+  const bufs = useRef({}), bedProbe = useRef(null), pickCb = useRef({});
   const [hiddenTools, setHiddenTools] = useState({});
   const [followTool, setFollowTool] = useState(false);
   const [simOn, setSimOn] = useState(false);
@@ -261,33 +239,30 @@ export function View3d() {
   const simRef = useRef(null), scrubRef = useRef({ raf: 0, tgt: 0 });
   const cam = s.ui.cam || defaultCamera();
   const setCam = c => update(st => { st.ui.cam = c; }, 'ui');
-  const viewCam = mode === '2d' ? { ...cam, yaw: 0, pitch: 89.9 } : cam;
+  const vp = useViewport({
+    cam, setCam, mode,
+    onHover: (px, py) => pickCb.current.hover && pickCb.current.hover(px, py),
+    onClick: (e, px, py) => pickCb.current.click && pickCb.current.click(e, px, py),
+  });
+  const { wrap, canvas, gl, size, mx, fitBox } = vp;
 
   const hold = setup(), at = rack(), bz = bedZ(hold, at);
   const tool = heldTool();
   const tp = toolpath(s.job.known ? programLines(s.job.path) : null);
   useEffect(() => { setHiddenTools({}); setSimOn(false); setSimPlay(false); }, [s.job.path, s.job.size]);
-  const st = parseStatus(s.status || '');
+  const { st, m: mRaw, w: wRaw, known, inch, uScale, fmtU, wcs, wcsRot, offline } = machineState(s);
   const alVal = st.fields.O || '';
   useEffect(() => {
     if (s.link === 'up') refreshLevel();
   }, [alVal, s.link]);
-  const inch = /\bG20\b/.test(s.modal || '');
-  const uScale = inch ? 25.4 : 1;
-  const fmtU = mm => (mm / uScale).toFixed(inch ? 4 : 3);
-  const mRaw = nums(st.fields.MPos), wRaw = nums(st.fields.WPos);
-  const known = mRaw.length >= 3 && wRaw.length >= 3;
   const m = known ? mRaw.slice(0, 3).map(v => v * uScale) : [];
   const w = known ? wRaw.slice(0, 3).map(v => v * uScale) : [];
-  const offline = s.link !== 'up';
   const busy = offline || active(runOf(s.job)) || st.state === 'Home';
   const diag = parseDiag(s.diag);
   const toggleAux = (onCmd, offCmd, cur) => {
     send(cur ? offCmd : onCmd);
     setTimeout(() => send('diagnose', true), 150);
   };
-  const wcs = activeWcs(s.modal);
-  const wcsRot = parseFloat(st.fields.R) || 0;
   const rotXYDeg = hold.mount === 'rotary' ? 0 : wcsRot;
   const L = tool.len;
   const nose = known ? [m[0], m[1], m[2]] : null;
@@ -353,7 +328,7 @@ export function View3d() {
     return () => cancelAnimationFrame(raf);
   }, [simOn, simPlay, simSpeed, tp]);
 
-  const a = simOn && simState ? simState.a : angleA();
+  const a = simState ? simState.a : angleA();
 
   // Save coordinate.bed_z from the slow-probe [PRB:x,y,z:1] result after o<probe_z> finishes.
   useEffect(() => {
@@ -369,14 +344,6 @@ export function View3d() {
     }
   }, [st.state, s.lastProbe, known]);
 
-  useEffect(() => {
-    gl.current = renderer(canvas.current);
-    const ro = new ResizeObserver(() => setSize({ w: wrap.current.clientWidth,
-                                                   h: wrap.current.clientHeight }));
-    ro.observe(wrap.current);
-    return () => ro.disconnect();
-  }, []);
-
   const r = gl.current, b = bufs.current;
   const setScene = () => {
     r.set(b.scene, solids(parts.filter(p => p.colour !== 'stock')));
@@ -390,13 +357,10 @@ export function View3d() {
     b.scene = r.buffer(EMPTY, true);
     b.stock = r.buffer(EMPTY, true);
     b.wire = r.buffer(EMPTY, false);
-    b.head = r.buffer(EMPTY, true);
-    loadHeadMesh(data => {
-      if (gl.current && bufs.current.head) {
-        gl.current.set(bufs.current.head, data);
-        setSize(v => ({ ...v }));
-      }
-    });
+    b.head = r.buffer(solids([
+      { kind: 'cyl', at: [0, 0, 0], r: 10, h: 16, colour: 'metal' },
+      { kind: 'cyl', at: [0, 0, 16], r: 22, h: 68, colour: 'frame' },
+    ]), true);
     for (const k of ['tool', 'turning', 'lvlMesh', 'bndMesh', 'simMesh', 'zones']) b[k] = r.buffer(EMPTY, true);
     for (const k of ['mark', 'rapids', 'cuts', 'done', 'sel', 'here', 'lvlLine', 'drop', 'hover', 'bndLine', 'simWarn', 'zonesWire'])
       b[k] = r.buffer(EMPTY, false);
@@ -404,7 +368,7 @@ export function View3d() {
   }
   if (r && b.sceneKey !== key) setScene();
   const activeToolN = simOn
-    ? (simState && simState.tool > 0 ? simState.tool : ((tp && tp.toolList && tp.toolList[0]) || (tool.n > 0 ? tool.n : 1)))
+    ? (simState && simState.tool > 0 ? simState.tool : ((tp && tp.toolList[0]) || (tool.n > 0 ? tool.n : 1)))
     : tool.n;
   const activeSpec = activeToolN > 0 ? slotTool(s.tools, activeToolN) : null;
   const drawLen = simOn
@@ -434,7 +398,7 @@ export function View3d() {
   const doneLine = s.job.known && s.done && s.done.key === `${s.job.path} ${s.job.size}`
     ? s.done.line : 0;
   const wrapA = hold.mount === 'rotary' && !!(tp && tp.aVals);
-  const toolList = tp && tp.toolList ? tp.toolList : [];
+  const toolList = tp ? tp.toolList : [];
   const multiTool = toolList.length > 1;
   const toolVisKey = `${wrapA ? 1 : 0} ` + (multiTool
     ? `${followTool ? 1 : 0} ${tool.n} ${toolList.map(t => (hiddenTools[t] ? 0 : 1)).join('')}`
@@ -528,30 +492,23 @@ export function View3d() {
     b.bndKey = bndKey;
   }
 
-  const simMeshVer = simOn && simState ? simState.meshVer : 0;
+  const simMeshVer = simState ? simState.meshVer : 0;
   if (r && (b.simMeshVer !== simMeshVer || b.simOn !== simOn)) {
-    r.set(b.simMesh, simOn && simState ? simState.mesh : EMPTY);
+    r.set(b.simMesh, simState ? simState.mesh : EMPTY);
     b.simMeshVer = simMeshVer;
     b.simOn = simOn;
   }
-  const simWarnLen = simOn && simState ? simState.warnLines.length : 0;
-  if (r && (b.simWarnLen !== simWarnLen || (!simOn && b.simWarnLen))) {
-    r.set(b.simWarn, simOn && simState ? simState.warnLines : EMPTY);
+  const simWarnLen = simState ? simState.warnLines.length : 0;
+  if (r && b.simWarnLen !== simWarnLen) {
+    r.set(b.simWarn, simState ? simState.warnLines : EMPTY);
     b.simWarnLen = simWarnLen;
   }
-  const simNose = simOn && simState && simState.tip
+  const simNose = simState && simState.tip
     ? [simState.tip[0], simState.tip[1], simState.tip[2] + drawLen] : null;
   const drawNose = simOn ? simNose : nose;
 
-  const mx = matrices(viewCam, size.w, size.h);
   const drawFrame = () => {
     if (!r) return;
-    const dpr = devicePixelRatio || 1, cv = canvas.current;
-    const pw = Math.round(size.w * dpr), ph = Math.round(size.h * dpr);
-    if (cv.width !== pw || cv.height !== ph) {
-      cv.width = pw;
-      cv.height = ph;
-    }
     const pathDepth = mode === '3d';
     const rotMvp = rotXYDeg ? rotAroundZ(mx.mvp, offset[0], offset[1], rotXYDeg) : mx.mvp;
     const stockMvp = rotXYDeg && wcsOff ? rotAroundZ(mx.mvp, wcsOff[0], wcsOff[1], rotXYDeg) : rotMvp;
@@ -576,7 +533,7 @@ export function View3d() {
       draws.push({ b: b.zonesWire, depth: pathDepth });
     }
     if (mode === '3d') {
-      if (simOn && simState) {
+      if (simState) {
         const simMvp = simState.rotaryAxis
           ? rotAroundX(mx.mvp, simState.rotaryAxis[0], simState.rotaryAxis[1], simState.a) : stockMvp;
         draws.push({ b: b.simMesh, depth: true, mvp: simMvp });
@@ -588,7 +545,7 @@ export function View3d() {
       if (b.hoverOn) draws.push({ b: b.hover, depth: true });
     }
     if (drawNose && mode === '3d') draws.push({ b: b.head, off: drawNose }, { b: b.tool, off: drawNose });
-    r.frame(mx.mvp, cv.width, cv.height, draws);
+    vp.draw(draws);
   };
 
   useLayoutEffect(drawFrame);
@@ -597,7 +554,7 @@ export function View3d() {
     if (!r) return;
     if (!hit) {
       if (!b.hoverOn) return;
-      r.set(b.hover, new Float32Array(0));
+      r.set(b.hover, EMPTY);
       b.hoverOn = false;
     } else {
       r.set(b.hover, crossLines(hit[0], hit[1], hit[2] + 0.15, 5, 1.2, HOVER, null));
@@ -606,42 +563,13 @@ export function View3d() {
     drawFrame();
   };
 
-  const local = e => {
-    const rc = canvas.current.getBoundingClientRect();
-    return [e.clientX - rc.left, e.clientY - rc.top];
+  pickCb.current.hover = (px, py) => {
+    if (px == null) { setHover(null); return; }
+    if (mode === '3d' && !busy) setHover(pick(ray(mx, px, py, size.w, size.h), parts));
   };
-  const down = e => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { p: local(e), moved: false, pan: mode === '2d' || e.button !== 0 || e.shiftKey };
-  };
-  const move = e => {
-    const d = drag.current;
-    if (!d) {
-      if (mode === '3d' && !busy) {
-        const [px, py] = local(e);
-        setHover(pick(ray(mx, px, py, size.w, size.h), parts));
-      }
-      return;
-    }
-    const p = local(e), dx = p[0] - d.p[0], dy = p[1] - d.p[1];
-    if (Math.abs(dx) + Math.abs(dy) > 3) { d.moved = true; setHover(null); }
-    if (!d.moved) return;
-    d.p = p;
-    if (d.pan) {
-      const m0 = matrices(viewCam, size.w, size.h);
-      const t = cam.target.map((v, k) => v - (m0.right[k] * dx - m0.up[k] * dy) * cam.scale);
-      setCam({ ...cam, target: t });
-    } else {
-      setCam({ ...cam, yaw: cam.yaw + dx * 0.3,
-               pitch: Math.max(-5, Math.min(89.9, cam.pitch + dy * 0.3)) });
-    }
-  };
-  const up = e => {
-    const d = drag.current;
-    drag.current = null;
-    if (!d || d.moved || (mode === '3d' && d.pan) || busy) return;
-    const [px, py] = local(e);
-    const hit = pick(ray(matrices(viewCam, size.w, size.h), px, py, size.w, size.h), parts);
+  pickCb.current.click = (e, px, py) => {
+    if (busy) return;
+    const hit = pick(ray(mx, px, py, size.w, size.h), parts);
     if (!hit) return;
     const here = `X${fmtU(hit[0])} Y${fmtU(hit[1])}`;
     const [wxMm, wyMm] = rotXY(hit[0] - offset[0], hit[1] - offset[1], -rotXYDeg);
@@ -674,20 +602,6 @@ export function View3d() {
       title: known ? `X ${(wxMm / uScale).toFixed(inch ? 3 : 2)}  Y ${(wyMm / uScale).toFixed(inch ? 3 : 2)}`
                    : `MX ${(hit[0] / uScale).toFixed(inch ? 3 : 2)}  MY ${(hit[1] / uScale).toFixed(inch ? 3 : 2)}`,
     });
-  };
-  const wheel = e => {
-    e.preventDefault();
-    const [px, py] = local(e);
-    const m0 = matrices(viewCam, size.w, size.h);
-    const k = Math.pow(1.1, e.deltaY / 100), sc = Math.max(0.005, Math.min(5, cam.scale * k));
-    const ox = (px - size.w / 2) * (cam.scale - sc), oy = (size.h / 2 - py) * (cam.scale - sc);
-    const t = cam.target.map((v, j) => v + m0.right[j] * ox + m0.up[j] * oy);
-    setCam({ ...cam, target: t, scale: sc });
-  };
-  const fitBox = (x0, y0, z0, x1, y1, z1, pad = 1.25) => {
-    const wMm = Math.max(10, x1 - x0), hMm = Math.max(10, y1 - y0);
-    setCam({ ...cam, target: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2],
-             scale: Math.max(wMm * pad / Math.max(1, size.w), hMm * pad / Math.max(1, size.h)) });
   };
   const fitBed = () => fitBox(
     bed.x0 - 10, bed.y0 - 10, bz,
@@ -754,9 +668,7 @@ export function View3d() {
 
   return h('div', { class: 'view3d', ref: wrap },
     h('canvas', { ref: canvas, style: `width:${size.w}px;height:${size.h}px`,
-                  onPointerDown: down, onPointerMove: move, onPointerUp: up,
-                  onPointerLeave: () => setHover(null), onWheel: wheel,
-                  onContextMenu: e => e.preventDefault() }),
+                  ...vp.bind, onPointerLeave: () => setHover(null) }),
 
     h('div', { class: 'view-bar' },
       h('div', { class: 'view-seg' },
@@ -791,7 +703,7 @@ export function View3d() {
                                onClick: () => toggleAux(onCmd, offCmd, on) }, lab);
         }))),
 
-    (multiTool || (simOn && simState && (simState.counts.rapid + simState.counts.bed + simState.counts.anchor) > 0)) && h('div', { class: 'tool-bar' },
+    (multiTool || (simState && (simState.counts.rapid + simState.counts.bed + simState.counts.anchor) > 0)) && h('div', { class: 'tool-bar' },
       multiTool && h('button', {
         class: followTool ? 'on' : '',
         title: 'Follow active tool',
@@ -820,13 +732,13 @@ export function View3d() {
           },
         }, `T${t}`);
       }),
-      simOn && simState && simState.counts.rapid > 0 && h('span', {
+      simState && simState.counts.rapid > 0 && h('span', {
         class: 'bounds-pill warn', title: `${simState.counts.rapid} rapid hits`,
       }, 'Rapid in stock'),
-      simOn && simState && simState.counts.bed > 0 && h('span', {
+      simState && simState.counts.bed > 0 && h('span', {
         class: 'bounds-pill warn', title: `${simState.counts.bed} bed gouges`,
       }, 'Bed gouge'),
-      simOn && simState && simState.counts.anchor > 0 && h('span', {
+      simState && simState.counts.anchor > 0 && h('span', {
         class: 'bounds-pill warn', title: `${simState.counts.anchor} anchor hits`,
       }, 'Anchor hit')),
 
@@ -855,7 +767,7 @@ export function View3d() {
         tip && tool.len > 0 && h('div', { class: 'z-tip ' + headCls, style: `top:${zPct(tip[2])}%` })),
       h('span', { class: 'z-cap' }, 'Bed')),
 
-    simOn && simState && h('div', { class: 'sim-bar' },
+    simState && h('div', { class: 'sim-bar' },
       h('button', {
         onClick: () => {
           if (!simPlay && simState.seg >= simState.total && simRef.current) {

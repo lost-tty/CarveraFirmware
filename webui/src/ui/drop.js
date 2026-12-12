@@ -36,7 +36,7 @@ export function DropUpload() {
     const base = (curDir || S.ui.dir || '').startsWith('/sd') ? (curDir || S.ui.dir) : '/sd/gcodes';
     const todo = files.map(file => {
       const fw = /^firmware\.bin$/i.test(file.name);
-      const dir = fw ? '/sd' : base;
+      const dir = fw || /^web\.cpio$/i.test(file.name) ? '/sd' : base;
       return { file, name: file.name, dir, path: `${dir}/${file.name}`, gcode: PROGRAM.test(file.name), fw };
     });
     if (!b.busy) Object.assign(b, { done: 0, total: todo.length, u: null, err: [] });

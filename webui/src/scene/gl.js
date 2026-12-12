@@ -4,6 +4,25 @@ const MESH_VS = 'attribute vec3 p,n;attribute vec4 c;uniform mat4 mvp;uniform ve
 const LINE_VS = 'attribute vec3 p;attribute vec4 c;uniform mat4 mvp;uniform vec3 off;varying vec4 vc;void main(){gl_Position=mvp*vec4(p+off,1.);vc=c;}';
 const FS = 'precision mediump float;varying vec4 vc;void main(){gl_FragColor=vc;}';
 
+export const EMPTY = new Float32Array(0);
+
+// 12-edge 3D wireframe box line buffer (stride 7: x, y, z, r, g, b, a).
+export function boxLines(lo, hi, col) {
+  const [x0, y0, z0] = lo, [x1, y1, z1] = hi;
+  const p = [
+    [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+    [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
+  ];
+  const out = [];
+  const seg = (a, b) => out.push(a[0], a[1], a[2], ...col, b[0], b[1], b[2], ...col);
+  for (let i = 0; i < 4; i++) {
+    seg(p[i], p[(i + 1) % 4]);
+    seg(p[i + 4], p[(i + 1) % 4 + 4]);
+    seg(p[i], p[i + 4]);
+  }
+  return new Float32Array(out);
+}
+
 export const COLOURS = {
   mdf: [0.19, 0.20, 0.24, 1], hole: [0.10, 0.11, 0.13, 1], anchor: [0.62, 0.52, 0.28, 1],
   frame: [0.26, 0.28, 0.33, 1], metal: [0.48, 0.52, 0.60, 1], head: [0.76, 0.78, 0.84, 1],
@@ -167,5 +186,6 @@ export function renderer(canvas) {
       gl.enable(gl.DEPTH_TEST);
     }
   };
-  return { buffer, set, frame };
+  const destroy = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return { buffer, set, frame, destroy };
 }

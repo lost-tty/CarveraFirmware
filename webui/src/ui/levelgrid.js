@@ -1,13 +1,14 @@
 // Bed-leveling grid parser, WebGL 3D/2D overlay buffers, and numeric matrix view.
 import { h } from 'preact';
 import { S, update, log } from '../store.js';
+import { req } from '../api.js';
+import { EMPTY } from '../scene/gl.js';
 
 let levelSeq = 0;
 export function refreshLevel() {
   if (S.link !== 'up') return Promise.resolve(null);
   const seq = ++levelSeq;
-  return fetch('/cmd/level')
-    .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+  return req('/cmd/level').then(r => r.text())
     .then(t => {
       if (seq !== levelSeq) return null;
       const grid = parseLevel(t);
@@ -49,7 +50,7 @@ function zRgb(t) {
 }
 
 function gridStats(g) {
-  if (!g || !(g.nx >= 2 && g.ny >= 2 && g.z && g.z.length >= g.nx * g.ny)) return null;
+  if (!g) return null;
   let lo = Infinity, hi = -Infinity;
   for (const v of g.z) { if (v < lo) lo = v; if (v > hi) hi = v; }
   const span = hi - lo;
@@ -60,7 +61,7 @@ function gridStats(g) {
 // mode: 'active' | 'paused' | 'preview'
 export function levelBuffers(grid, baseZ, mode = 'active') {
   const st = gridStats(grid);
-  if (!st) return [new Float32Array(0), new Float32Array(0)];
+  if (!st) return [EMPTY, EMPTY];
   const { nx, ny, x0, y0, w, d, z } = grid;
   const { span, mid, half } = st;
   const isPrev = mode === 'preview', isPaused = mode === 'paused';
@@ -112,8 +113,7 @@ export function levelBuffers(grid, baseZ, mode = 'active') {
 }
 
 export function previewGrid(al, offset) {
-  if (!al || !(al.w > 0 && al.d > 0 && al.nx >= 2 && al.ny >= 2) ||
-      !Number.isFinite(al.x) || !Number.isFinite(al.y)) return null;
+  if (!(al.w > 0 && al.d > 0 && al.nx >= 2 && al.ny >= 2)) return null;
   const nx = Math.min(15, Math.round(al.nx)), ny = Math.min(15, Math.round(al.ny));
   return { active: false, nx, ny, x0: offset[0] + al.x, y0: offset[1] + al.y, w: al.w, d: al.d,
            delta: 0, z: new Array(nx * ny).fill(0) };

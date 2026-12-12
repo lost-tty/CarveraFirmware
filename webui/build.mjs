@@ -3,7 +3,7 @@
 // `/index.html` and sends the bytes as they are, with Content-Encoding: gzip.
 import { build } from 'esbuild';
 import { execFileSync } from 'child_process';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 
 const BUDGET = 64 * 1024;          // the flash the archive may take
 
@@ -15,11 +15,15 @@ await build({
 await build({
   entryPoints: ['src/style.css'], bundle: true, minify: true, outfile: 'dist/app.css',
 });
-const html = readFileSync('src/index.html', 'utf8').replace(/\n\s*/g, '');
+const css = readFileSync('dist/app.css', 'utf8').trim();
+const js = readFileSync('dist/app.js', 'utf8').trim().replace(/<\/script/gi, '<\\/script');
+const html = readFileSync('src/index.html', 'utf8')
+  .replace(/\n\s*/g, '')
+  .replace('/*CSS*/', () => css)
+  .replace('/*JS*/', () => js);
 writeFileSync('dist/index.html', html);
-copyFileSync('src/scene/head.bin', 'dist/head.bin');
 
-const files = ['index.html', 'app.js', 'app.css', 'head.bin'];
+const files = ['index.html'];
 const entries = files.map(name => {
   const gz = execFileSync('zopfli', ['--gzip', '-c', `dist/${name}`]);
   writeFileSync(`dist/web/${name}.gz`, gz);
@@ -30,11 +34,12 @@ const entries = files.map(name => {
 const pad = n => Buffer.alloc((4 - (n % 4)) % 4);
 const hex = v => v.toString(16).padStart(8, '0');
 const parts = [];
+const mtime = Math.floor(Date.now() / 1000);
 let ino = 1;
 for (const e of [...entries, { name: 'TRAILER!!!', data: Buffer.alloc(0) }]) {
   const name = Buffer.from(e.name + '\0');
   const mode = e.name === 'TRAILER!!!' ? 0 : 0o100644;
-  const head = '070701' + [ino++, mode, 0, 0, 1, 0, e.data.length, 0, 0, 0, 0, name.length, 0]
+  const head = '070701' + [ino++, mode, 0, 0, 1, e.name === 'TRAILER!!!' ? 0 : mtime, e.data.length, 0, 0, 0, 0, name.length, 0]
     .map(hex).join('');
   parts.push(Buffer.from(head), name, pad(110 + name.length), e.data, pad(e.data.length));
 }

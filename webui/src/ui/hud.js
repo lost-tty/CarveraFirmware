@@ -4,7 +4,7 @@
 import { h } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
-import { parseStatus, nums, haltInfo, activeWcs, evalDro, fmtTime, fmtDur } from '../parse.js';
+import { nums, haltInfo, evalDro, fmtTime, fmtDur, machineState, baseName } from '../parse.js';
 import { send, realtime } from '../api.js';
 import { RUN, runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
@@ -28,11 +28,9 @@ function setAxisCmd(a, v) {
   return a === 'A' ? `G92 A${n}` : `G10 L20 P0 ${a}${n}`;
 }
 
-function Dro({ st, locked, rotary, wcs, unit }) {
+function Dro({ m, w, locked, rotary, wcs, unit }) {
   const [edit, setEdit] = useState(null); // { axis, text, base, bad }
   const inRef = useRef(null);
-  const m = nums(st.fields.MPos);
-  const w = nums(st.fields.WPos);
 
   useEffect(() => {
     if (locked && edit) setEdit(null);
@@ -53,10 +51,9 @@ function Dro({ st, locked, rotary, wcs, unit }) {
     setEdit({ axis: a, text: w[i].toFixed(3), base: w[i], bad: false });
   };
   const commit = () => {
-    if (!edit) return;
     const v = evalDro(edit.text, edit.base);
     if (!Number.isFinite(v)) {
-      setEdit(e => (e ? { ...e, bad: true } : null));
+      setEdit(e => ({ ...e, bad: true }));
       return;
     }
     send(setAxisCmd(edit.axis, v));
@@ -73,6 +70,7 @@ function Dro({ st, locked, rotary, wcs, unit }) {
       h('span'), h('span', null, wcs || 'WCS'), h('span', null, 'MCS'), h('span')),
     axes.map((a, i) => {
       const editing = edit && edit.axis === a;
+      const wf = Number.isFinite(w[i]);
       const tip = a === 'A' ? 'Click to set A (G92)' : `Click to set ${wcs || 'WCS'} ${a} (${unit}, /2 to center)`;
       return h('div', { key: a, class: 'dro-row' },
         h('span', { class: 'dro-ax' }, a),
@@ -81,15 +79,15 @@ function Dro({ st, locked, rotary, wcs, unit }) {
               ref: inRef, type: 'text', inputMode: 'decimal',
               class: 'dro-in' + (edit.bad ? ' bad' : ''),
               value: edit.text,
-              onInput: e => setEdit(ed => (ed ? { ...ed, text: e.target.value, bad: false } : null)),
+              onInput: e => setEdit(ed => ({ ...ed, text: e.target.value, bad: false })),
               onKeyDown: onKey,
               onBlur: () => setEdit(null),
             })
           : h('span', {
-              class: 'dro-w' + (!locked && Number.isFinite(w[i]) ? ' ed' : ''),
-              title: !locked && Number.isFinite(w[i]) ? tip : '',
+              class: 'dro-w' + (!locked && wf ? ' ed' : ''),
+              title: !locked && wf ? tip : '',
               onClick: () => start(a, i),
-            }, Number.isFinite(w[i]) ? w[i].toFixed(3) : '-'),
+            }, wf ? w[i].toFixed(3) : '-'),
         h('span', { class: 'dro-m', title: 'Machine position' }, m[i].toFixed(1)),
         editing
           ? h('button', {
@@ -137,12 +135,8 @@ function TempSpark({ hist, warnT, maxT, cur }) {
 
 export function Hud() {
   const s = useStore();
-  const st = parseStatus(s.status || '');
+  const { st, m, w, inch, wcs, wcsRot, offline, alarm, held, paused, spindleOn } = machineState(s);
   const halt = st.fields.H;
-  const alarm = /^Alarm/.test(st.state) || !!halt;
-  const held = /^Hold/.test(st.state);
-  const paused = /^Pause/.test(st.state);
-  const offline = s.link !== 'up';
   const j = s.job;
   const jr = runOf(j);
   const feedHeld = held || jr === RUN.HELD;
@@ -150,10 +144,9 @@ export function Hud() {
   const running = /^(Run|Jog)/.test(st.state);
   const moving = running || st.state === 'Home';
   const droLocked = offline || active(jr) || alarm || feedHeld || suspended || moving;
-  const rotary = (s.setup.mount || '') === 'rotary';
+  const rotary = s.setup.mount === 'rotary';
   const info = halt ? haltInfo(halt) : null;
-  const inch = /\bG20\b/.test(s.modal || '');
-  const g93 = /\bG93\b/.test(s.modal || '');
+  const g93 = /\bG93\b/.test(s.modal);
   const feedUnit = inch ? 'in/m' : 'mm/m';
 
   const fv = nums(st.fields.F);
@@ -161,14 +154,11 @@ export function Hud() {
   const sv = nums(st.fields.S);
   const sCur = sv[0] || 0, sTarget = sv[1] || 0, sPct = sv.length > 2 ? sv[2] : 100;
   const sEff = sTarget * sPct / 100;
-  const sOn = sCur > 50 || /\bM[34]\b/.test(s.modal || '');
   const sAt = sEff > 0 && Math.abs(sCur - sEff) < 0.1 * sEff;
-  const spindleLamp = h('span', { class: 'lamp ' + (sOn ? (sAt ? 'green' : 'orange') : '') });
+  const spindleLamp = h('span', { class: 'lamp ' + (spindleOn ? (sAt ? 'green' : 'orange') : '') });
 
   const tParts = (st.fields.T || '').split(',');
-  const wcs = activeWcs(s.modal);
-  const wcsRot = parseFloat(st.fields.R) || 0;
-  const pathMode = (/\b(G64(?:\s+P[0-9.]+(?:e[+-]?[0-9]+)?)?|G61)\b/i.exec(s.modal || '') || [])[1] || '';
+  const pathMode = (/\b(G64(?:\s+P[0-9.]+(?:e[+-]?[0-9]+)?)?|G61)\b/i.exec(s.modal) || [])[1] || '';
   const wp = st.fields.W;
   const al = st.fields.O;
 
@@ -181,25 +171,24 @@ export function Hud() {
   const jWord = jr === RUN.FINISHED ? ['Finished', 'green']
               : jr === RUN.STOPPED ? ['Stopped', 'orange']
               : !j.known ? ['No job', 'dim'] : null;
-  const jName = j.known ? (j.path || '').split('/').pop() : '';
+  const jName = j.known ? baseName(j.path) : '';
   const jTime = !j.known ? ''
               : active(jr) ? (jRem > 0 ? `${fmtTime(j.secs)} / -${fmtDur(jRem)}` : fmtTime(j.secs))
               : j.secs > 0 ? fmtTime(j.secs)
               : est > 0 ? `~${fmtDur(est)}` : '';
   const jTimeTip = active(jr) && jRem > 0 ? 'Elapsed / estimated remaining'
                  : est > 0 && !j.secs ? 'Estimated runtime' : 'Elapsed job time';
-  const canUnload = [RUN.READY, RUN.FINISHED, RUN.STOPPED, RUN.HALTED].includes(jr);
+  const canUnload = jr !== RUN.NONE && !active(jr);
   const startOn = !offline && !alarm && ((canUnload && !moving) || feedHeld || suspended);
   const holdOn = !offline && !alarm && !feedHeld && !suspended && (jr === RUN.RUNNING || running);
   const suspOn = !offline && !alarm && !suspended && (jr === RUN.RUNNING || jr === RUN.HELD);
-  const stopOn = !offline && (active(jr) || feedHeld || suspended || running ||
-                              (j.stack && j.stack.length > 0));
+  const stopOn = !offline && (active(jr) || feedHeld || suspended || running || j.stack.length > 0);
   const onStart = () => (suspended ? send('resume')
                        : feedHeld ? realtime('~', 'Cycle Start') : send('play'));
   const pauseText = (() => {
     const m = (s.msg || '').match(/^((?:Install|Remove) T)(\d+)\b(.*)$/i);
     if (!m) return s.msg || 'Paused';
-    const tn = +m[2], t = slotTool(s.tools, tn) || (s.tools.tools || []).find(x => x.id === tn);
+    const tn = +m[2], t = slotTool(s.tools, tn);
     return t ? `${m[1]}${tn} — ${toolLabel(t)}${m[3]}` : s.msg;
   })();
 
@@ -275,7 +264,7 @@ export function Hud() {
       held && h('span', { class: 'tag m' }, 'Held')),
 
     h('div', { class: 'hud-grid' },
-      h(Dro, { st, locked: droLocked, rotary, wcs, unit: inch ? 'in' : 'mm' }),
+      h(Dro, { m, w, locked: droLocked, rotary, wcs, unit: inch ? 'in' : 'mm' }),
       h('div', { class: 'ov-box' },
         st.fields.F && h(OverrideRow, { label: 'Feed', val: fv, unit: feedUnit, mcode: 'M220',
                                         min: 10, max: 500, disabled: offline }),

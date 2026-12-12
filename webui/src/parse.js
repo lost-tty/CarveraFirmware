@@ -1,19 +1,22 @@
 // The machine's texts as the page needs them: the status report, the job's heads, the modal
 // state, a directory listing. Nothing here touches the page.
 
+function parseKv(parts) {
+  const out = {};
+  for (const p of parts) {
+    const c = p.indexOf(':');
+    if (c > 0) out[p.slice(0, c)] = p.slice(c + 1);
+  }
+  return out;
+}
+
 // "<Idle|MPos:1,2,3|WPos:...|F:...>": the state and the fields by name
 let lastStatusText = null, lastStatusVal = null;
 export function parseStatus(text) {
   if (text === lastStatusText) return lastStatusVal;
-  const inner = text.replace(/^</, '').replace(/>\s*$/, '');
-  const parts = inner.split('|');
-  const fields = {};
-  for (const p of parts.slice(1)) {
-    const c = p.indexOf(':');
-    if (c > 0) fields[p.slice(0, c)] = p.slice(c + 1);
-  }
+  const parts = (text || '').replace(/^</, '').replace(/>\s*$/, '').split('|');
   lastStatusText = text;
-  lastStatusVal = { state: parts[0] || '', fields };
+  lastStatusVal = { state: parts[0] || '', fields: parseKv(parts.slice(1)) };
   return lastStatusVal;
 }
 
@@ -112,20 +115,28 @@ export function haltInfo(code) {
              : { text: `Alarm #${code}`, action: n > 20 ? 'reset' : 'unlock' };
 }
 
-export function activeWcs(modal) {
-  for (const w of (modal || '').replace(/^\[|\]$/g, '').split(' '))
-    if (/^G5[4-9](\.[1-3])?$/.test(w)) return w;
-  return '';
-}
+export const activeWcs = modal => ((modal || '').match(/\bG5[4-9](?:\.[1-3])?\b/) || [''])[0];
 
 export function parseDiag(text) {
-  const inner = (text || '').replace(/^\{/, '').replace(/\}\s*$/, '');
-  const out = {};
-  for (const p of inner.split('|')) {
-    const c = p.indexOf(':');
-    if (c > 0) out[p.slice(0, c)] = p.slice(c + 1);
-  }
-  return out;
+  return parseKv((text || '').replace(/^\{/, '').replace(/\}\s*$/, '').split('|'));
+}
+
+export function machineState(s) {
+  const st = parseStatus(s.status || '');
+  const modal = s.modal || '';
+  const m = nums(st.fields.MPos), w = nums(st.fields.WPos);
+  const known = m.length >= 3 && w.length >= 3;
+  const inch = /\bG20\b/.test(modal);
+  const uScale = inch ? 25.4 : 1;
+  const fmtU = mm => (mm / uScale).toFixed(inch ? 4 : 3);
+  const wcs = activeWcs(modal);
+  const wcsRot = parseFloat(st.fields.R) || 0;
+  const offline = s.link !== 'up';
+  const alarm = /^Alarm/.test(st.state) || !!st.fields.H;
+  const held = /^Hold/.test(st.state);
+  const paused = /^Pause/.test(st.state);
+  const spindleOn = (nums(st.fields.S)[0] || 0) > 50 || /\bM[34]\b/.test(modal);
+  return { st, m, w, known, inch, uScale, fmtU, wcs, wcsRot, offline, alarm, held, paused, spindleOn };
 }
 
 // DRO inline coordinate expression: plain number (-3.175), leading / or * (/2, *2), or a op b
@@ -149,18 +160,29 @@ export function evalDro(text, base) {
   return NaN;
 }
 
+const pad2 = v => String(v).padStart(2, '0');
+function hms(secs, round) {
+  const n = Math.max(0, round ? Math.round(secs || 0) : Math.floor(secs || 0));
+  return [Math.floor(n / 3600), Math.floor((n % 3600) / 60), n % 60];
+}
+
 export function fmtTime(secs) {
-  const n = Math.max(0, Math.floor(secs || 0));
-  const hh = Math.floor(n / 3600), mm = Math.floor((n % 3600) / 60), ss = n % 60;
-  const pad = v => String(v).padStart(2, '0');
-  return hh > 0 ? `${hh}:${pad(mm)}:${pad(ss)}` : `${mm}:${pad(ss)}`;
+  const [hh, mm, ss] = hms(secs, false);
+  return hh > 0 ? `${hh}:${pad2(mm)}:${pad2(ss)}` : `${mm}:${pad2(ss)}`;
 }
 
 export function fmtDur(secs) {
-  const n = Math.max(0, Math.round(secs || 0));
-  const hh = Math.floor(n / 3600), mm = Math.floor((n % 3600) / 60), ss = n % 60;
-  const pad = v => String(v).padStart(2, '0');
-  if (hh > 0) return `${hh}h ${pad(mm)}m`;
-  if (mm > 0) return `${mm}m ${pad(ss)}s`;
+  const [hh, mm, ss] = hms(secs, true);
+  if (hh > 0) return `${hh}h ${pad2(mm)}m`;
+  if (mm > 0) return `${mm}m ${pad2(ss)}s`;
   return `${ss}s`;
 }
+
+export function fmtSize(n) {
+  if (!Number.isFinite(n) || n < 0) return '';
+  if (n < 1000) return `${n} B`;
+  if (n < 1e6) return `${(n / 1e3).toFixed(1)} kB`;
+  return `${(n / 1e6).toFixed(1)} MB`;
+}
+
+export const baseName = p => (p || '').split('/').pop();

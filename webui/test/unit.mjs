@@ -202,27 +202,6 @@ check(cutterSpan({ shape: 'flat', dia: 4 }, 1)[0] === 0 &&
       near(cutterSpan(eng, 0)[0], 0) && cutterSpan(eng, 0.5 * 0.5)[0] > 0.7 &&
       cutterSpan(tm5, 1.8 * 1.8)[1] < Infinity && cutterSpan({ shape: 'flat', dia: 4 }, 9) === null,
       'cutterSpan matches flat, ball, cone/engraver, and thread mill geometry');
-const extDb = normalizeTools({
-  meta: { units: 'mm' },
-  tools: [
-    { name: 'Two-Flute Ball Nose', type: 'ball_nose', quantity: 3,
-      geometry: { diameterMm: 6, shankDiameterMm: 6, fluteLengthMm: 18, flutes: 2, lengthToCollarMm: 31.8, overallLengthMm: 50 } },
-    { name: 'Engraving', type: 'engraving', quantity: 0,
-      geometry: { shankDiameterMm: 3.175, angleDeg: 30, tipDiameterMm: 0.3, overallLengthMm: 38 } },
-    { name: 'Thread Milling M4', type: 'thread_mill',
-      geometry: { diameterMm: 3.15, shankDiameterMm: 3.175, fluteLengthMm: 12, angleDeg: 60, pitchMm: 0.7 } },
-    { name: 'Drill Bit', type: 'drill',
-      geometry: { diameterMm: 2, shankDiameterMm: 3.175, fluteLengthMm: 12 } },
-  ],
-});
-check(extDb.library.length === 4 &&
-      extDb.library[0].type === 'ball_nose' &&
-      extDb.library[0].oal === 50 && extDb.library[0].flutes === 2 && extDb.library[0].qty === 3 &&
-      extDb.library[1].type === 'engraving' && near(extDb.library[1].dia, 3.175) &&
-      extDb.library[1].angle === 30 && near(extDb.library[1].tip, 0.3) && extDb.library[1].qty === 0 &&
-      extDb.library[2].type === 'thread_mill' && near(extDb.library[2].tip, 0.0875) &&
-      extDb.library[3].type === 'drill' && extDb.library[3].angle === 118,
-      'normalizeTools imports external { meta, tools } geometry schema');
 
 // 3D stock removal simulator (3-axis heightfield + rapid-in-stock warning + 4-axis rotary voxels)
 const simTp = toolpath(['G90', 'T1 M6', 'G0 X5 Y5 Z12', 'G1 Z5 F300', 'G1 X25 Y5 F300', 'G0 X5 Y15 Z5']);
@@ -271,7 +250,7 @@ for (let at = 0; ;) {
   names.push(name);
   at = (data + size + 3) & ~3;
 }
-check(names.join() === 'index.html.gz,app.js.gz,app.css.gz,head.bin.gz', 'cpio entries');
+check(names.join() === 'index.html.gz', 'cpio entries');
 
 console.log(failed ? `${failed} failed` : 'OK');
 process.exit(failed ? 1 : 0);

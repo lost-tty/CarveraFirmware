@@ -14,45 +14,21 @@ export const TOOL_TYPES = [
 ];
 
 const TYPE_TO_SHAPE = Object.fromEntries(TOOL_TYPES.map(([k, , s]) => [k, s]));
-const LEGACY = { flat: 'end_mill', ball: 'ball_nose', cone: 'engraving', v_bit: 'engraving', thread: 'thread_mill' };
 
 export function toolShape(t) {
   if (!t) return 'flat';
-  if (TYPE_TO_SHAPE[t.type]) return TYPE_TO_SHAPE[t.type];
-  return /^(flat|ball|cone|thread)$/.test(t.shape) ? t.shape : 'flat';
+  return TYPE_TO_SHAPE[t.type] || (/^(flat|ball|cone|thread)$/.test(t.shape) ? t.shape : 'flat');
 }
 
 const clamp = (v, lo, hi, fb = 0) => (Number.isFinite(+v) ? Math.max(lo, Math.min(hi, +(+v).toFixed(4))) : fb);
 
-function normType(rawType, rawShape) {
+function normType(rawType) {
   const k = String(rawType || '').toLowerCase();
-  return TYPE_TO_SHAPE[k] ? k : LEGACY[k] || LEGACY[String(rawShape || '').toLowerCase()] || 'end_mill';
-}
-
-function fromExternalTool(t, idx) {
-  if (!t || typeof t !== 'object') return null;
-  const g = t.geometry && typeof t.geometry === 'object' ? t.geometry : t;
-  const type = normType(t.type, t.shape);
-  const dia = Number(g.diameterMm || g.shankDiameterMm || g.tipDiameterMm || 0);
-  let name = String(t.name || '').trim();
-  if (TYPE_TO_SHAPE[type] === 'cone' && g.angleDeg && name && !name.includes('°')) {
-    name += ` ${g.angleDeg}°${g.tipDiameterMm ? '×' + g.tipDiameterMm : ''}`;
-  }
-  return {
-    id: String(t.id || ('t' + (idx + 1))), name, type, dia,
-    loc: g.fluteLengthMm, shank: g.shankDiameterMm || dia,
-    angle: g.angleDeg,
-    tip: g.tipDiameterMm > 0 ? g.tipDiameterMm : (type === 'thread_mill' && g.pitchMm > 0 ? g.pitchMm * 0.125 : 0),
-    neck: g.neckDiameterMm, oal: g.overallLengthMm, flutes: g.flutes,
-    qty: t.quantity,
-  };
+  return TYPE_TO_SHAPE[k] ? k : 'end_mill';
 }
 
 export function normalizeTools(raw) {
-  const srcList = raw && typeof raw === 'object'
-    ? (Array.isArray(raw.library) ? raw.library
-      : Array.isArray(raw.tools) ? raw.tools.map(fromExternalTool) : [])
-    : [];
+  const srcList = raw && Array.isArray(raw.library) ? raw.library : [];
   const library = [];
   const ids = new Set();
   for (const t of srcList) {
@@ -62,7 +38,7 @@ export function normalizeTools(raw) {
     const dia = Number(t.dia);
     if (!id || !name || ids.has(id) || !Number.isFinite(dia) || dia <= 0) continue;
     ids.add(id);
-    const type = normType(t.type, t.shape);
+    const type = normType(t.type);
     const shape = TYPE_TO_SHAPE[type];
     const d = clamp(dia, 0.1, 25, 3.175);
     const entry = {
@@ -92,14 +68,14 @@ export function normalizeTools(raw) {
 }
 
 export const slotTool = (db, n) => {
-  const id = db && db.rack ? db.rack[n] : '';
-  return id && db.library ? db.library.find(t => t.id === id) || null : null;
+  const id = db.rack[n];
+  return id ? db.library.find(t => t.id === id) || null : null;
 };
 
 export const toolLabel = t => (t ? `${t.name} (${t.dia}mm)` : '');
 
 export function nextToolId(db) {
-  const used = new Set((db && db.library ? db.library : []).map(t => t.id));
+  const used = new Set(db.library.map(t => t.id));
   for (let i = 1; i < 1000; i++) if (!used.has('t' + i)) return 't' + i;
   return 't' + Date.now();
 }
@@ -135,16 +111,16 @@ export function toolProfile(spec, dia, loc, segs = 10) {
     }
     if (loc > hb) cut.push([r, loc]);
   } else if (shape === 'cone') {
-    const tipR = Math.min(r, ((spec && spec.tip) || 0) * 0.5);
-    const tanH = Math.max(1e-3, Math.tan((((spec && spec.angle) || 90) * 0.5) * Math.PI / 180));
+    const tipR = Math.min(r, (spec.tip || 0) * 0.5);
+    const tanH = Math.max(1e-3, Math.tan(((spec.angle || 90) * 0.5) * Math.PI / 180));
     const ch = (r - tipR) / tanH;
     if (tipR > 0) cut.push([tipR, 0]);
     if (ch >= loc) cut.push([tipR + loc * tanH, loc]);
     else cut.push([r, ch], [r, loc]);
   } else if (shape === 'thread') {
-    const neckR = Math.min(r, ((spec && spec.neck) || dia * 0.7) * 0.5);
-    const th = (r - neckR) * Math.tan((((spec && spec.angle) || 60) * 0.5) * Math.PI / 180);
-    const tip = (spec && spec.tip) || 0;
+    const neckR = Math.min(r, (spec.neck || dia * 0.7) * 0.5);
+    const th = (r - neckR) * Math.tan(((spec.angle || 60) * 0.5) * Math.PI / 180);
+    const tip = spec.tip || 0;
     cut.push([neckR, 0], [r, th], [r, th + tip], [neckR, 2 * th + tip]);
     if (loc > 2 * th + tip) cut.push([neckR, loc]);
   } else {

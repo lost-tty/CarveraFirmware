@@ -6,14 +6,14 @@
 // move them.
 import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { AL_DEFAULT, S, update, useStore } from '../store.js';
+import { S, update, useStore } from '../store.js';
 import { send } from '../api.js';
-import { parseStatus, nums } from '../parse.js';
+import { machineState } from '../parse.js';
 import { runOf, active } from '../run.js';
 import { MOUNTS, setup, setSetup, rack, anchorCorner, saveTools, heldTool } from '../setup.js';
 import { chuck, MOUNT_LABELS, ATC_SLOTS, ANCHOR_TALL_MM } from '../scene/model.js';
 import { rotXY } from '../scene/math.js';
-import { TOOL_TYPES, toolShape, toolLabel, toolProfile, nextToolId, normalizeTools } from '../tools.js';
+import { TOOL_TYPES, toolShape, toolLabel, toolProfile, nextToolId, normalizeTools, slotTool } from '../tools.js';
 import { programLines } from '../programs.js';
 import { toolpath } from '../toolpath.js';
 import { ask, Modal } from './dialog.js';
@@ -21,28 +21,22 @@ import { openConfig } from './config.js';
 import { NumInput } from './num.js';
 import { LevelGrid, refreshLevel } from './levelgrid.js';
 
-function Num({ value, onChange, step = 0.1, disabled }) {
-  return h(NumInput, { step, value, disabled, onChange });
-}
-
 function wcsOriginMm(s) {
-  const st = parseStatus(s.status || '');
-  const mRaw = nums(st.fields.MPos), wRaw = nums(st.fields.WPos);
-  if (mRaw.length < 3 || wRaw.length < 3) return null;
-  const sc = /\bG20\b/.test(s.modal || '') ? 25.4 : 1;
+  const { m, w, known, uScale, wcsRot } = machineState(s);
+  if (!known) return null;
   const L = heldTool().len;
-  const [rx, ry] = rotXY(wRaw[0], wRaw[1], parseFloat(st.fields.R) || 0);
+  const [rx, ry] = rotXY(w[0], w[1], wcsRot);
   return [
-    (mRaw[0] - rx) * sc,
-    (mRaw[1] - ry) * sc,
-    (mRaw[2] - wRaw[2]) * sc - L,
+    (m[0] - rx) * uScale,
+    (m[1] - ry) * uScale,
+    (m[2] - w[2]) * uScale - L,
   ];
 }
 
 function Block({ hold, s }) {
   const b = hold.block;
   const corner = anchorCorner(hold, rack());
-  const offline = s.link !== 'up';
+  const { offline, fmtU, wcsRot } = machineState(s);
   const set = patch => setSetup({ block: { ...b, ...patch } });
   const xMin = Math.min(b.x0, b.x1), yMin = Math.min(b.y0, b.y1), zMin = Math.min(b.z0, b.z1);
   const w = Math.max(0.1, Math.abs(b.x1 - b.x0));
@@ -66,12 +60,9 @@ function Block({ hold, s }) {
   };
   const zeroAnchorXY = () => {
     if (!corner) return;
-    const inch = /\bG20\b/.test(s.modal || '');
-    const sc = inch ? 25.4 : 1, dp = inch ? 4 : 3;
-    const rot = parseFloat(parseStatus(s.status || '').fields.R) || 0;
-    const cmd = `G10 L2 P0 X${((corner[0] - xMin) / sc).toFixed(dp)} Y${((corner[1] - yMin) / sc).toFixed(dp)}` +
-      (Math.abs(rot) > 0.001 ? ' R0' : '');
-    ask(`Zero WCS XY at ${hold.mount}${Math.abs(rot) > 0.001 ? ' (resets R0)' : ''}?\n${cmd}`,
+    const rot = Math.abs(wcsRot) > 0.001;
+    const cmd = `G10 L2 P0 X${fmtU(corner[0] - xMin)} Y${fmtU(corner[1] - yMin)}` + (rot ? ' R0' : '');
+    ask(`Zero WCS XY at ${hold.mount}${rot ? ' (resets R0)' : ''}?\n${cmd}`,
         () => send(cmd), 'Zero XY');
   };
   return h('section', null,
@@ -99,11 +90,11 @@ function Block({ hold, s }) {
           }, lab))))),
     h('div', { class: 'grid' },
       h('span', null, 'Size X, Y, Z'),
-      h(Num, { value: +w.toFixed(2), onChange: nw => setSize(Math.max(1, nw), d, hgt) }),
-      h(Num, { value: +d.toFixed(2), onChange: nd => setSize(w, Math.max(1, nd), hgt) }),
-      h(Num, { value: +hgt.toFixed(2), onChange: nh => setSize(w, d, Math.max(0.5, nh)) }),
+      h(NumInput, { step: 0.1, value: +w.toFixed(2), onChange: nw => setSize(Math.max(1, nw), d, hgt) }),
+      h(NumInput, { step: 0.1, value: +d.toFixed(2), onChange: nd => setSize(w, Math.max(1, nd), hgt) }),
+      h(NumInput, { step: 0.1, value: +hgt.toFixed(2), onChange: nh => setSize(w, d, Math.max(0.5, nh)) }),
       h('span', null, 'Scrap board'),
-      h(Num, { value: hold.scrap || 0, onChange: v => setSetup({ scrap: Math.max(0, v) }) }),
+      h(NumInput, { step: 0.1, value: hold.scrap || 0, onChange: v => setSetup({ scrap: Math.max(0, v) }) }),
       h('span', { class: 'dim' }, 'mm'),
       h('span', { class: 'dim' }, 'below stock')));
 }
@@ -114,7 +105,7 @@ function Round({ hold, s }) {
   const r = hold.round;
   const jawMode = r.jawMode || 0;
   const wcs = wcsOriginMm(s);
-  const offline = s.link !== 'up';
+  const { offline, fmtU } = machineState(s);
   const set = patch => setSetup({ round: { ...r, ...patch } });
   const fromJob = () => {
     const tp = toolpath(programLines(s.job.path));
@@ -125,11 +116,9 @@ function Round({ hold, s }) {
   const zeroAtChuck = () => {
     const c = chuck(rack(), hold);
     if (!c) return;
-    const inch = /\bG20\b/.test(s.modal || '');
-    const sc = inch ? 25.4 : 1, dp = inch ? 4 : 3;
     const L = heldTool().len;
     const x0 = Math.min(r.x0, r.x1);
-    const cmd = `G10 L2 P0 X${((c.x - x0) / sc).toFixed(dp)} Y${(c.y / sc).toFixed(dp)} Z${((c.z + L) / sc).toFixed(dp)}`;
+    const cmd = `G10 L2 P0 X${fmtU(c.x - x0)} Y${fmtU(c.y)} Z${fmtU(c.z + L)}`;
     ask(`Zero WCS at 4th-axis chuck?\n${cmd}`, () => send(cmd), 'Zero WCS');
   };
   const snapToWcs = () => {
@@ -148,22 +137,22 @@ function Round({ hold, s }) {
                      onChange: () => set({ jawMode: m }) }), lab))),
     h('div', { class: 'grid' },
       h('span', null, 'X min, max'),
-      h(Num, { value: r.x0, onChange: x0 => set({ x0 }) }),
-      h(Num, { value: r.x1, onChange: x1 => set({ x1 }) }),
+      h(NumInput, { step: 0.1, value: r.x0, onChange: x0 => set({ x0 }) }),
+      h(NumInput, { step: 0.1, value: r.x1, onChange: x1 => set({ x1 }) }),
       h('span', { class: 'dim' }, `${r.len.toFixed(1)} mm`),
       h('span', null, 'Diameter'),
-      h(Num, { value: r.dia, onChange: dia => set({ dia: Math.max(1, dia) }) }),
+      h(NumInput, { step: 0.1, value: r.dia, onChange: dia => set({ dia: Math.max(1, dia) }) }),
       h('button', { disabled: !wcs, title: 'Match rotary axis Z to WCS', onClick: snapToWcs }, 'Snap Z'),
       h('span')));
 }
 
 function AutoLevel({ s, hold }) {
-  const al = s.ui.al || AL_DEFAULT;
-  const st = parseStatus(s.status || '');
+  const al = s.ui.al;
+  const { st, known, inch, offline, alarm, held, paused } = machineState(s);
   const alVal = st.fields.O || '';
   const alOn = !!alVal;
   const setAl = (fn, preview) => update(st => {
-    const cur = st.ui.al || AL_DEFAULT;
+    const cur = st.ui.al;
     st.ui.al = typeof fn === 'function' ? fn(cur) : { ...cur, ...fn };
     if (preview !== undefined && !alOn) st.alPreview = preview;
   }, 'ui');
@@ -171,7 +160,7 @@ function AutoLevel({ s, hold }) {
     const b = hold.block;
     const x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1);
     const y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
-    const m = Math.max(0, Number.isFinite(margin) ? margin : 5);
+    const m = Math.max(0, margin);
     const w = Math.max(1, x1 - x0 - 2 * m), d = Math.max(1, y1 - y0 - 2 * m);
     const x = x0 + (x1 - x0 - w) / 2, y = y0 + (y1 - y0 - d) / 2;
     setAl(v => ({
@@ -181,12 +170,9 @@ function AutoLevel({ s, hold }) {
   };
   const grid = s.level;
   const alPaused = !!grid && !alOn;
-  const known = nums(st.fields.MPos).length >= 3 && nums(st.fields.WPos).length >= 3;
-  const offline = s.link !== 'up';
   useEffect(() => { if (S.link === 'up') refreshLevel(); }, []);
-  const busy = offline || active(runOf(s.job)) || !!st.fields.H ||
-               /^(Alarm|Hold|Pause|Run|Home|Jog)/.test(st.state);
-  const inch = /\bG20\b/.test(s.modal || '');
+  const busy = offline || active(runOf(s.job)) || alarm || held || paused ||
+               /^(Run|Home|Jog)/.test(st.state);
   const clearGrid = () => {
     update(st => { st.level = null; }, 'level');
     send('M370');
@@ -259,27 +245,23 @@ function AutoLevel({ s, hold }) {
       }, 'Level')));
 }
 
+const ICON_PATH = {
+  ball_nose: 'M2.5 1h5v8.5a2.5 2.5 0 0 1-5 0z',
+  drill: 'M3 1h4v9.2L5 13 3 10.2z',
+  chamfer: 'M2 1h6v6.5L5 12.5 2 7.5z',
+  engraving: 'M2.2 1h5.6v5L5 13 2.2 6z',
+  thread_mill: 'M3.5 1h3v7.2L8.5 10.2 6.5 12.2h-3L1.5 10.2 3.5 8.2z',
+  corn_bit: 'M2.5 1h5v4.5l-.8.9.8.9-.8.9.8.9-.8.9.8.9v1.6h-5v-1.6l.8-.9-.8-.9.8-.9-.8-.9.8-.9-.8-.9z',
+};
+const DEF_ICON = 'M2.5 1h5v11.5h-5z';
+
 // Tiny 10x14 cutter silhouette for tool table rows & rack pockets.
 function ToolIcon({ type }) {
-  const s = toolShape({ type });
-  const d = s === 'ball'
-    ? 'M2.5 1h5v8.5a2.5 2.5 0 0 1-5 0z'
-    : type === 'drill'
-      ? 'M3 1h4v9.2L5 13 3 10.2z'
-      : type === 'chamfer'
-        ? 'M2 1h6v6.5L5 12.5 2 7.5z'
-        : s === 'cone'
-          ? 'M2.2 1h5.6v5L5 13 2.2 6z'
-          : s === 'thread'
-            ? 'M3.5 1h3v7.2L8.5 10.2 6.5 12.2h-3L1.5 10.2 3.5 8.2z'
-            : type === 'corn_bit'
-              ? 'M2.5 1h5v4.5l-.8.9.8.9-.8.9.8.9-.8.9.8.9v1.6h-5v-1.6l.8-.9-.8-.9.8-.9-.8-.9.8-.9-.8-.9z'
-              : 'M2.5 1h5v11.5h-5z';
   return h('svg', { class: 't-ico', viewBox: '0 0 10 14', width: 10, height: 14 },
-    h('path', { d, fill: 'currentColor' }));
+    h('path', { d: ICON_PATH[type] || DEF_ICON, fill: 'currentColor' }));
 }
 
-const fmtMm = v => (Number.isFinite(v) ? String(+v.toFixed(3)) : '—');
+const fmtMm = v => String(+v.toFixed(3));
 
 // Precision CAD technical drawing of the selected tool in fixed pixel viewBox (never clips).
 function ToolDrawing({ t }) {
@@ -332,30 +314,25 @@ function ToolDrawing({ t }) {
   const oalX = Math.min(W - 35, Math.round(cx + bodyHalf + 13));
   const locMidY = Math.max(topY + 10, Math.min(botY - 6, (yLoc + yTip) * 0.5));
   const tick = (x, y, dir) => `M${x - 2.5},${y + dir * 3.5} L${x},${y} L${x + 2.5},${y + dir * 3.5}`;
+  const dimLine = (x, y0, y1, ext0, ext1, side, stroke, textFill, text, midY = (y0 + y1) * 0.5) => [
+    h('g', { stroke, 'stroke-width': 0.9, fill: 'none' },
+      h('line', { x1: ext0.toFixed(1), y1: y0.toFixed(1), x2: x + side * 3, y2: y0.toFixed(1), 'stroke-opacity': 0.55 }),
+      h('line', { x1: ext1.toFixed(1), y1: y1.toFixed(1), x2: x + side * 3, y2: y1.toFixed(1), 'stroke-opacity': 0.55 }),
+      h('line', { x1: x, y1: y0.toFixed(1), x2: x, y2: y1.toFixed(1) }),
+      (y1 - y0) > 10 && h('path', { d: tick(x, y0, 1) }),
+      (y1 - y0) > 10 && h('path', { d: tick(x, y1, -1) })),
+    h('text', { x: x + side * 5, y: (midY + 3.5).toFixed(1), 'text-anchor': side < 0 ? 'end' : 'start',
+                fill: textFill, 'font-size': 10, 'font-family': 'var(--mono)' }, text),
+  ];
 
   return h('figure', null,
     h('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'xMidYMid meet' },
-      h('defs', null,
-        h('linearGradient', { id: 'td-shk', x1: '0', x2: '1', y1: '0', y2: '0' },
-          h('stop', { offset: '0%', 'stop-color': '#3a414f' }),
-          h('stop', { offset: '35%', 'stop-color': '#5c6678' }),
-          h('stop', { offset: '65%', 'stop-color': '#495262' }),
-          h('stop', { offset: '100%', 'stop-color': '#323845' })),
-        h('linearGradient', { id: 'td-cut', x1: '0', x2: '1', y1: '0', y2: '0' },
-          h('stop', { offset: '0%', 'stop-color': '#8d99ad' }),
-          h('stop', { offset: '36%', 'stop-color': '#dde5f2' }),
-          h('stop', { offset: '68%', 'stop-color': '#b6c1d3' }),
-          h('stop', { offset: '100%', 'stop-color': '#7c879a' })),
-        h('linearGradient', { id: 'td-col', x1: '0', x2: '1', y1: '0', y2: '0' },
-          h('stop', { offset: '0%', 'stop-color': '#b88322', 'stop-opacity': '.38' }),
-          h('stop', { offset: '38%', 'stop-color': '#f5c762', 'stop-opacity': '.48' }),
-          h('stop', { offset: '100%', 'stop-color': '#a87419', 'stop-opacity': '.34' }))),
       // Centerline
       h('line', { x1: cx, y1: 6, x2: cx, y2: H - 6, stroke: '#2c3340', 'stroke-width': 1,
                   'stroke-dasharray': '6 3 1.5 3' }),
       // Shank & cutting body
-      h('polygon', { points: shankPoly, fill: 'url(#td-shk)', stroke: '#7b869a', 'stroke-width': 0.9, 'stroke-linejoin': 'round' }),
-      h('polygon', { points: poly(cut, cutSx), fill: 'url(#td-cut)', stroke: '#e6edf7', 'stroke-width': 0.9, 'stroke-linejoin': 'round' }),
+      h('polygon', { points: shankPoly, fill: '#3a4454', stroke: '#7b869a', 'stroke-width': 0.9, 'stroke-linejoin': 'round' }),
+      h('polygon', { points: poly(cut, cutSx), fill: '#8aa0b8', stroke: '#e6edf7', 'stroke-width': 0.9, 'stroke-linejoin': 'round' }),
       // Subtle flute cut line on cutting zone
       rPx >= 4 && (yTip - yLoc) >= 16 && h('line', {
         x1: (cx - rPx * 0.42).toFixed(1), y1: (yLoc + 4).toFixed(1),
@@ -367,7 +344,7 @@ function ToolDrawing({ t }) {
         h('rect', {
           x: (cx - collarW).toFixed(1), y: collarY.toFixed(1),
           width: (collarW * 2).toFixed(1), height: collarHPx.toFixed(1),
-          rx: 2, fill: 'url(#td-col)', stroke: '#f2bd4d', 'stroke-width': 1.1,
+          rx: 2, fill: '#c89b3c', 'fill-opacity': 0.42, stroke: '#f2bd4d', 'stroke-width': 1.1,
         }),
         h('line', {
           x1: (cx - collarW + 1).toFixed(1), y1: (collarY + collarHPx * 0.5).toFixed(1),
@@ -380,24 +357,9 @@ function ToolDrawing({ t }) {
           x2: oalX - 4, y2: (collarY + collarHPx).toFixed(1),
           stroke: 'rgba(242, 189, 77, .4)', 'stroke-width': 0.8, 'stroke-dasharray': '2 2',
         })),
-      // LOC dimension (left, precision blue)
-      h('g', { stroke: '#5c94e6', 'stroke-width': 0.9, fill: 'none' },
-        h('line', { x1: (cx - rPx - 2).toFixed(1), y1: yLoc.toFixed(1), x2: locX - 3, y2: yLoc.toFixed(1), 'stroke-opacity': 0.55 }),
-        h('line', { x1: (cx - rPx - 2).toFixed(1), y1: yTip.toFixed(1), x2: locX - 3, y2: yTip.toFixed(1), 'stroke-opacity': 0.55 }),
-        h('line', { x1: locX, y1: yLoc.toFixed(1), x2: locX, y2: yTip.toFixed(1) }),
-        (yTip - yLoc) > 10 && h('path', { d: tick(locX, yLoc, 1) }),
-        (yTip - yLoc) > 10 && h('path', { d: tick(locX, yTip, -1) })),
-      h('text', { x: locX - 5, y: (locMidY + 3.5).toFixed(1), 'text-anchor': 'end',
-                  fill: '#7eb0f5', 'font-size': 10, 'font-family': 'var(--mono)' }, fmtMm(loc)),
-      // OAL dimension (right, technical slate)
-      h('g', { stroke: '#6c7687', 'stroke-width': 0.9, fill: 'none' },
-        h('line', { x1: (cx + srPx + 2).toFixed(1), y1: yTop, x2: oalX + 3, y2: yTop, 'stroke-opacity': 0.55 }),
-        h('line', { x1: (cx + rPx + 2).toFixed(1), y1: yTip, x2: oalX + 3, y2: yTip, 'stroke-opacity': 0.55 }),
-        h('line', { x1: oalX, y1: yTop, x2: oalX, y2: yTip }),
-        h('path', { d: tick(oalX, yTop, 1) }),
-        h('path', { d: tick(oalX, yTip, -1) })),
-      h('text', { x: oalX + 5, y: ((yTop + yTip) * 0.5 + 3.5).toFixed(1), 'text-anchor': 'start',
-                  fill: '#9aa4b5', 'font-size': 10, 'font-family': 'var(--mono)' }, fmtMm(oal))),
+      // LOC dimension (left) & OAL dimension (right)
+      dimLine(locX, yLoc, yTip, cx - rPx - 2, cx - rPx - 2, -1, '#5c94e6', '#7eb0f5', fmtMm(loc), locMidY),
+      dimLine(oalX, yTop, yTip, cx + srPx + 2, cx + rPx + 2, 1, '#6c7687', '#9aa4b5', fmtMm(oal))),
     h('figcaption', null,
       h('span', null, `Ø${fmtMm(dia)}${shape === 'cone' && t.angle ? ` · ${t.angle}°` : ''}`),
       stick > 0 && h('span', { class: 'orange', title: 'Stickout below collar' },
@@ -457,7 +419,7 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
   };
   const del = id => {
     const nextRack = { ...db.rack };
-    for (let n = 1; n <= 6; n++) if (nextRack[n] === id) nextRack[n] = '';
+    for (const n of ATC_SLOTS) if (nextRack[n] === id) nextRack[n] = '';
     const nextLib = db.library.filter(t => t.id !== id);
     saveTools({ library: nextLib, rack: nextRack });
     if (selId === id) setSelId(nextLib[0] ? nextLib[0].id : '');
@@ -512,8 +474,7 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
       // Physical 6-pocket Carvera ATC rack strip
       h('nav', null,
         ATC_SLOTS.map(n => {
-          const id = db.rack[n];
-          const t = id ? db.library.find(x => x.id === id) : null;
+          const t = slotTool(db, n);
           const active = targetSlot === n || (!targetSlot && t && sel && sel.id === t.id);
           return h('button', {
             key: n,
@@ -587,7 +548,7 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
           h('nav', null,
             h('h5', null, 'ATC Pocket'),
             h('div', null,
-              [0, 1, 2, 3, 4, 5, 6].map(n => h('button', {
+              [0, ...ATC_SLOTS].map(n => h('button', {
                 key: n,
                 class: selSlot === n ? 'on' : '',
                 title: n ? `Mount in pocket T${n}` : 'Unmount from rack',
@@ -601,22 +562,21 @@ function ToolLibraryModal({ db, pickSlot = 0, onClose }) {
                 specRow('Type', h('select', { value: sel.type,
                   onChange: e => upd({ type: e.target.value }) },
                   TOOL_TYPES.map(([v, lab]) => h('option', { key: v, value: v }, lab)))),
-                specRow('Ø Cut', h(Num, { value: sel.dia, step: 0.1,
-                  onChange: dia => upd({ dia: Math.max(0.1, dia) }) }), 'mm'),
-                specRow('Ø Shank', h(Num, { value: sel.shank || 3.175, step: 0.1,
-                  onChange: shank => upd({ shank: Math.max(1, shank) }) }), 'mm'),
-                specRow('LOC', h(Num, { value: sel.loc || 12, step: 0.5,
-                  onChange: loc => upd({ loc: Math.max(0.5, loc) }) }), 'mm'),
-                specRow('Flutes', h(Num, { value: sel.flutes || 0, step: 1,
-                  onChange: v => upd({ flutes: v > 0 ? Math.round(v) : undefined }) }), ''),
-                specRow('OAL', h(Num, { value: sel.oal || 0, step: 1,
-                  onChange: v => upd({ oal: v > 0 ? v : undefined }) }), 'mm'),
-                isCone && specRow('Angle', h(Num, { value: sel.angle || (isThread ? 60 : 90), step: 1,
-                  onChange: angle => upd({ angle: Math.max(5, Math.min(175, angle)) }) }), '°'),
-                isCone && specRow('Tip flat', h(Num, { value: sel.tip || 0, step: 0.05,
-                  onChange: tip => upd({ tip: Math.max(0, tip) }) }), 'mm'),
-                isThread && specRow('Ø Neck', h(Num, { value: sel.neck || +(sel.dia * 0.7).toFixed(2), step: 0.1,
-                  onChange: neck => upd({ neck: Math.max(0.2, neck) }) }), 'mm')))),
+                [
+                  ['Ø Cut', 'dia', 0.1, 'mm', sel.dia, v => Math.max(0.1, v)],
+                  ['Ø Shank', 'shank', 0.1, 'mm', sel.shank || 3.175, v => Math.max(1, v)],
+                  ['LOC', 'loc', 0.5, 'mm', sel.loc || 12, v => Math.max(0.5, v)],
+                  ['Flutes', 'flutes', 1, '', sel.flutes || 0, v => (v > 0 ? Math.round(v) : undefined)],
+                  ['OAL', 'oal', 1, 'mm', sel.oal || 0, v => (v > 0 ? v : undefined)],
+                  ...(isCone ? [
+                    ['Angle', 'angle', 1, '°', sel.angle || (isThread ? 60 : 90), v => Math.max(5, Math.min(175, v))],
+                    ['Tip flat', 'tip', 0.05, 'mm', sel.tip || 0, v => Math.max(0, v)],
+                  ] : []),
+                  ...(isThread ? [
+                    ['Ø Neck', 'neck', 0.1, 'mm', sel.neck || +(sel.dia * 0.7).toFixed(2), v => Math.max(0.2, v)],
+                  ] : []),
+                ].map(([lab, key, step, unit, val, norm]) =>
+                  specRow(lab, h(NumInput, { value: val, step, onChange: v => upd({ [key]: norm(v) }) }), unit))))),
           h('footer', null,
             h('h5', null, 'In stock'),
             h('div', null,
@@ -649,8 +609,7 @@ function ToolRack({ db }) {
         `Library (${db.library.length})`)),
     h('ol', { class: 'rack' },
       ATC_SLOTS.map(n => {
-        const id = db.rack[n];
-        const t = id ? db.library.find(x => x.id === id) : null;
+        const t = slotTool(db, n);
         return h('li', {
           key: n,
           class: t ? '' : 'empty',

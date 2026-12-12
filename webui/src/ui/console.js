@@ -130,7 +130,7 @@ export function Console() {
     }
   };
 
-  const prompt = promptWords(s.modal || '');
+  const prompt = promptWords(s.modal);
   const last = s.log.length ? s.log[s.log.length - 1] : '';
 
   return h('div', { class: 'mdi' },

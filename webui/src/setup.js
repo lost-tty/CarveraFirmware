@@ -8,7 +8,7 @@ import { getConfig, setConfig, fetchFile, putFile } from './api.js';
 import { parseStatus, nums } from './parse.js';
 import { hasRack, bedZ, probeLength, CONFIG_KEYS, MOUNTS, anchorCorner, defaultOrigin } from './scene/model.js';
 export { hasRack, probeLength, MOUNTS, anchorCorner };
-import { TOOLS_PATH, normalizeTools, slotTool, toolShape } from './tools.js';
+import { TOOLS_PATH, normalizeTools, slotTool } from './tools.js';
 
 const DEF_BLOCK = { x0: 0, x1: 100, y0: 0, y1: 80, z0: -12, z1: 0 };
 const DEF_ROUND = { dia: 24, x0: 0, x1: 90, len: 90, jawMode: 0 };
@@ -42,7 +42,7 @@ export function setup() {
   const s = { ...DEFAULTS, ...S.setup };
   s.block = blockWcs(s.block);
   s.round = roundWcs(s.round);
-  if (!Number.isFinite(s.bedZ) && Number.isFinite(S.rack && S.rack.bed_z)) {
+  if (!Number.isFinite(s.bedZ) && Number.isFinite(S.rack.bed_z)) {
     s.bedZ = S.rack.bed_z;
   }
   return s;
@@ -53,7 +53,7 @@ export function setSetup(patch) {
 }
 
 // the rack, the anchors and the chuck where the machine's config puts them
-export const rack = () => S.rack || {};
+export const rack = () => S.rack;
 
 const reportErr = (what, e) => {
   const msg = `${what}: ${e.message}`;
@@ -65,7 +65,7 @@ export function saveBedZ(z) {
   const v = +z.toFixed(2);
   update(s => {
     s.rack = { ...s.rack, bed_z: v };
-    if (s.setup && 'bedZ' in s.setup) {
+    if ('bedZ' in s.setup) {
       const next = { ...s.setup };
       delete next.bedZ;
       s.setup = next;
@@ -114,7 +114,7 @@ export function saveTools(db) {
 // When WCS offset is known, stock is locked to active G54 (Heidenhain BLK FORM style);
 // offline, it rests at the anchor (or default bed corner) flush on the bed.
 export function blockPlaced(h, r, offset = null, known = false) {
-  const b = blockWcs(h.block);
+  const b = h.block;
   const x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1);
   const y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
   const z0 = Math.min(b.z0, b.z1), z1 = Math.max(b.z0, b.z1);
@@ -130,7 +130,7 @@ export function blockPlaced(h, r, offset = null, known = false) {
 
 // Active tool from status T:n,tlo; length derived from probe length + firmware TLO.
 export function heldTool() {
-  const t = parseStatus(S.status || '').fields.T;
+  const t = parseStatus(S.status).fields.T;
   if (!t) return { n: -1, len: 0, dia: 0, tlo: 0 };
   const parts = t.split(',');
   const n = parseInt(parts[0], 10);
@@ -142,9 +142,8 @@ export function heldTool() {
   const spec = slotTool(S.tools, n);
   const fallback = spec && spec.oal > 12 ? spec.oal - 12 : base;
   return { n, len: isFinite(tlo) ? Math.max(5, base + tlo) : fallback,
-           dia: spec ? spec.dia : 3.175, shape: spec ? toolShape(spec) : 'flat',
-           name: spec ? spec.name : '', tlo: tloVal };
+           dia: spec ? spec.dia : 3.175, tlo: tloVal };
 }
 
 // The A axis's angle, as the status says it.
-export const angleA = () => nums(parseStatus(S.status || '').fields.MPos)[3] || 0;
+export const angleA = () => nums(parseStatus(S.status).fields.MPos)[3] || 0;

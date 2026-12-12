@@ -20,6 +20,10 @@ function up() {
   ups.forEach(fn => fn());
 }
 
+function down() {
+  update(s => { s.link = 'down'; s.err = ''; s.msg = ''; });
+}
+
 function heads(text) {
   const job = parseJob(text);
   const loadedWanted = S.wantJob && job.known && job.path === S.wantJob && job.phase === 'loaded';
@@ -56,7 +60,7 @@ function dispatchEvent(type, d) {
     const now = Date.now();
     const pushTemp = Number.isFinite(temp) && (S.tempHist.length === 0 || now - lastTempAt >= 15000);
     if (pushTemp) lastTempAt = now;
-    const prevState = parseStatus(S.status || '').state;
+    const prevState = parseStatus(S.status).state;
     const wasAlarm = /^Alarm/.test(prevState);
     const isAlarm = /^Alarm/.test(parsed.state);
     const isPaused = /^Pause/.test(parsed.state);
@@ -116,7 +120,7 @@ export function connect() {
     };
     sock.onclose = () => {
       if (ws === sock) ws = null;
-      update(s => { s.link = 'down'; s.err = ''; s.msg = ''; });
+      down();
       if (!retry) retry = setTimeout(() => { retry = 0; open(); }, 1000);
     };
     sock.onerror = () => sock.close();
@@ -125,15 +129,20 @@ export function connect() {
   // the machine pushes at least once a second while watched
   setInterval(() => {
     if (S.link === 'up' && Date.now() - heard > STALE_MS) {
-      update(s => { s.link = 'down'; s.err = ''; s.msg = ''; });
+      down();
       if (ws && ws.readyState === WebSocket.OPEN) ws.close();
     }
   }, 1000);
 }
 
+export async function req(url, opts, want = 200) {
+  const r = await fetch(url, opts);
+  if (want ? r.status === want : r.ok) return r;
+  throw new Error(r.status === 409 ? 'In use' : `${r.status}`);
+}
+
 export function askKeepout() {
-  return fetch('/cmd/get?keepout')
-    .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+  return req('/cmd/get?keepout').then(r => r.text())
     .then(t => {
       let enabled = true, reach = 0;
       const zones = [];
@@ -160,8 +169,7 @@ export function askKeepout() {
 }
 
 export function askTemp() {
-  return fetch('/cmd/get?temp%20history')
-    .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+  return req('/cmd/get?temp%20history').then(r => r.text())
     .then(t => {
       const [, w, m, list] = t.trim().split(/\s+/);
       const warn = +w, max = +m;
@@ -176,11 +184,12 @@ export function askTemp() {
     .catch(e => log('Temp history failed: ' + e.message));
 }
 
-function post(path, body) {
-  return fetch(path, { method: 'POST', body }).then(r => {
-    if (!r.ok) throw new Error(r.status);
-    return r;
-  });
+function tx(payload, fallbackMsg) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(payload);
+    return Promise.resolve();
+  }
+  return req('/cmd', { method: 'POST', body: payload }, 0).catch(() => log(fallbackMsg));
 }
 
 // A console line, as typed: its output comes back on the stream. `shown` is what the log
@@ -191,40 +200,21 @@ export function send(line, quiet, shown = line) {
     log('> ' + shown);
   }
   if (/^\s*G2[23]\b/i.test(line)) setTimeout(askKeepout, 250);
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(line);
-    return Promise.resolve();
-  }
-  return post('/cmd', line).catch(() => log('Disconnected: ' + line));
+  return tx(line, 'Disconnected: ' + line);
 }
 
 // The realtime characters act at once: ? ! ~ and ^X
 export function realtime(ch, words) {
   log(words);
-  if (/^\s*G2[23]\b/i.test(line)) setTimeout(askKeepout, 250);
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(ch);
-    return Promise.resolve();
-  }
-  return post('/cmd', ch).catch(() => log('Disconnected'));
+  return tx(ch, 'Disconnected');
 }
 
 // The machine's files under /fs by their own paths ("/sd/gcodes/part.nc", "/macros/"): a
 // file's text, a folder's entries, one written, one removed. 409: the file is being played.
 const fs = path => '/fs' + path.split('/').map(encodeURIComponent).join('/');
 
-async function asked(r, want) {
-  if (r.status === want) return r;
-  throw new Error(r.status === 409 ? 'In use' : `${r.status}`);
-}
-
-export async function fetchFile(path, signal) {
-  return (await asked(await fetch(fs(path), signal ? { signal } : undefined), 200)).text();
-}
-
-export async function listDir(dir) {
-  return (await asked(await fetch(fs(dir === '/' ? '/' : dir + '/')), 200)).text();
-}
+export const fetchFile = (path, signal) => req(fs(path), signal ? { signal } : undefined).then(r => r.text());
+export const listDir = dir => req(fs(dir === '/' ? '/' : dir + '/')).then(r => r.text());
 
 // A file written, its progress told as a share of its bytes; XMLHttpRequest, since fetch
 // says nothing while a body goes out.
@@ -243,21 +233,10 @@ export function putFile(path, body, progress) {
 // A setting of the machine's config by its key: its value; 404 when there is no such key.
 const cfg = key => '/config/' + encodeURIComponent(key);
 
-export async function listConfig() {
-  return (await asked(await fetch('/config'), 200)).text();
-}
-
-export async function getConfig(key) {
-  return (await asked(await fetch(cfg(key)), 200)).text().then(t => t.trim());
-}
-
-export async function setConfig(key, value) {
-  await asked(await fetch(cfg(key), { method: 'PUT', body: String(value) }), 200);
-}
-
-export async function resetConfig(key) {
-  await asked(await fetch(cfg(key), { method: 'DELETE' }), 200);
-}
+export const listConfig = () => req('/config').then(r => r.text());
+export const getConfig = key => req(cfg(key)).then(r => r.text()).then(t => t.trim());
+export const setConfig = (key, value) => req(cfg(key), { method: 'PUT', body: String(value) }).then(() => {});
+export const resetConfig = key => req(cfg(key), { method: 'DELETE' }).then(() => {});
 
 // A file's address for the browser to save it.
 export const fileUrl = path => fs(path);
@@ -267,14 +246,6 @@ export const fileUrl = path => fs(path);
 export const shellArg = s => s.replace(/ /g, '\x01').replace(/\?/g, '\x02')
   .replace(/\*/g, '\x03').replace(/!/g, '\x04').replace(/~/g, '\x05');
 
-export async function deleteFile(path) {
-  await asked(await fetch(fs(path), { method: 'DELETE' }), 200);
-}
-
-export async function makeDir(path) {
-  await asked(await fetch(fs(path + '/'), { method: 'PUT' }), 201);
-}
-
-export async function moveFile(from, to) {
-  await asked(await fetch(fs(from), { method: 'POST', body: to }), 200);
-}
+export const deleteFile = path => req(fs(path), { method: 'DELETE' }).then(() => {});
+export const makeDir = path => req(fs(path + '/'), { method: 'PUT' }, 201).then(() => {});
+export const moveFile = (from, to) => req(fs(from), { method: 'POST', body: to }).then(() => {});

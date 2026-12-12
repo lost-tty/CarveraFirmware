@@ -7,7 +7,7 @@ export const RUN = { NONE: 'none', READY: 'ready', RUNNING: 'running', HELD: 'he
 export function runOf(j) {
   // a macro alone, without a job running, holds and pauses as one
   const jobRunning = j.known && j.phase !== 'idle';
-  const stack = j.stack || [];
+  const stack = j.stack;
   const phase = stack.length && !jobRunning ? stack[stack.length - 1].phase
               : j.known ? j.phase : '';
   if (phase === 'run') return RUN.RUNNING;
