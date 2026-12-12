@@ -71,7 +71,9 @@ function dispatchEvent(type, d) {
       if (!isPaused && !isJog && s.msg) s.msg = '';
     }, 'status');
   } else if (type === 'modal') {
+    const changed = !!S.modal && S.modal !== d;
     update(s => { s.modal = d; }, 'modal');
+    if (changed) askKeepout();
   } else if (type === 'atc') {
     const m = d.match(/\bclamp\s+(clamped|loosed|unhomed)\b/);
     if (m) update(s => { s.clamp = m[1]; });
@@ -129,6 +131,34 @@ export function connect() {
   }, 1000);
 }
 
+export function askKeepout() {
+  return fetch('/cmd/get?keepout')
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+    .then(t => {
+      let enabled = true, reach = 0;
+      const zones = [];
+      for (const raw of t.split('\n')) {
+        const line = raw.replace(/\r$/, '');
+        const hm = line.match(/^\[G22:(\d+),reach:([^\]]+)\]$/);
+        if (hm) { enabled = hm[1] !== '0'; reach = parseFloat(hm[2]) || 0; continue; }
+        const zm = line.match(/^\[G22\.([1-4]):([^\]]+)\]$/);
+        if (!zm) continue;
+        const n = zm[2].split(',').map(parseFloat);
+        zones.push({
+          n: +zm[1],
+          x_min: Number.isFinite(n[0]) ? n[0] : undefined,
+          x_max: Number.isFinite(n[1]) ? n[1] : undefined,
+          y_min: Number.isFinite(n[2]) ? n[2] : undefined,
+          y_max: Number.isFinite(n[3]) ? n[3] : undefined,
+          z_min: Number.isFinite(n[4]) ? n[4] : undefined,
+          z_max: Number.isFinite(n[5]) ? n[5] : undefined,
+        });
+      }
+      update(s => { s.keepout = { enabled, reach, zones }; }, 'keepout');
+    })
+    .catch(e => log('Keepout query failed: ' + e.message));
+}
+
 export function askTemp() {
   return fetch('/cmd/get?temp%20history')
     .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
@@ -160,6 +190,7 @@ export function send(line, quiet, shown = line) {
     if (S.err) update(s => { s.err = ''; });
     log('> ' + shown);
   }
+  if (/^\s*G2[23]\b/i.test(line)) setTimeout(askKeepout, 250);
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(line);
     return Promise.resolve();
@@ -170,6 +201,7 @@ export function send(line, quiet, shown = line) {
 // The realtime characters act at once: ? ! ~ and ^X
 export function realtime(ch, words) {
   log(words);
+  if (/^\s*G2[23]\b/i.test(line)) setTimeout(askKeepout, 250);
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(ch);
     return Promise.resolve();

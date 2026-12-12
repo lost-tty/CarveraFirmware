@@ -11,7 +11,7 @@ import { toolpath } from '../toolpath.js';
 import { createSim } from '../sim.js';
 import { slotTool, toolLabel, toolProfile, toolShape } from '../tools.js';
 import { programLines } from '../programs.js';
-import { machineModel, chuck, chuckJaws, bedZ, hasRack, bedBounds, defaultCameraTarget } from '../scene/model.js';
+import { machineModel, keepoutBoxes, chuck, chuckJaws, bedZ, hasRack, bedBounds, defaultCameraTarget } from '../scene/model.js';
 import { loadHeadMesh } from '../scene/head.js';
 import { setup, rack, blockPlaced, heldTool, angleA, saveBedZ, probeLength } from '../setup.js';
 import { renderer, solids, wireframe } from '../scene/gl.js';
@@ -311,8 +311,11 @@ export function View3d() {
          bz + block.z - Math.min(hold.block.z0, hold.block.z1)]
       : [0, 0, bz]));
   const placed = { ...hold, block };
-  const key = JSON.stringify([placed, at]);
+  const ko = s.keepout;
+  const key = JSON.stringify([placed, at, ko, L]);
   const parts = useMemo(() => machineModel(at, placed), [key]);
+  const zones = useMemo(() => keepoutBoxes(at, placed, ko, L), [key]);
+  const [showZones, setShowZones] = useState(true);
 
   const simOff = wcsOff ? [wcsOff[0] + g52[0], wcsOff[1] + g52[1], wcsOff[2] + g52[2]] : offset;
   const simPiv = wcsOff || offset;
@@ -379,6 +382,8 @@ export function View3d() {
     r.set(b.scene, solids(parts.filter(p => p.colour !== 'stock')));
     r.set(b.stock, solids(parts.filter(p => p.colour === 'stock')));
     r.set(b.wire, wireframe(parts));
+    r.set(b.zones, solids(zones));
+    r.set(b.zonesWire, wireframe(zones));
     b.sceneKey = key;
   };
   if (r && !b.scene) {
@@ -392,8 +397,8 @@ export function View3d() {
         setSize(v => ({ ...v }));
       }
     });
-    for (const k of ['tool', 'turning', 'lvlMesh', 'bndMesh', 'simMesh']) b[k] = r.buffer(EMPTY, true);
-    for (const k of ['mark', 'rapids', 'cuts', 'done', 'sel', 'here', 'lvlLine', 'drop', 'hover', 'bndLine', 'simWarn'])
+    for (const k of ['tool', 'turning', 'lvlMesh', 'bndMesh', 'simMesh', 'zones']) b[k] = r.buffer(EMPTY, true);
+    for (const k of ['mark', 'rapids', 'cuts', 'done', 'sel', 'here', 'lvlLine', 'drop', 'hover', 'bndLine', 'simWarn', 'zonesWire'])
       b[k] = r.buffer(EMPTY, false);
     setScene();
   }
@@ -565,6 +570,10 @@ export function View3d() {
     if (showBounds && hasBounds) {
       if (mode === '3d') draws.push({ b: b.bndMesh, off: offset, depth: true, depthWrite: false, mvp: rotMvp });
       draws.push({ b: b.bndLine, off: offset, depth: pathDepth, mvp: rotMvp });
+    }
+    if (showZones && zones.length) {
+      if (mode === '3d') draws.push({ b: b.zones, depth: true, depthWrite: false });
+      draws.push({ b: b.zonesWire, depth: pathDepth });
     }
     if (mode === '3d') {
       if (simOn && simState) {
@@ -756,6 +765,11 @@ export function View3d() {
       mode === '3d' && h('button', { onClick: () => setCam({ ...cam, ...ISO }) }, 'Iso'),
       h('button', { onClick: fitSmart, title: 'Fit job' }, 'Fit'),
       h('button', { onClick: fitBed, title: 'Fit bed' }, 'Bed'),
+      zones.length > 0 && h('button', {
+        class: showZones ? 'on' : '',
+        title: 'G22 keep-out zones',
+        onClick: () => setShowZones(v => !v),
+      }, 'Zones'),
       tp && tp.cuts.length > 0 && h('button', {
         class: simOn ? 'on' : '',
         title: '3D stock simulation',

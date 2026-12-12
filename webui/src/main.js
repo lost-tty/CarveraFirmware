@@ -2,7 +2,7 @@
 // operator HUD + labeled 4-tab bar + active tab on the right.
 import { h, render } from 'preact';
 import { useStore, update } from './store.js';
-import { connect, whenUp, send, askTemp } from './api.js';
+import { connect, whenUp, send, askTemp, askKeepout } from './api.js';
 import { askRack, askTools, hasRack } from './setup.js';
 import { tick as fetchPrograms } from './programs.js';
 import { Hud } from './ui/hud.js';
@@ -65,9 +65,7 @@ root.className = 'root';
 document.body.append(root);
 render(h(App), root);
 whenUp(() => {
-  askRack();
-  askTools();
-  askTemp();
+  askRack().then(askKeepout).then(askTools).then(askTemp);
   send('diagnose', true);
 });
 connect();

@@ -8,6 +8,7 @@ export const COLOURS = {
   mdf: [0.19, 0.20, 0.24, 1], hole: [0.10, 0.11, 0.13, 1], anchor: [0.62, 0.52, 0.28, 1],
   frame: [0.26, 0.28, 0.33, 1], metal: [0.48, 0.52, 0.60, 1], head: [0.76, 0.78, 0.84, 1],
   tool: [0.88, 0.89, 0.91, 1], stock: [0.36, 0.32, 0.26, 0.38],
+  keepout: [0.95, 0.24, 0.22, 0.16],
 };
 
 // solids as triangles: x y z, normal, rgba per vertex
@@ -72,6 +73,7 @@ export function wireframe(parts) {
               : p.colour === 'hole' ? [0.22, 0.24, 0.29, 0.55]
               : p.colour === 'stock' ? [0.68, 0.58, 0.42, 0.85]
               : p.colour === 'anchor' ? [0.95, 0.74, 0.30, 0.9]
+              : p.colour === 'keepout' ? [0.95, 0.30, 0.25, 0.85]
               : [base[0], base[1], base[2], 0.75];
     if (p.kind === 'box') {
       const [x0, y0] = p.min, [x1, y1, z] = p.max;

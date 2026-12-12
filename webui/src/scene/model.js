@@ -175,3 +175,20 @@ export function chuckJaws(rack, hold, angleDeg) {
   }
   return new Float32Array(out);
 }
+
+// Live G22 keep-out zones converted from spindle-nose Z (with reach) into 3D tool-tip Z.
+export function keepoutBoxes(rack, hold, ko, toolLen = 0) {
+  if (!hasRack(rack) || !ko || !ko.enabled || !ko.zones || !ko.zones.length) return [];
+  const bb = bedBounds(rack), bz = bedZ(hold, rack);
+  const dz = (ko.reach || 0) - toolLen;
+  const out = [];
+  for (const z of ko.zones) {
+    const x0 = z.x_min ?? bb.x0, x1 = z.x_max ?? bb.x1;
+    const y0 = z.y_min ?? bb.y0, y1 = z.y_max ?? bb.y1;
+    const z1 = z.z_max != null ? z.z_max + dz : 0;
+    const z0 = z.z_min != null ? z.z_min + dz : Math.min(bz - PLATE.t, z1 - 1);
+    if (x1 <= x0 || y1 <= y0 || z1 <= z0) continue;
+    out.push({ kind: 'box', min: [x0, y0, z0], max: [x1, y1, z1], colour: 'keepout' });
+  }
+  return out;
+}
