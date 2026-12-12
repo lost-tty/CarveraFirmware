@@ -129,13 +129,14 @@ export function blockPlaced(h, r, offset = null, known = false) {
 }
 
 // Active tool from status T:n,tlo; length derived from probe length + firmware TLO.
+let lastTlo = 0;
 export function heldTool() {
   const t = parseStatus(S.status).fields.T;
-  if (!t) return { n: -1, len: 0, dia: 0, tlo: 0 };
+  if (!t) return { n: -1, len: 0, dia: 0, tlo: lastTlo };
   const parts = t.split(',');
   const n = parseInt(parts[0], 10);
   const tlo = parts.length > 1 ? parseFloat(parts[1]) : NaN;
-  const tloVal = isFinite(tlo) ? tlo : 0;
+  const tloVal = isFinite(tlo) ? (lastTlo = tlo) : lastTlo;
   if (isNaN(n) || n < 0) return { n: -1, len: 0, dia: 0, tlo: tloVal };
   const base = probeLength(rack());
   if (n === 0) return { n, len: base, dia: 2, tlo: tloVal };

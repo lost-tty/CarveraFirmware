@@ -175,10 +175,13 @@ export function chuckJaws(rack, hold, angleDeg) {
 }
 
 // Live G22 keep-out zones converted from spindle-nose Z (with reach) into 3D tool-tip Z.
+// When no tool length is known (toolLen <= 0), keep the last physical offset or -PROBE_LEN
+// so zones never jump by +PROBE_LEN on an empty spindle.
+let lastKoDz = -PROBE_LEN;
 export function keepoutBoxes(rack, hold, ko, toolLen = 0) {
   if (!hasRack(rack) || !ko || !ko.enabled || !ko.zones || !ko.zones.length) return [];
   const bb = bedBounds(rack), bz = bedZ(hold, rack);
-  const dz = (ko.reach || 0) - toolLen;
+  const dz = toolLen > 0 ? (lastKoDz = (ko.reach || 0) - toolLen) : lastKoDz;
   const out = [];
   for (const z of ko.zones) {
     const x0 = z.x_min ?? bb.x0, x1 = z.x_max ?? bb.x1;
