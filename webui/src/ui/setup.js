@@ -44,7 +44,18 @@ function Block({ hold, s }) {
   const corner = anchorCorner(hold, rack());
   const offline = s.link !== 'up';
   const set = patch => setSetup({ block: { ...b, ...patch } });
-  const w = Math.abs(b.x1 - b.x0), d = Math.abs(b.y1 - b.y0), hgt = Math.abs(b.z1 - b.z0);
+  const xMin = Math.min(b.x0, b.x1), yMin = Math.min(b.y0, b.y1), zMin = Math.min(b.z0, b.z1);
+  const w = Math.max(0.1, Math.abs(b.x1 - b.x0));
+  const d = Math.max(0.1, Math.abs(b.y1 - b.y0));
+  const hgt = Math.max(0.1, Math.abs(b.z1 - b.z0));
+  const fx = -xMin / w, fy = -yMin / d, fz = -zMin / hgt;
+  const setSize = (nw, nd, nh, nfx = fx, nfy = fy, nfz = fz) => set({
+    x0: +(-nfx * nw).toFixed(2), x1: +((1 - nfx) * nw).toFixed(2),
+    y0: +(-nfy * nd).toFixed(2), y1: +((1 - nfy) * nd).toFixed(2),
+    z0: +(-nfz * nh).toFixed(2), z1: +((1 - nfz) * nh).toFixed(2),
+  });
+  const atDot = (tx, ty) => Math.abs(xMin + tx * w) < 0.05 && Math.abs(yMin + ty * d) < 0.05;
+  const atZ = tz => Math.abs(zMin + tz * hgt) < 0.05;
   const fromJob = () => {
     const tp = toolpath(programLines(s.job.path));
     if (!tp || !isFinite(tp.cutLo[0])) return;
@@ -58,8 +69,7 @@ function Block({ hold, s }) {
     const inch = /\bG20\b/.test(s.modal || '');
     const sc = inch ? 25.4 : 1, dp = inch ? 4 : 3;
     const rot = parseFloat(parseStatus(s.status || '').fields.R) || 0;
-    const x0 = Math.min(b.x0, b.x1), y0 = Math.min(b.y0, b.y1);
-    const cmd = `G10 L2 P0 X${((corner[0] - x0) / sc).toFixed(dp)} Y${((corner[1] - y0) / sc).toFixed(dp)}` +
+    const cmd = `G10 L2 P0 X${((corner[0] - xMin) / sc).toFixed(dp)} Y${((corner[1] - yMin) / sc).toFixed(dp)}` +
       (Math.abs(rot) > 0.001 ? ' R0' : '');
     ask(`Zero WCS XY at ${hold.mount}${Math.abs(rot) > 0.001 ? ' (resets R0)' : ''}?\n${cmd}`,
         () => send(cmd), 'Zero XY');
@@ -70,22 +80,28 @@ function Block({ hold, s }) {
       h('div', { class: 'row' },
         s.job.known && h('button', { title: 'From loaded job', onClick: fromJob }, 'From job'),
         corner && h('button', { disabled: offline, title: 'Zero WCS XY at anchor', onClick: zeroAnchorXY }, 'Zero XY'))),
-    h('label', null, h('input', { type: 'checkbox', checked: hold.blockOn,
-                                  onChange: e => setSetup({ blockOn: e.target.checked }) }),
-      'Show stock'),
+    h('div', { class: 'row', style: 'justify-content:space-between;align-items:center' },
+      h('label', null, h('input', { type: 'checkbox', checked: hold.blockOn,
+                                    onChange: e => setSetup({ blockOn: e.target.checked }) }),
+        'Show stock'),
+      h('div', { class: 'row', style: 'align-items:center;gap:6px' },
+        h('div', { class: 'origin9', title: 'G54 XY origin on stock' },
+          [1, 0.5, 0].map(ty => [0, 0.5, 1].map(tx => h('button', {
+            key: `${tx},${ty}`,
+            class: atDot(tx, ty) ? 'on' : '',
+            title: `${ty === 1 ? 'Back' : ty === 0 ? 'Front' : 'Mid'}-${tx === 0 ? 'Left' : tx === 1 ? 'Right' : 'Center'}`,
+            onClick: () => setSize(w, d, hgt, tx, ty, fz),
+          })))),
+        h('div', { class: 'originz', title: 'G54 Z origin on stock' },
+          [[1, 'Top'], [0.5, 'Mid'], [0, 'Bot']].map(([tz, lab]) => h('button', {
+            key: lab, class: atZ(tz) ? 'on' : '',
+            onClick: () => setSize(w, d, hgt, fx, fy, tz),
+          }, lab))))),
     h('div', { class: 'grid' },
-      h('span', null, 'X min, max'),
-      h(Num, { value: b.x0, onChange: x0 => set({ x0 }) }),
-      h(Num, { value: b.x1, onChange: x1 => set({ x1 }) }),
-      h('span', { class: 'dim' }, `${w.toFixed(1)} mm`),
-      h('span', null, 'Y min, max'),
-      h(Num, { value: b.y0, onChange: y0 => set({ y0 }) }),
-      h(Num, { value: b.y1, onChange: y1 => set({ y1 }) }),
-      h('span', { class: 'dim' }, `${d.toFixed(1)} mm`),
-      h('span', null, 'Z min, max'),
-      h(Num, { value: b.z0, onChange: z0 => set({ z0 }) }),
-      h(Num, { value: b.z1, onChange: z1 => set({ z1 }) }),
-      h('span', { class: 'dim' }, `${hgt.toFixed(1)} mm`),
+      h('span', null, 'Size X, Y, Z'),
+      h(Num, { value: +w.toFixed(2), onChange: nw => setSize(Math.max(1, nw), d, hgt) }),
+      h(Num, { value: +d.toFixed(2), onChange: nd => setSize(w, Math.max(1, nd), hgt) }),
+      h(Num, { value: +hgt.toFixed(2), onChange: nh => setSize(w, d, Math.max(0.5, nh)) }),
       h('span', null, 'Scrap board'),
       h(Num, { value: hold.scrap || 0, onChange: v => setSetup({ scrap: Math.max(0, v) }) }),
       h('span', { class: 'dim' }, 'mm'),
@@ -141,7 +157,7 @@ function Round({ hold, s }) {
       h('span')));
 }
 
-function AutoLevel({ s }) {
+function AutoLevel({ s, hold }) {
   const al = s.ui.al || AL_DEFAULT;
   const st = parseStatus(s.status || '');
   const alVal = st.fields.O || '';
@@ -151,6 +167,18 @@ function AutoLevel({ s }) {
     st.ui.al = typeof fn === 'function' ? fn(cur) : { ...cur, ...fn };
     if (preview !== undefined && !alOn) st.alPreview = preview;
   }, 'ui');
+  const fromStock = margin => {
+    const b = hold.block;
+    const x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1);
+    const y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
+    const m = Math.max(0, Number.isFinite(margin) ? margin : 5);
+    const w = Math.max(1, x1 - x0 - 2 * m), d = Math.max(1, y1 - y0 - 2 * m);
+    const x = x0 + (x1 - x0 - w) / 2, y = y0 + (y1 - y0 - d) / 2;
+    setAl(v => ({
+      ...v, margin: m,
+      x: +x.toFixed(1), y: +y.toFixed(1), w: +w.toFixed(1), d: +d.toFixed(1),
+    }), true);
+  };
   const grid = s.level;
   const alPaused = !!grid && !alOn;
   const known = nums(st.fields.MPos).length >= 3 && nums(st.fields.WPos).length >= 3;
@@ -177,6 +205,10 @@ function AutoLevel({ s }) {
           title: 'Preview grid',
           onClick: () => update(st => { st.alPreview = !st.alPreview; }),
         }, 'Preview'),
+        h('button', {
+          title: 'Fill X, Y, W, D from stock inset by margin',
+          onClick: () => fromStock(al.margin),
+        }, 'From stock'),
         s.job.known && h('button', {
           title: 'Fill X, Y, W, D from loaded job',
           onClick: () => {
@@ -208,12 +240,15 @@ function AutoLevel({ s }) {
         h('label', { class: 'al-f' }, h('span', { class: 'dim' }, lab),
           h(NumInput, { step, value: al[k],
                         onChange: n => setAl(v => ({ ...v, [k]: n }), true) }))),
+      h('label', { class: 'al-f' }, h('span', { class: 'dim' }, 'M'),
+        h(NumInput, { step: 1, min: 0, value: al.margin ?? 5,
+                      onChange: m => fromStock(m) })),
       [['NX', 'nx', 1], ['NY', 'ny', 1], ['H', 'h', 0.5]].map(([lab, k, step]) =>
         h('label', { class: 'al-f' }, h('span', { class: 'dim' }, lab),
           h(NumInput, { step, min: k === 'h' ? 0.5 : 2, max: k === 'h' ? 50 : 15,
                         value: al[k], onChange: n => setAl(v => ({ ...v, [k]: n }), true) }))),
       h('button', {
-        class: 'al-go tint green',
+        class: 'al-go tint green', style: 'grid-column:span 4',
         disabled: busy || !(al.w > 0 && al.d > 0 && al.h > 0 && al.nx >= 2 && al.ny >= 2 && al.nx <= 15 && al.ny <= 15),
         title: 'Probe Z and leveling grid (M495)',
         onClick: () => {
@@ -651,7 +686,7 @@ export function Setup() {
         } }), `${ANCHOR_TALL_MM} mm tall`)),
     hold.mount === 'rotary' ? h(Round, { hold, s }) : h(Block, { hold, s }),
     h(ToolRack, { db: s.tools }),
-    hold.mount !== 'rotary' && h(AutoLevel, { s }),
+    hold.mount !== 'rotary' && h(AutoLevel, { s, hold }),
     h('section', null,
       h('div', { class: 'sec-hdr' },
         h('h4', null, 'Machine'),

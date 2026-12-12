@@ -37,7 +37,7 @@ function flush() {
 }
 addEventListener('pagehide', flush);
 
-export const AL_DEFAULT = { x: 0, y: 0, w: 50, d: 40, nx: 5, ny: 4, h: 2 };
+export const AL_DEFAULT = { x: 0, y: 0, w: 50, d: 40, nx: 5, ny: 4, h: 2, margin: 5 };
 
 const savedUi = load('ui', {});
 
