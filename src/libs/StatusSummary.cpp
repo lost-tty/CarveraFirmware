@@ -106,6 +106,7 @@ const char *status_query_string(size_t &len)
         r.put("|O:%1.3f", s.level_max_delta);
     if (s.flags & LS::F_HALTED)
         r.put("|H:%d", (int)s.halt_reason);
+    r.put("|K:%u", (unsigned)s.keepout_gen);
 
     r.n += player.status_fields(r.buf + r.n, r.cap - r.n);
     return r.finish(">\n", len);

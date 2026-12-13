@@ -110,9 +110,26 @@ class Robot : public Module {
         float get_inverse_feed_rate() const { return inverse_feed_rate; }
         void reset_feed_mode() { inverse_time_mode = false; inverse_feed_rate = 0.0F; }
         uint8_t get_distance_code() const { return absolute_mode ? 90 : 91; }
-        uint8_t get_stroke_code() const { return keepout_on ? 22 : 23; }
-        void set_keepout(bool on) { keepout_on= on; }
-        const KeepOut &get_keepout(uint8_t n) const { return keepout[n]; }
+        uint8_t  get_stroke_code() const { return keepout_on ? 22 : 23; }
+        uint16_t get_keepout_gen() const { return keepout_gen; }
+        void     set_keepout(bool on) { if (keepout_on != on) { keepout_on= on; keepout_gen++; } }
+        void     restore_keepout()
+        {
+            if (!keepout_on || keepout_mask != config_keepout_mask) {
+                keepout_on= true;
+                keepout_mask= config_keepout_mask;
+                keepout_gen++;
+            }
+        }
+        uint16_t get_keepout_mask() const { return keepout_mask; }
+        bool     keepout_zone_enabled(uint8_t n) const { return (keepout_mask & (1U << n)) != 0; }
+        void     set_keepout_zone(uint8_t n, bool on)
+        {
+            uint16_t next= on ? (uint16_t)(keepout_mask | (1U << n))
+                              : (uint16_t)(keepout_mask & ~(1U << n));
+            if (next != keepout_mask) { keepout_mask= next; keepout_gen++; }
+        }
+        KeepOut  get_keepout(uint8_t n) const { return keepout[n].unpack(); }
         float get_keepout_reach() const;
         wcs_t get_wcs_offset(uint8_t wcs) const { return wcs_offsets[wcs < MAX_WCS ? wcs : 0]; }
         float get_wcs_rotation(uint8_t wcs) const;
@@ -305,8 +322,39 @@ class Robot : public Module {
         Settings::Sink settings_slot;
         McodeRegistry::Mcode m2, m30, m17, m18, m84, m92, m114, m120, m121;
         McodeRegistry::Mcode m203, m204, m205, m211, m220, m331, m332, m400, m665;
-        static const uint8_t k_keepout_zones= 4;
-        KeepOut keepout[k_keepout_zones];
+        // Packed 0.1 mm keepout storage (12 B/zone, INT16_MIN = open, range +/-3276.7 mm)
+        struct PackedKeepOut {
+            static constexpr int16_t k_open = -32768;
+            int16_t min[3]{k_open, k_open, k_open};
+            int16_t max[3]{k_open, k_open, k_open};
+
+            static int16_t enc(float v)
+            {
+                if (std::isnan(v)) return k_open;
+                float q = v * 10.0F;
+                if (q < -32767.0F) q = -32767.0F;
+                if (q >  32767.0F) q =  32767.0F;
+                return (int16_t)(q < 0.0F ? q - 0.5F : q + 0.5F);
+            }
+            static float dec(int16_t q) { return q == k_open ? NAN : (float)q * 0.1F; }
+
+            void pack(const KeepOut &k)
+            {
+                for (int i = 0; i < 3; i++) { min[i] = enc(k.min[i]); max[i] = enc(k.max[i]); }
+            }
+            KeepOut unpack() const
+            {
+                KeepOut k;
+                for (int i = 0; i < 3; i++) { k.min[i] = dec(min[i]); k.max[i] = dec(max[i]); }
+                return k;
+            }
+        };
+
+        static const uint8_t k_keepout_zones= 16;
+        PackedKeepOut keepout[k_keepout_zones];
+        uint16_t keepout_mask= 0xFFFF;
+        uint16_t config_keepout_mask= 0xFFFF;
+        uint16_t keepout_gen= 0;
         bool keepout_on= true;
         std::atomic<bool> vacuum_mode_on{false};
 

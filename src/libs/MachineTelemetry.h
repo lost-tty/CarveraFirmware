@@ -63,12 +63,13 @@ struct LiveStatus {
     float    level_max_delta;
     int16_t  active_tool;
     uint16_t flags;
+    uint16_t keepout_gen;
     uint8_t  n_axes;
     uint8_t  state;
     uint8_t  halt_reason;
     uint8_t  atc_state;
     uint8_t  laser_flags;
-    uint8_t  _pad[3];
+    uint8_t  _pad;
 };
 
 // Replaces machine-side diagnose_fields() ASCII formatter; host formats `{S:...|I:...}`
@@ -141,13 +142,17 @@ struct Coords {
     uint8_t _pad[2];
 };
 
-struct KeepoutState {
-    static constexpr uint8_t k_zones = 4;
-    float   min[k_zones][3];
-    float   max[k_zones][3];
-    float   reach;
-    uint8_t enabled;
-    uint8_t _pad[3];
+struct KeepoutHeader {
+    static constexpr uint8_t k_zones = 16;
+    float    reach;
+    uint16_t mask;
+    uint8_t  enabled;
+    uint8_t  zones;
+};
+
+struct KeepoutZone {
+    float min[3];
+    float max[3];
 };
 
 struct AtcState {
@@ -198,7 +203,8 @@ static_assert(std::is_trivially_copyable<LiveStatus>::value    && sizeof(LiveSta
 static_assert(std::is_trivially_copyable<DiagnoseState>::value && sizeof(DiagnoseState) == 12,  "DiagnoseState layout");
 static_assert(std::is_trivially_copyable<ModalState>::value    && sizeof(ModalState)    == 24,  "ModalState layout");
 static_assert(std::is_trivially_copyable<Coords>::value        && sizeof(Coords)        == 196, "Coords layout");
-static_assert(std::is_trivially_copyable<KeepoutState>::value  && sizeof(KeepoutState)  == 104, "KeepoutState layout");
+static_assert(std::is_trivially_copyable<KeepoutHeader>::value && sizeof(KeepoutHeader) == 8,  "KeepoutHeader layout");
+static_assert(std::is_trivially_copyable<KeepoutZone>::value   && sizeof(KeepoutZone)   == 24, "KeepoutZone layout");
 static_assert(std::is_trivially_copyable<AtcState>::value      && sizeof(AtcState)      == 16,  "AtcState layout");
 static_assert(std::is_trivially_copyable<AtcRack>::value       && sizeof(AtcRack)       == 96,  "AtcRack layout");
 static_assert(std::is_trivially_copyable<TempInfo>::value      && sizeof(TempInfo)      == 28,  "TempInfo layout");
@@ -219,7 +225,8 @@ void   get_diagnose(DiagnoseState &out);
 bool   get_switch(uint16_t name_cs, bool &state);
 void   get_modal_state(ModalState &out);
 void   get_coords(Coords &out);
-void   get_keepout(KeepoutState &out);
+void   get_keepout_header(KeepoutHeader &out);
+void   get_keepout_zone(uint8_t n, KeepoutZone &out);
 void   get_atc_state(AtcState &out);
 void   get_atc_rack(AtcRack &out);
 size_t list_temps(TempInfo *out, size_t max_out);

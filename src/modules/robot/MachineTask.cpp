@@ -142,7 +142,7 @@ bool MachineTask::homed() const
 
 void MachineTask::enforce_keepout()
 {
-    THEROBOT.set_keepout(true);
+    THEROBOT.restore_keepout();
 }
 
 void MachineTask::sleep_ms(uint32_t ms)
@@ -536,7 +536,7 @@ void MachineTask::finish_clear()
 
     while(THECONVEYOR.flushing()) tick();
 
-    THEROBOT.set_keepout(true);
+    THEROBOT.restore_keepout();
 
     // last: a line accepted before this would plan from the old position
     uint8_t expected= k_halt_active;

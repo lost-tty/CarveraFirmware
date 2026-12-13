@@ -42,12 +42,13 @@ CONFIG_STRUCT(RobotSoftEndstopConfigT, ROBOT_SOFT_ENDSTOP_CONFIG);
 
 // A side left NAN is open.
 #define ROBOT_KEEPOUT_CONFIG(X) \
-    X(float, x_min, "x_min", NAN) \
-    X(float, x_max, "x_max", NAN) \
-    X(float, y_min, "y_min", NAN) \
-    X(float, y_max, "y_max", NAN) \
-    X(float, z_min, "z_min", NAN) \
-    X(float, z_max, "z_max", NAN)
+    X(bool,  enabled, "enabled", true) \
+    X(float, x_min,   "x_min",   NAN) \
+    X(float, x_max,   "x_max",   NAN) \
+    X(float, y_min,   "y_min",   NAN) \
+    X(float, y_max,   "y_max",   NAN) \
+    X(float, z_min,   "z_min",   NAN) \
+    X(float, z_max,   "z_max",   NAN)
 
 CONFIG_STRUCT(RobotKeepoutConfigT, ROBOT_KEEPOUT_CONFIG);
 

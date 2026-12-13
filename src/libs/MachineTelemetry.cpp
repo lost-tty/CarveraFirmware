@@ -72,6 +72,7 @@ static void fill_motion(LiveStatus &out)
         : THEROBOT.from_millimeters(THEROBOT.get_feed_rate(modal));
     out.feed_ovr = THECONVEYOR.feed_factor() * 100.0F;
 
+    out.keepout_gen = THEROBOT.get_keepout_gen();
     if (THEROBOT.is_compensating()) {
         out.flags |= LiveStatus::F_COMPENSATING;
         out.level_max_delta = THEROBOT.get_max_delta();
@@ -148,17 +149,20 @@ void get_coords(Coords &out)
     out.probe[2] = THEROBOT.from_millimeters(pz);
 }
 
-void get_keepout(KeepoutState &out)
+void get_keepout_header(KeepoutHeader &out)
 {
-    out = {};
-    out.enabled = THEROBOT.get_stroke_code() == 22 ? 1 : 0;
     out.reach = THEROBOT.get_keepout_reach();
-    for (uint8_t n = 0; n < KeepoutState::k_zones; ++n) {
-        const KeepOut &z = THEROBOT.get_keepout(n);
-        for (int i = 0; i < 3; ++i) {
-            out.min[n][i] = z.min[i];
-            out.max[n][i] = z.max[i];
-        }
+    out.mask = THEROBOT.get_keepout_mask();
+    out.enabled = THEROBOT.get_stroke_code() == 22 ? 1 : 0;
+    out.zones = KeepoutHeader::k_zones;
+}
+
+void get_keepout_zone(uint8_t n, KeepoutZone &out)
+{
+    const KeepOut z = THEROBOT.get_keepout(n);
+    for (int i = 0; i < 3; ++i) {
+        out.min[i] = z.min[i];
+        out.max[i] = z.max[i];
     }
 }
 

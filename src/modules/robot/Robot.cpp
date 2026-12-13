@@ -101,7 +101,7 @@ static const ConfigTable::Override epsilon_ov[] = {
 
 static void robot_config_changed(const ConfigTable::Group *g, const void *c);
 enum {
-    ROOT_GROUP, SOFT_ENDSTOP_GROUP, KEEPOUT_GROUP, TOOLZ_GROUP = KEEPOUT_GROUP + 4, ACTUATOR_GROUP
+    ROOT_GROUP, SOFT_ENDSTOP_GROUP, KEEPOUT_GROUP, TOOLZ_GROUP = KEEPOUT_GROUP + 16, ACTUATOR_GROUP
 };
 CONFIG_GROUPS(robot_config_groups,
     CFG_GROUP("", robot_root_config_keys, RobotRootConfigT, robot_config_changed),
@@ -111,8 +111,20 @@ CONFIG_GROUPS(robot_config_groups,
                  robot_config_changed),
     CFG_GROUP_OV("keepout.2", robot_keepout_config_keys, RobotKeepoutConfigT, keepout_2_ov,
                  robot_config_changed),
-    CFG_GROUP("keepout.3", robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
-    CFG_GROUP("keepout.4", robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.3",  robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.4",  robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.5",  robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.6",  robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.7",  robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.8",  robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.9",  robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.10", robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.11", robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.12", robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.13", robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.14", robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.15", robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
+    CFG_GROUP("keepout.16", robot_keepout_config_keys, RobotKeepoutConfigT, robot_config_changed),
     CFG_GROUP("keepout", robot_keepout_toolz_config_keys, RobotKeepoutToolzConfigT,
               robot_config_changed),
     CFG_GROUP_OV("alpha_", robot_actuator_config_keys, RobotActuatorConfigT, alpha_ov,
@@ -336,12 +348,18 @@ void Robot::configure(int group, const void *c)
     } else if (group < TOOLZ_GROUP) {
         // A side left NAN is open.
         const RobotKeepoutConfigT &kc= *(const RobotKeepoutConfigT *)c;
-        KeepOut &k= keepout[group - KEEPOUT_GROUP];
+        uint8_t idx= (uint8_t)(group - KEEPOUT_GROUP);
+        KeepOut k;
         k.min[0]= kc.x_min; k.max[0]= kc.x_max;
         k.min[1]= kc.y_min; k.max[1]= kc.y_max;
         k.min[2]= kc.z_min; k.max[2]= kc.z_max;
+        keepout[idx].pack(k);
+        if (kc.enabled) { config_keepout_mask |= (uint16_t)(1U << idx); keepout_mask |= (uint16_t)(1U << idx); }
+        else            { config_keepout_mask &= (uint16_t)~(1U << idx); keepout_mask &= (uint16_t)~(1U << idx); }
+        keepout_gen++;
     } else if (group == TOOLZ_GROUP) {
         cfg.keepout_tool_z= ((const RobotKeepoutToolzConfigT *)c)->tool_z;
+        keepout_gen++;
     } else if ((size_t)(group - ACTUATOR_GROUP) < actuators.size()) {
         const RobotActuatorConfigT &ac= *(const RobotActuatorConfigT *)c;
         size_t a= group - ACTUATOR_GROUP;
@@ -444,7 +462,8 @@ bool Robot::jog_travel(const float dir[], uint8_t naxis, float out[]) const
         // multiplying them together would compound into a far shorter move than any zone asks.
         float nearest= 1.0F;
         for (uint8_t n= 0; n < k_keepout_zones; n++) {
-            const KeepOut &z= keepout[n];
+            if(!keepout_zone_enabled(n)) continue;
+            KeepOut z= keepout[n].unpack();
             if(z.unbounded() || z.contains(tip_from)) continue;
             float t= z.entry(tip_from, tip_to);
             if(t < nearest) nearest= t;
@@ -913,28 +932,46 @@ void Robot::on_gcode_received(Gcode *argument)
                 update_wcs_trig();
                 break;
 
-            case 22: { // G22 [Pn] X Y Z I J K: zone n spans the two corners, an omitted word leaves that side open
+            case 22: { // G22 [Pn] [X Y Z I J K]: enable keepout (and zone n); corners set zone n
                 flush_smoothing();
-                unsigned n= gcode->has_letter('P') ? gcode->get_uint('P') : 1;
-                if(n < 1 || n > k_keepout_zones) {
-                    gcode->error_text= "G22 P must be 1 to 4";
-                    break;
-                }
-                KeepOut &z= keepout[n - 1];
                 const char lo[3]{'X', 'Y', 'Z'}, hi[3]{'I', 'J', 'K'};
                 bool corners= false;
                 for (int i = 0; i < 3; i++) corners= corners || gcode->has_letter(lo[i]) || gcode->has_letter(hi[i]);
-                if(corners) {
-                    for (int i = 0; i < 3; i++) {
-                        z.min[i]= gcode->has_letter(lo[i]) ? to_millimeters(gcode->get_value(lo[i])) : NAN;
-                        z.max[i]= gcode->has_letter(hi[i]) ? to_millimeters(gcode->get_value(hi[i])) : NAN;
-                        if(z.min[i] > z.max[i]) std::swap(z.min[i], z.max[i]);
+                if(gcode->has_letter('P') || corners) {
+                    unsigned n= gcode->has_letter('P') ? gcode->get_uint('P') : 1;
+                    if(n < 1 || n > k_keepout_zones) {
+                        gcode->error_text= "G22 P must be 1 to 16";
+                        break;
                     }
+                    if(corners) {
+                        KeepOut z;
+                        for (int i = 0; i < 3; i++) {
+                            z.min[i]= gcode->has_letter(lo[i]) ? to_millimeters(gcode->get_value(lo[i])) : NAN;
+                            z.max[i]= gcode->has_letter(hi[i]) ? to_millimeters(gcode->get_value(hi[i])) : NAN;
+                            if(z.min[i] > z.max[i]) std::swap(z.min[i], z.max[i]);
+                        }
+                        keepout[n - 1].pack(z);
+                    }
+                    keepout_mask |= (uint16_t)(1U << (n - 1));
                 }
                 keepout_on= true;
+                keepout_gen++;
                 break;
             }
-            case 23: flush_smoothing(); keepout_on= false; break;
+            case 23: { // G23 [Pn]: disable zone n, or disable keepout globally when P is omitted
+                flush_smoothing();
+                if(gcode->has_letter('P')) {
+                    unsigned n= gcode->get_uint('P');
+                    if(n < 1 || n > k_keepout_zones) {
+                        gcode->error_text= "G23 P must be 1 to 16";
+                        break;
+                    }
+                    set_keepout_zone((uint8_t)(n - 1), false);
+                } else {
+                    set_keepout(false);
+                }
+                break;
+            }
 
             case 61: flush_smoothing(); planner.tolerance = 0.0F; break;
             case 64:
@@ -1043,7 +1080,7 @@ void Robot::end_of_program(Gcode *gcode)
 {
     gcode_dispatch.program_end();
     reset_modal_state();
-    keepout_on = true;
+    restore_keepout();
     THECONVEYOR.set_feed_factor(1.0F);
     tool_head.stop_all();
 }
@@ -2121,7 +2158,8 @@ int Robot::keepout_hit(const float from[], const float to[], float pad) const
                     tip_to[Y_AXIS] == tip_from[Y_AXIS] && tip_to[Z_AXIS] >= tip_from[Z_AXIS];
 
     for (uint8_t n = 0; n < k_keepout_zones; n++) {
-        KeepOut z= keepout[n];
+        if(!keepout_zone_enabled(n)) continue;
+        KeepOut z= keepout[n].unpack();
         if(z.unbounded()) continue;
         if(pad > 0.0F) {
             for (int i = 0; i < 3; i++) {
@@ -2661,6 +2699,7 @@ void Robot::saveToolOffset(const float offset[N_PRIMARY_AXIS], const float cur_t
     // save data to eeprom
     persist.set_tool_length(offset[2]);
     persist.set_tool_z(cur_tool_mz);
+    keepout_gen++;
 }
 
 bool Robot::is_homed(uint8_t i) const
