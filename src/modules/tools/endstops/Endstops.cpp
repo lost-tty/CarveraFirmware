@@ -229,26 +229,9 @@ void Endstops::back_off_home(axis_bitmap_t axis)
     this->status = NOT_HOMING;
 }
 
-// the switch an axis homes to is expected to be pressed for the whole cycle, including the
-// retract off it; any other switch is a crash
 void Endstops::service()
 {
     check_motor_alarms();
-
-    if(status == LIMIT_TRIGGERED) {
-        for (uint8_t k = 0; k < n_endstops; k++) {
-            if(endstops[k].limit_enable && endstops[k].pin.get()) { limit_clear_ms= 0; return; }
-        }
-        // every limit has to stay released, not just the one that tripped
-        if(limit_clear_ms++ >= LIMIT_RELEASE_MS) {
-            status= NOT_HOMING;
-            step_ticker.clear_limit();
-        }
-        return;
-    }
-
-    if(!step_ticker.limit_hit()) return;
-    status= LIMIT_TRIGGERED;
 }
 
 void Endstops::check_motor_alarms()

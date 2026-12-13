@@ -514,6 +514,7 @@ void MachineTask::clear_halt()
     mainbutton.set_sleeping(false);
     feed_hold.store(false, std::memory_order_release);
     step_ticker.hold(false);   // a hold from before the halt would keep the ticker from fetching
+    step_ticker.clear_limit(); // re-arm direction-aware limit checks after explicit unlock
     Killable::restore_all();
 
     vTaskSuspendAll();

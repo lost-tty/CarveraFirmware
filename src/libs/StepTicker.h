@@ -68,7 +68,6 @@ class StepTicker{
 
         struct Limit { Pin pin; uint8_t motor; bool at_end; bool at_max; };
         void set_limits(const Limit *l, uint8_t count, uint16_t hyst);
-        bool limit_hit() const { return limit_tripped; }
         void clear_limit() { limit_tripped= false; limit_seen= false; }
 
         // a hold or a stop brakes the path to HELD; whether the block may then be resumed is all the ticker remembers

@@ -66,11 +66,9 @@ class Endstops : public Module{
 
         // global settings
         float g28_position[3]{0}; // save G28 (in grbl mode)
-        uint32_t  limit_clear_ms{0};
         float hysteresis_mm{0};
         float gamma_max_pos{200.0F};
         bool home_z_first{true};
-        static const uint32_t LIMIT_RELEASE_MS = 100;
         axis_bitmap_t axis_to_home;
 
 
@@ -124,8 +122,7 @@ class Endstops : public Module{
         uint8_t n_alarms{0};
         homing_info_t homing_axis[HOMED_AXES];
 
-        // its own byte: the service writes it from the timer task while homing drives the rest
-        enum Status : char { NOT_HOMING, HOMING, BACK_OFF_HOME, LIMIT_TRIGGERED };
+        enum Status : char { NOT_HOMING, HOMING, BACK_OFF_HOME };
         volatile Status status{NOT_HOMING};
         PinGroup alarm_pins;
         Settings::Sink settings_slot;
