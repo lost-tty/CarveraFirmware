@@ -47,7 +47,7 @@ uint16_t crc16(uint16_t crc, const uint8_t *data, size_t len)
     return crc;
 }
 
-size_t encode(uint8_t type, const void *payload, size_t len, uint8_t *out)
+size_t encode(uint8_t type, const void *payload, size_t len, uint8_t *out, CrcFn crc_fn)
 {
     uint16_t flen = len + 3;
     out[0] = HEADER >> 8;
@@ -57,7 +57,7 @@ size_t encode(uint8_t type, const void *payload, size_t len, uint8_t *out)
     out[4] = type;
     // StreamOutput gathers text directly at out + PAYLOAD_AT
     if (len && payload != out + PAYLOAD_AT) memcpy(out + PAYLOAD_AT, payload, len);
-    uint16_t crc = crc16(0, out + 2, flen);
+    uint16_t crc = crc_fn(0, out + 2, flen);
     uint8_t *end = out + PAYLOAD_AT + len;
     end[0] = crc >> 8;
     end[1] = crc & 0xFF;
@@ -90,15 +90,18 @@ bool Decoder::feed(uint8_t c)
 
     case LEN0:
         len_ = (uint16_t)c << 8;
-        crc = crc16(0, &c, 1);
+        crc = crc_fn(0, &c, 1);
         state = LEN1;
         return false;
 
     case LEN1:
         len_ |= c;
-        crc = crc16(crc, &c, 1);
+        crc = crc_fn(crc, &c, 1);
         if (len_ < 3 || (size_t)(len_ - 3) > cap) {
+            uint16_t raw = len_;
             reset();
+            if (raw == HEADER) state = LEN0;
+            else if (c == (HEADER >> 8)) state = HDR1;
             return false;
         }
         len_ -= 3;
@@ -108,13 +111,13 @@ bool Decoder::feed(uint8_t c)
 
     case TYPE:
         type_ = c;
-        crc = crc16(crc, &c, 1);
+        crc = crc_fn(crc, &c, 1);
         state = len_ ? PAYLOAD : CRC0;
         return false;
 
     case PAYLOAD:
         buf[pos++] = c;
-        crc = crc16(crc, &c, 1);
+        crc = crc_fn(crc, &c, 1);
         if (pos == len_) state = CRC0;
         return false;
 
@@ -127,18 +130,23 @@ bool Decoder::feed(uint8_t c)
         rx_crc |= c;
         if (rx_crc != crc) {
             reset();
+            if (c == (HEADER >> 8)) state = HDR1;
             return false;
         }
         state = FTR0;
         return false;
 
     case FTR0:
-        state = (c == (FOOTER >> 8)) ? FTR1 : HDR0;
+        state = (c == (FOOTER >> 8)) ? FTR1 : (c == (HEADER >> 8) ? HDR1 : HDR0);
         return false;
 
     case FTR1:
-        state = HDR0;
-        return c == (FOOTER & 0xFF);
+        if (c == (FOOTER & 0xFF)) {
+            state = HDR0;
+            return true;
+        }
+        state = (c == (HEADER >> 8)) ? HDR1 : HDR0;
+        return false;
     }
     return false;
 }

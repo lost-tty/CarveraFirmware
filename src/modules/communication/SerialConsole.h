@@ -38,6 +38,7 @@ class SerialConsole : public Module, public FrameConsole {
         mbed::Serial serial;
         static const int RX_RAW_BUF = 256;       // power of two, RingBuffer requires it
         RingBuffer<char,RX_RAW_BUF> rx_raw;
+        volatile uint32_t rx_drops = 0;
         RxSink *sink = nullptr;                  // an upload's, fed what arrives
 };
 

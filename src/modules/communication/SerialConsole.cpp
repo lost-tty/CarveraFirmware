@@ -5,6 +5,7 @@
       You should have received a copy of the GNU General Public License along with Smoothie. If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <atomic>
 #include <string>
 #include "SimpleShell.h"
 #include <stdarg.h>
@@ -40,6 +41,7 @@ void SerialConsole::on_serial_char_received() {
 	while (this->serial.readable()) {
 		char c = this->serial.getc();
 		if (rx_raw.size() < rx_raw.capacity()) rx_raw.push_back(c);
+		else rx_drops++;
     }
     defer_wake(WAKE_MAIN);
 }
@@ -49,7 +51,10 @@ void SerialConsole::service()
     // taken where the interrupt put them: by an upload's sink, else decoded
     while (rx_raw.size() > 0) {
         int tail = rx_raw.tail, head = rx_raw.head;
+        std::atomic_signal_fence(std::memory_order_acquire);
         int n = (head > tail ? head : RX_RAW_BUF) - tail;
+        // Slice non-sink reads so rx_raw.tail advances between frames instead of pinning the whole buffer
+        if (sink == nullptr && n > 64) n = 64;
         int taken = n;
         if (sink != nullptr) {
             sink->take((const uint8_t *)&rx_raw.buffer[tail], n);
@@ -58,6 +63,7 @@ void SerialConsole::service()
             taken = feed((const uint8_t *)&rx_raw.buffer[tail], n);
         }
 
+        std::atomic_signal_fence(std::memory_order_release);
         rx_raw.tail = (tail + taken) & (RX_RAW_BUF - 1);
         // a FILE_START stopped it: the rest waits for the upload its line starts
         if (taken < n)

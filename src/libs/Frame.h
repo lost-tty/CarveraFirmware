@@ -38,6 +38,7 @@ static const uint16_t FOOTER   = 0x55AA;
 static const size_t   OVERHEAD = 9;      // header 2 + len 2 + type 1 + crc 2 + footer 2
 static const size_t   PAYLOAD_AT = 5;
 
+using CrcFn = uint16_t (*)(uint16_t, const uint8_t *, size_t);
 uint16_t crc16(uint16_t crc, const uint8_t *data, size_t len);
 
 inline uint32_t be32(const uint8_t *p)
@@ -54,11 +55,12 @@ inline void put_be32(uint8_t *p, uint32_t v)
 }
 
 // out must hold len + OVERHEAD bytes; returns bytes written
-size_t encode(uint8_t type, const void *payload, size_t len, uint8_t *out);
+size_t encode(uint8_t type, const void *payload, size_t len, uint8_t *out, CrcFn crc_fn = crc16);
 
 class Decoder {
 public:
-    Decoder(uint8_t *buf, size_t capacity) : buf(buf), cap(capacity) { reset(); }
+    Decoder(uint8_t *buf, size_t capacity, CrcFn crc_fn = crc16)
+        : buf(buf), cap(capacity), crc_fn(crc_fn) { reset(); }
 
     // true when a complete valid frame is available via type()/payload()/length()
     bool feed(uint8_t c);
@@ -74,6 +76,7 @@ private:
 
     uint8_t *buf;
     size_t   cap;
+    CrcFn    crc_fn;
     State    state;
     uint16_t len_;      // payload length
     uint16_t pos;

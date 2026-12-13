@@ -10,8 +10,11 @@
 #ifndef RINGBUFFER_H
 #define RINGBUFFER_H
 
+#include <atomic>
+
 
 template<class kind, int length> class RingBuffer {
+    static_assert((length & (length - 1)) == 0 && length > 0, "RingBuffer length must be a power of two");
     public:
         RingBuffer();
         int          size();
@@ -31,8 +34,6 @@ template<class kind, int length> class RingBuffer {
         volatile int          head;
 };
 
-#include "sLPC17xx.h"
-
 template<class kind, int length> RingBuffer<kind, length>::RingBuffer(){
     this->tail = this->head = 0;
 }
@@ -42,11 +43,9 @@ template<class kind, int length>  int RingBuffer<kind, length>::capacity(){
 }
 
 template<class kind, int length>  int RingBuffer<kind, length>::size(){
-	//return((this->tail>this->head)?length:0)+this->head-tail;
-	__disable_irq();
-	int i = head - tail + ((tail > head)?length:0);
-	__enable_irq();
-	return i;
+    int h = this->head;
+    int t = this->tail;
+    return (h - t) & (length - 1);
 }
 
 template<class kind, int length> int RingBuffer<kind, length>::next_block_index(int index){
@@ -62,8 +61,10 @@ template<class kind, int length> int RingBuffer<kind, length>::prev_block_index(
 }
 
 template<class kind, int length> void RingBuffer<kind, length>::push_back(kind object){
-    this->buffer[this->head] = object;
-    this->head = (head+1)&(length-1);
+    int h = this->head;
+    this->buffer[h] = object;
+    std::atomic_signal_fence(std::memory_order_release);
+    this->head = (h + 1) & (length - 1);
 }
 
 template<class kind, int length> kind* RingBuffer<kind, length>::get_head_ref(){
@@ -106,8 +107,10 @@ template<class kind, int length> kind* RingBuffer<kind, length>::get_ref(int ind
 }
 
 template<class kind, int length> void RingBuffer<kind, length>::pop_front(kind &object){
-    object = this->buffer[this->tail];
-    this->tail = (this->tail+1)&(length-1);
+    int t = this->tail;
+    object = this->buffer[t];
+    std::atomic_signal_fence(std::memory_order_release);
+    this->tail = (t + 1) & (length - 1);
 }
 
 template<class kind, int length> void RingBuffer<kind, length>::delete_tail(){
