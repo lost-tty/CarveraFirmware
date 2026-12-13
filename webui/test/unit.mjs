@@ -209,8 +209,9 @@ const simHold = { mount: 'none', tall: [false, false], blockOn: true,
                   block: { x: 0, y: 0, z: 0, w: 40, d: 30, h: 10 }, round: { dia: 30, len: 60 } };
 const simDb = normalizeTools({ library: [{ id: 't1', name: 'Flat', type: 'end_mill', dia: 3.175 }], rack: { 1: 't1' } });
 const simRes = createSim(simTp, simHold, RACK, [0, 0, -160.6], [], simDb).advanceTo(simTp.cuts.length);
-check(simRes.mesh.length > 0 && simRes.counts.rapid >= 1 && simRes.counts.bed === 0,
-      '3-axis sim carves stock and flags rapid-in-stock collision');
+check(simRes.hmap && simRes.hmap.nx === 400 && simRes.hmap.ny === 300 &&
+      simRes.hmap.h.some(v => v < 65535) && simRes.counts.rapid >= 1 && simRes.counts.bed === 0,
+      '3-axis sim carves 0.1mm heightmap stock and flags rapid-in-stock collision');
 const rotTp = toolpath(['G90', 'T1 M6', 'G0 X10 Y0 Z20 A0', 'G1 Z10 F300', 'G1 A90 F300']);
 const rotHold = { mount: 'rotary', tall: [false, false], blockOn: false,
                   block: { x: 0, y: 0, z: 0, w: 40, d: 30, h: 10 }, round: { dia: 30, len: 40, jawMode: 0 } };

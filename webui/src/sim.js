@@ -17,7 +17,6 @@ function cutterLo(tool, shape, r, r2, d2) {
 
 const UNCUT = [0.56, 0.48, 0.36];
 const CARVED = [0.84, 0.78, 0.65];
-const THRU = [0.22, 0.23, 0.27];
 const SIDE = [0.46, 0.39, 0.30];
 const WARN_RAPID = [1.0, 0.25, 0.20];
 const WARN_GOUGE = [1.0, 0.55, 0.12];
@@ -53,109 +52,74 @@ function pushWarn(arr, x0, y0, z0, x1, y1, z1, c) {
 
 function createBlockField(block, bz) {
   const maxDim = Math.max(block.w, block.d, 1);
-  const cell = Math.max(0.2, maxDim / 240);
-  const nx = Math.max(8, Math.min(240, Math.round(block.w / cell)));
-  const ny = Math.max(8, Math.min(240, Math.round(block.d / cell)));
+  const cell = Math.max(0.1, maxDim / 1024);
+  const nx = Math.max(8, Math.min(1024, Math.round(block.w / cell)));
+  const ny = Math.max(8, Math.min(1024, Math.round(block.d / cell)));
   const dx = block.w / nx, dy = block.d / ny;
   const x0 = block.x, y0 = block.y;
-  const botZ = bz + block.z, topZ = botZ + block.h;
-  const stride = nx + 1;
-  const h = new Float32Array(stride * (ny + 1));
-  const nrm = new Float32Array(stride * (ny + 1) * 3);
-  const out = new Float32Array((nx * ny * 2 + (nx + ny) * 4) * 30);
-  const topFloats = nx * ny * 60;
-  let dJ0 = 0, dJ1 = ny, ver = 0;
-  const markAll = () => { dJ0 = 0; dJ1 = ny; };
-  const reset = () => { h.fill(topZ); markAll(); };
+  const botZ = bz + block.z, topZ = botZ + block.h, dz = Math.max(0.1, topZ - botZ);
+  const h = new Uint16Array(nx * ny);
+  let dJ0 = 0, dJ1 = ny - 1, ver = 0;
+  const markAll = () => { dJ0 = 0; dJ1 = ny - 1; };
+  const reset = () => { h.fill(65535); markAll(); };
   reset();
 
   const inStock = (x, y, z) => {
-    const i = Math.round((x - x0) / dx), j = Math.round((y - y0) / dy);
-    return i >= 0 && i <= nx && j >= 0 && j <= ny && z < h[j * stride + i] - 0.15;
+    const i = Math.floor((x - x0) / dx), j = Math.floor((y - y0) / dy);
+    if (i < 0 || i >= nx || j < 0 || j >= ny) return false;
+    return z < botZ + (h[j * nx + i] / 65535) * dz - 0.15;
   };
 
-  const carveAt = (x, y, z, _a, tool, r, shape) => {
-    if (z >= topZ) return;
-    const r2 = r * r;
-    const i0 = Math.max(0, Math.floor((x - r - x0) / dx));
-    const i1 = Math.min(nx, Math.ceil((x + r - x0) / dx));
-    const j0 = Math.max(0, Math.floor((y - r - y0) / dy));
-    const j1 = Math.min(ny, Math.ceil((y + r - y0) / dy));
+  const cl = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const carveSeg = (sx0, sy0, sz0, sx1, sy1, sz1, tool, r, shape) => {
+    if (sz0 >= topZ && sz1 >= topZ) return;
+    const vx = sx1 - sx0, vy = sy1 - sy0, vz = sz1 - sz0;
+    const len2 = vx * vx + vy * vy, r2 = r * r;
+    const i0 = Math.max(0, Math.floor((Math.min(sx0, sx1) - r - x0) / dx));
+    const i1 = Math.min(nx - 1, Math.floor((Math.max(sx0, sx1) + r - x0) / dx));
+    const j0 = Math.max(0, Math.floor((Math.min(sy0, sy1) - r - y0) / dy));
+    const j1 = Math.min(ny - 1, Math.floor((Math.max(sy0, sy1) + r - y0) / dy));
+    if (i0 > i1 || j0 > j1) return;
+    const invDz = 65535 / dz, invLen2 = len2 > 1e-12 ? 1 / len2 : 0;
+    const flatConst = shape === 'flat' && Math.abs(vz) < 1e-6;
+    const qConst = flatConst ? cl(Math.round((sz0 - botZ) * invDz), 0, 65535) : 0;
+    const absVy = Math.abs(vy), row0x = x0 + 0.5 * dx - sx0;
     let hit = false;
     for (let j = j0; j <= j1; j++) {
-      const py = y0 + j * dy - y, py2 = py * py;
-      const row = j * stride;
-      for (let i = i0; i <= i1; i++) {
-        const px = x0 + i * dx - x, d2 = px * px + py2;
+      const py = y0 + (j + 0.5) * dy;
+      let ri0 = i0, ri1 = i1;
+      if (absVy > 1e-6) {
+        const xa = sx0 + cl((py - r - sy0) / vy, 0, 1) * vx;
+        const xb = sx0 + cl((py + r - sy0) / vy, 0, 1) * vx;
+        ri0 = Math.max(ri0, Math.floor((Math.min(xa, xb) - r - x0) / dx));
+        ri1 = Math.min(ri1, Math.floor((Math.max(xa, xb) + r - x0) / dx));
+      }
+      const row = j * nx, oy = py - sy0;
+      for (let i = ri0, ox = row0x + ri0 * dx; i <= ri1; i++, ox += dx) {
+        const t = invLen2 ? cl((ox * vx + oy * vy) * invLen2, 0, 1) : 0;
+        const ex = ox - t * vx, ey = oy - t * vy, d2 = ex * ex + ey * ey;
         if (d2 > r2) continue;
-        const cz = Math.max(botZ, z + cutterLo(tool, shape, r, r2, d2));
-        if (cz < h[row + i]) { h[row + i] = cz; hit = true; }
+        const q = flatConst ? qConst
+          : cl(Math.round((sz0 + t * vz + cutterLo(tool, shape, r, r2, d2) - botZ) * invDz), 0, 65535);
+        if (q < h[row + i]) { h[row + i] = q; hit = true; }
       }
     }
     if (hit) {
-      if (j0 - 1 < dJ0) dJ0 = Math.max(0, j0 - 1);
-      if (j1 + 1 > dJ1) dJ1 = Math.min(ny, j1 + 1);
+      if (j0 < dJ0) dJ0 = j0;
+      if (j1 > dJ1) dJ1 = j1;
     }
   };
 
-  const buildMesh = (force = true) => {
-    if (ver && (!force || dJ0 > dJ1)) return out;
-    // Update smooth normals & top-surface quads only for dirty rows [dJ0..dJ1].
-    for (let j = dJ0; j <= dJ1; j++) {
-      const j0 = j > 0 ? j - 1 : 0, j1 = j < ny ? j + 1 : ny;
-      const invDy = 1 / ((j1 - j0) * dy);
-      const r = j * stride, r0 = j0 * stride, r1 = j1 * stride;
-      for (let i = 0; i <= nx; i++) {
-        const i0 = i > 0 ? i - 1 : 0, i1 = i < nx ? i + 1 : nx;
-        const dzdx = (h[r + i1] - h[r + i0]) / ((i1 - i0) * dx);
-        const dzdy = (h[r1 + i] - h[r0 + i]) * invDy;
-        const inv = 1 / Math.hypot(-dzdx, -dzdy, 1);
-        const p3 = (r + i) * 3;
-        nrm[p3] = -dzdx * inv; nrm[p3 + 1] = -dzdy * inv; nrm[p3 + 2] = inv;
-      }
-    }
-    const qj0 = Math.max(0, dJ0 - 1), qj1 = Math.min(ny - 1, dJ1);
-    const vtx = (o, x, y, idx, col) => {
-      const p3 = idx * 3;
-      putV(out, o, x, y, h[idx], nrm[p3], nrm[p3 + 1], nrm[p3 + 2], col);
-    };
-    for (let j = qj0; j <= qj1; j++) {
-      const ya = y0 + j * dy, yb = ya + dy;
-      const r0 = j * stride, r1 = r0 + stride;
-      let o = j * nx * 60;
-      for (let i = 0; i < nx; i++) {
-        const xa = x0 + i * dx, xb = xa + dx;
-        const i00 = r0 + i, i10 = i00 + 1, i01 = r1 + i, i11 = i01 + 1;
-        const minZ = Math.min(h[i00], h[i10], h[i01], h[i11]);
-        const col = minZ <= botZ + 0.02 ? THRU : minZ < topZ - 0.02 ? CARVED : UNCUT;
-        vtx(o, xa, ya, i00, col); vtx(o + 10, xb, ya, i10, col); vtx(o + 20, xb, yb, i11, col);
-        vtx(o + 30, xa, ya, i00, col); vtx(o + 40, xb, yb, i11, col); vtx(o + 50, xa, yb, i01, col);
-        o += 60;
-      }
-    }
-    // 4 outer axis-aligned walls (constant normals)
-    let o = topFloats;
-    const wall = (ax, ay, az1, bx, by, bz1, wnx, wny) => {
-      o = putQuad(out, o, [ax, ay, botZ], [bx, by, botZ], [bx, by, bz1], [ax, ay, az1], wnx, wny, 0, SIDE);
-    };
-    for (let i = 0; i < nx; i++) {
-      const xa = x0 + i * dx, xb = xa + dx;
-      wall(xa, y0, h[i], xb, y0, h[i + 1], 0, -1);
-      wall(xb, y0 + block.d, h[ny * stride + i + 1], xa, y0 + block.d, h[ny * stride + i], 0, 1);
-    }
-    for (let j = 0; j < ny; j++) {
-      const ya = y0 + j * dy, yb = ya + dy;
-      wall(x0, yb, h[(j + 1) * stride], x0, ya, h[j * stride], -1, 0);
-      wall(x0 + block.w, ya, h[j * stride + nx], x0 + block.w, yb, h[(j + 1) * stride + nx], 1, 0);
-    }
-    dJ0 = ny + 1; dJ1 = -1;
-    ver++;
-    return out;
+  const clear = () => { dJ0 = ny; dJ1 = -1; };
+  const buildMesh = () => {
+    if (dJ0 <= dJ1) ver++;
+    return { h, nx, ny, min: [x0, y0, botZ], sz: [block.w, block.d, dz],
+             dirty: dJ0 <= dJ1 ? [dJ0, dJ1] : null, clear };
   };
 
   const snap = () => h.slice();
   const restore = s => { h.set(s); markAll(); };
-  return { cell, reset, snap, restore, inStock, carveAt, buildMesh, version: () => ver };
+  return { cell, reset, snap, restore, inStock, carveSeg, buildMesh, version: () => ver };
 }
 
 function createRotaryField(c, round) {
@@ -373,8 +337,8 @@ export function createSim(tp, hold, rackAt, offset, parts, toolsDb, rotDeg = 0, 
   let rapidHits = 0, bedHits = 0, anchorHits = 0;
   const warn = [];
   let warnBuf = new Float32Array(0), warnDirty = false;
-  // Lightweight keyframe snapshots (~8 across the job) so scrubbing backward doesn't replay from 0.
-  const snapEvery = Math.max(16, Math.ceil(nSegs / 8));
+  // Lightweight keyframe snapshots (~4 across the job) so scrubbing backward doesn't replay from 0.
+  const snapEvery = Math.max(16, Math.ceil(nSegs / 3));
   const snaps = [];
 
   const reset = () => {
@@ -400,28 +364,31 @@ export function createSim(tp, hold, rackAt, offset, parts, toolsDb, rotDeg = 0, 
     const spec = slotTool(toolsDb, t > 0 ? t : 1) || FALLBACK_TOOL;
     const r = (spec.dia > 0 ? spec.dia : 3.175) * 0.5, shape = toolShape(spec);
     const len = Math.hypot(sx1 - sx0, sy1 - sy0, sz1 - sz0, Math.abs(sa1 - sa0) * 0.3);
-    const steps = Math.max(1, Math.min(200, Math.ceil(len / Math.max(field.cell * 0.55, 0.3))));
-
-    let segRapid = false, segBed = false, segAnchor = false;
-    for (let s = 0; s <= steps; s++) {
-      const f = s / steps;
-      const x = sx0 + (sx1 - sx0) * f, y = sy0 + (sy1 - sy0) * f, z = sz0 + (sz1 - sz0) * f;
-      const a = sa0 + (sa1 - sa0) * f;
-      if (!rotary && z < bedLimit - 0.05) segBed = true;
-      if (!rotary && anchors.length) {
-        const [mx, my] = toMcs(x, y);
-        if (hitAnchor(mx, my, z, r, anchors)) segAnchor = true;
-      }
-      if (!isCut) {
-        if (field.inStock(x, y, z, a)) segRapid = true;
-      } else {
-        field.carveAt(x, y, z, a, spec, r, shape);
+    let segRapid = false, segBed = !rotary && Math.min(sz0, sz1) < bedLimit - 0.05, segAnchor = false;
+    if (!rotary && isCut) field.carveSeg(sx0, sy0, sz0, sx1, sy1, sz1, spec, r, shape);
+    if (rotary || !isCut || anchors.length) {
+      const stepD = rotary ? Math.max(field.cell * 0.55, 0.3) : Math.max(r * 0.5, 0.5);
+      const steps = Math.max(1, Math.min(200, Math.ceil(len / stepD)));
+      for (let s = 0; s <= steps; s++) {
+        const f = s / steps;
+        const x = sx0 + (sx1 - sx0) * f, y = sy0 + (sy1 - sy0) * f, z = sz0 + (sz1 - sz0) * f;
+        const a = sa0 + (sa1 - sa0) * f;
+        if (!rotary && anchors.length) {
+          const [mx, my] = toMcs(x, y);
+          if (hitAnchor(mx, my, z, r, anchors)) segAnchor = true;
+        }
+        if (!isCut) {
+          if (field.inStock(x, y, z, a)) segRapid = true;
+        } else if (rotary) {
+          field.carveAt(x, y, z, a, spec, r, shape);
+        }
       }
     }
     const m0 = toMcs(sx0, sy0), m1 = toMcs(sx1, sy1);
-    if (segRapid) { rapidHits++; pushWarn(warn, m0[0], m0[1], sz0, m1[0], m1[1], sz1, WARN_RAPID); warnDirty = true; }
-    if (segBed) { bedHits++; pushWarn(warn, m0[0], m0[1], sz0, m1[0], m1[1], sz1, WARN_GOUGE); warnDirty = true; }
-    if (segAnchor) { anchorHits++; pushWarn(warn, m0[0], m0[1], sz0, m1[0], m1[1], sz1, WARN_RAPID); warnDirty = true; }
+    const addW = c => { pushWarn(warn, m0[0], m0[1], sz0, m1[0], m1[1], sz1, c); warnDirty = true; };
+    if (segRapid) { rapidHits++; addW(WARN_RAPID); }
+    if (segBed) { bedHits++; addW(WARN_GOUGE); }
+    if (segAnchor) { anchorHits++; addW(WARN_RAPID); }
     tip = [m1[0], m1[1], sz1];
     curA = sa1; curTool = t; curLine = tp.lines[i];
   };
@@ -459,10 +426,12 @@ export function createSim(tp, hold, rackAt, offset, parts, toolsDb, rotDeg = 0, 
     const time = curSeg >= nSegs
       ? totalSec
       : segTimes[curSeg] + (segTimes[curSeg + 1] - segTimes[curSeg]) * curFrac;
+    const mesh = field.buildMesh(meshNow);
     return {
       seg: curSeg, time, totalSec, total: nSegs, tip, a: curA, tool: curTool, line: curLine,
       counts: { rapid: rapidHits, bed: bedHits, anchor: anchorHits },
-      mesh: field.buildMesh(meshNow),
+      mesh: rotary ? mesh : null,
+      hmap: rotary ? null : mesh,
       meshVer: field.version(),
       warnLines: warnBuf,
       rotaryAxis: rotary ? [c.y, c.z] : null,

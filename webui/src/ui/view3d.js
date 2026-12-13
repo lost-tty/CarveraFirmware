@@ -99,12 +99,7 @@ function toolMesh(spec, len, hasCollar) {
   return new Float32Array(out);
 }
 
-function defaultCamera() {
-  const r = rack();
-  return hasRack(r)
-    ? { target: defaultCameraTarget(r), ...ISO, scale: 0.6 }
-    : { target: [0, 0, -150], ...ISO, scale: 0.6 };
-}
+const defaultCamera = () => ({ target: defaultCameraTarget(rack()), ...ISO, scale: 0.6 });
 
 function hitX(r, p) {
   const oy = r.origin[1] - p.at[1], oz = r.origin[2] - p.at[2];
@@ -287,9 +282,10 @@ export function View3d() {
       : [0, 0, bz]));
   const placed = { ...hold, block };
   const ko = s.keepout;
-  const key = JSON.stringify([placed, at, ko, L]);
+  const key = JSON.stringify([placed, at]);
+  const zonesKey = JSON.stringify([key, ko, L]);
   const parts = useMemo(() => machineModel(at, placed), [key]);
-  const zones = useMemo(() => keepoutBoxes(at, placed, ko, L), [key]);
+  const zones = useMemo(() => keepoutBoxes(at, placed, ko, L), [zonesKey]);
   const [showZones, setShowZones] = useState(true);
 
   const simOff = wcsOff ? [wcsOff[0] + g52[0], wcsOff[1] + g52[1], wcsOff[2] + g52[2]] : offset;
@@ -304,8 +300,21 @@ export function View3d() {
     }
     const eng = createSim(tp, placed, at, simOff, parts, s.tools, rotXYDeg, simPiv);
     simRef.current = eng;
-    setSimState(eng.advanceTo(eng.total));
     setSimPlay(false);
+    let raf = 0, seg = 0;
+    const pump = () => {
+      const t0 = performance.now();
+      let st;
+      while (seg < eng.total) {
+        seg = Math.min(eng.total, seg + 64);
+        st = eng.advanceTo(seg, 0, seg >= eng.total);
+        if (performance.now() - t0 >= 12) break;
+      }
+      setSimState(st);
+      if (seg < eng.total) raf = requestAnimationFrame(pump);
+    };
+    pump();
+    return () => cancelAnimationFrame(raf);
   }, [simOn, tp, key, offKey, s.tools]);
 
   useEffect(() => {
@@ -349,9 +358,12 @@ export function View3d() {
     r.set(b.scene, solids(parts.filter(p => p.colour !== 'stock')));
     r.set(b.stock, solids(parts.filter(p => p.colour === 'stock')));
     r.set(b.wire, wireframe(parts));
+    b.sceneKey = key;
+  };
+  const setZones = () => {
     r.set(b.zones, solids(zones));
     r.set(b.zonesWire, wireframe(zones));
-    b.sceneKey = key;
+    b.zonesKey = zonesKey;
   };
   if (r && !b.scene) {
     b.scene = r.buffer(EMPTY, true);
@@ -362,11 +374,15 @@ export function View3d() {
       { kind: 'cyl', at: [0, 0, 16], r: 22, h: 68, colour: 'frame' },
     ]), true);
     for (const k of ['tool', 'turning', 'lvlMesh', 'bndMesh', 'simMesh', 'zones']) b[k] = r.buffer(EMPTY, true);
+    b.simHmap = r.hmapTex();
     for (const k of ['mark', 'rapids', 'cuts', 'done', 'sel', 'here', 'lvlLine', 'drop', 'hover', 'bndLine', 'simWarn', 'zonesWire'])
       b[k] = r.buffer(EMPTY, false);
     setScene();
+    setZones();
   }
-  if (r && b.sceneKey !== key) setScene();
+  const sync = (k, v, fn) => { if (r && b[k] !== v) { fn(); b[k] = v; } };
+  sync('sceneKey', key, setScene);
+  sync('zonesKey', zonesKey, setZones);
   const activeToolN = simOn
     ? (simState && simState.tool > 0 ? simState.tool : ((tp && tp.toolList[0]) || (tool.n > 0 ? tool.n : 1)))
     : tool.n;
@@ -378,12 +394,9 @@ export function View3d() {
   const toolKey = `${drawLen.toFixed(2)} ${hasCollar ? 1 : 0} ` + (activeSpec
     ? `${activeSpec.type} ${activeSpec.dia} ${activeSpec.loc} ${activeSpec.shank} ${activeSpec.angle || 0} ${activeSpec.tip || 0} ${activeSpec.neck || 0}`
     : `${tool.dia}`);
-  if (r && b.toolKey !== toolKey) {
-    r.set(b.tool, toolMesh(activeSpec || { dia: tool.dia, type: 'end_mill' }, drawLen, hasCollar));
-    b.toolKey = toolKey;
-  }
+  sync('toolKey', toolKey, () => r.set(b.tool, toolMesh(activeSpec || { dia: tool.dia, type: 'end_mill' }, drawLen, hasCollar)));
   const turnKey = hold.mount === 'rotary' ? `${a} ${key}` : '';
-  if (r && b.turnKey !== turnKey) {
+  sync('turnKey', turnKey, () => {
     const mark = [];
     if (hold.mount === 'rotary') {
       const c = chuck(at, hold), sr = hold.round.dia / 2;
@@ -393,8 +406,7 @@ export function View3d() {
     }
     r.set(b.turning, hold.mount === 'rotary' ? chuckJaws(at, hold, a) : EMPTY);
     r.set(b.mark, new Float32Array(mark));
-    b.turnKey = turnKey;
-  }
+  });
   const doneLine = s.job.known && s.done && s.done.key === `${s.job.path} ${s.job.size}`
     ? s.done.line : 0;
   const wrapA = hold.mount === 'rotary' && !!(tp && tp.aVals);
@@ -422,14 +434,8 @@ export function View3d() {
     b.line = -1;
     b.selLine = -1;
   }
-  if (r && b.selLine !== s.selLine) {
-    r.set(b.sel, lineSegs(tp, s.selLine, SEL, wrapA));
-    b.selLine = s.selLine;
-  }
-  if (r && b.line !== s.job.line) {
-    r.set(b.here, lineSegs(tp, s.job.line, LINE_NOW, wrapA));
-    b.line = s.job.line;
-  }
+  sync('selLine', s.selLine, () => r.set(b.sel, lineSegs(tp, s.selLine, SEL, wrapA)));
+  sync('line', s.job.line, () => r.set(b.here, lineSegs(tp, s.job.line, LINE_NOW, wrapA)));
   const doneVerts = b.cutLines && doneLine > 0 ? lowerBound(b.cutLines, doneLine) * 2 : 0;
 
   const stockTopZ = hold.mount !== 'rotary' && hold.blockOn ? bz + block.z + block.h : null;
@@ -457,10 +463,7 @@ export function View3d() {
   const dropKey = mode === '3d' && tip
     ? `${tip[0].toFixed(2)} ${tip[1].toFixed(2)} ${tip[2].toFixed(2)} ${dropZ.toFixed(2)}`
     : '';
-  if (r && b.dropKey !== dropKey) {
-    r.set(b.drop, dropKey ? crossLines(tip[0], tip[1], dropZ + 0.15, 6, 1.5, DROP, tip[2]) : EMPTY);
-    b.dropKey = dropKey;
-  }
+  sync('dropKey', dropKey, () => r.set(b.drop, dropKey ? crossLines(tip[0], tip[1], dropZ + 0.15, 6, 1.5, DROP, tip[2]) : EMPTY));
   if (r && mode !== '3d' && b.hoverOn) {
     r.set(b.hover, EMPTY);
     b.hoverOn = false;
@@ -485,18 +488,29 @@ export function View3d() {
                                           by0 < bed.y0 || by1 > bed.y1);
   const bndKey = showBounds && hasBounds
     ? `${tp.lo.join(',')} ${tp.hi.join(',')} ${outOfBed ? 1 : 0}` : '';
-  if (r && b.bndKey !== bndKey) {
+  sync('bndKey', bndKey, () => {
     const [bm, bl] = bndKey ? boundsBuffers(tp.lo, tp.hi, outOfBed) : [EMPTY, EMPTY];
     r.set(b.bndMesh, bm);
     r.set(b.bndLine, bl);
-    b.bndKey = bndKey;
-  }
+  });
 
   const simMeshVer = simState ? simState.meshVer : 0;
-  if (r && (b.simMeshVer !== simMeshVer || b.simOn !== simOn)) {
-    r.set(b.simMesh, simState ? simState.mesh : EMPTY);
+  if (r && (b.simMeshVer !== simMeshVer || b.simOn !== simOn || b.simEng !== simRef.current)) {
+    if (simState && simState.hmap) {
+      const hm = simState.hmap;
+      const boxKey = `${hm.min.join()}|${hm.sz.join()}`;
+      if (b.simBoxKey !== boxKey) {
+        r.set(b.simMesh, solids([{ kind: 'box', min: hm.min, max: hm.min.map((v, i) => v + hm.sz[i]), colour: 'stock' }]));
+        b.simBoxKey = boxKey;
+      }
+      if (hm.dirty) { r.setHmap(b.simHmap, hm.h, hm.nx, hm.ny, hm.dirty[0], hm.dirty[1]); hm.clear(); }
+    } else {
+      r.set(b.simMesh, simState && simState.mesh ? simState.mesh : EMPTY);
+      b.simBoxKey = '';
+    }
     b.simMeshVer = simMeshVer;
     b.simOn = simOn;
+    b.simEng = simRef.current;
   }
   const simWarnLen = simState ? simState.warnLines.length : 0;
   if (r && b.simWarnLen !== simWarnLen) {
@@ -534,9 +548,15 @@ export function View3d() {
     }
     if (mode === '3d') {
       if (simState) {
-        const simMvp = simState.rotaryAxis
-          ? rotAroundX(mx.mvp, simState.rotaryAxis[0], simState.rotaryAxis[1], simState.a) : stockMvp;
-        draws.push({ b: b.simMesh, depth: true, mvp: simMvp });
+        if (simState.hmap) {
+          const hm = simState.hmap;
+          const [fx, fy] = rotXY(mx.fwd[0], mx.fwd[1], -rotXYDeg);
+          draws.push({ hmap: b.simHmap, b: b.simMesh, min: hm.min, sz: hm.sz, dir: [fx, fy, mx.fwd[2]], mvp: stockMvp });
+        } else {
+          const simMvp = simState.rotaryAxis
+            ? rotAroundX(mx.mvp, simState.rotaryAxis[0], simState.rotaryAxis[1], simState.a) : stockMvp;
+          draws.push({ b: b.simMesh, depth: true, mvp: simMvp });
+        }
         draws.push({ b: b.simWarn, depth: false });
       } else {
         draws.push({ b: b.stock, depth: true, depthWrite: false, mvp: stockMvp });
@@ -732,22 +752,15 @@ export function View3d() {
           },
         }, `T${t}`);
       }),
-      simState && simState.counts.rapid > 0 && h('span', {
-        class: 'bounds-pill warn', title: `${simState.counts.rapid} rapid hits`,
-      }, 'Rapid in stock'),
-      simState && simState.counts.bed > 0 && h('span', {
-        class: 'bounds-pill warn', title: `${simState.counts.bed} bed gouges`,
-      }, 'Bed gouge'),
-      simState && simState.counts.anchor > 0 && h('span', {
-        class: 'bounds-pill warn', title: `${simState.counts.anchor} anchor hits`,
-      }, 'Anchor hit')),
+      simState && [['rapid', 'rapid hits', 'Rapid in stock'], ['bed', 'bed gouges', 'Bed gouge'],
+                   ['anchor', 'anchor hits', 'Anchor hit']].map(([k, t, l]) =>
+        simState.counts[k] > 0 && h('span', { key: k, class: 'bounds-pill warn',
+          title: `${simState.counts[k]} ${t}` }, l))),
 
-    wcsAt && h('div', { class: 'wcs-pin', style: `left:${wcsAt[0].toFixed(1)}px;top:${wcsAt[1].toFixed(1)}px` },
-      h('span', { class: 'wcs-cross', style: wcsTf }),
-      h('span', { class: 'wcs-lbl' }, wcs || 'W0')),
-    g52At && h('div', { class: 'wcs-pin', style: `left:${g52At[0].toFixed(1)}px;top:${g52At[1].toFixed(1)}px` },
-      h('span', { class: 'wcs-cross', style: `color:var(--orange);${wcsTf}` }),
-      h('span', { class: 'wcs-lbl', style: 'color:var(--orange)' }, 'G52')),
+    [[wcsAt, wcs || 'W0', ''], [g52At, 'G52', 'color:var(--orange);']].map(([pt, lbl, col]) =>
+      pt && h('div', { key: lbl, class: 'wcs-pin', style: `left:${pt[0].toFixed(1)}px;top:${pt[1].toFixed(1)}px` },
+        h('span', { class: 'wcs-cross', style: col + wcsTf }),
+        h('span', { class: 'wcs-lbl', style: col }, lbl))),
     headAt && h('div', { class: 'head-pin ' + headCls,
                          style: `left:${headAt[0].toFixed(1)}px;top:${headAt[1].toFixed(1)}px` },
       mode === '2d' && h('span', { class: 'head-ret' }),
