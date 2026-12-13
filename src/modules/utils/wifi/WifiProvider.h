@@ -78,6 +78,8 @@ private:
     void sub_flashread(std::string args, StreamOutput* stream);
     void sub_flashwrite(std::string args, StreamOutput* stream);
     void sub_ota(std::string args, StreamOutput* stream);
+    void sub_reset(std::string args, StreamOutput* stream);
+    void sub_status(std::string args, StreamOutput* stream);
     void start_flash(bool write, std::string args, StreamOutput* stream);
     void service_flash();
     struct FlashTransfer;
@@ -92,21 +94,33 @@ private:
     void M8266WIFI_Module_Hardware_Reset(void);
     u8 M8266WIFI_Module_Init_Via_SPI();
     void init_wifi_module();
+    void ensure_links();
+    bool links_ready() const { return console_ready && beacon_ready && (web == nullptr || web_ready); }
+    void kick_sta_reconnect();
+    void print_link_status(const char* prefix, StreamOutput* stream) const;
     void query_wifi_status();
 
     uint32_t ip_to_int(char* ip_addr);
     void int_to_ip(uint32_t i_ip, char *ip_addr);
     void get_broadcast_from_ip_and_netmask(char *broadcast_addr, char *ip_addr, char *netmask);
 
-    uint8_t getNextLinkNo();
-    uint8_t next_available_link_no;
     bool setup_tcp_server(u8 link_no, u16 port, u8 max_clients);
 
     WebServer* web = nullptr;
-    u8 web_link_no = 0xFF;
+    u8 web_link_no = 2;
+    uint16_t web_port = 0;
+    uint8_t web_max_clients = 0;
+    mbed::InterruptIn* data_pin = nullptr;
 
+    bool wifi_enabled = false;
     bool console_ready = false;
     bool beacon_ready = false;
+    bool web_ready = false;
+    bool sta_user_disconnected = false;
+    uint8_t spi_fail_streak = 0;
+    uint8_t retry_ticks = 0;
+    uint8_t retry_interval = 10;
+    uint8_t sta_down_ticks = 0;
     char ap_address[16];
     char ap_netmask[16];
     char sta_address[16];

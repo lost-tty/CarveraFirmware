@@ -10,6 +10,7 @@
 #include "task.h"
 #include "semphr.h"
 #include "libs/MainWake.h"
+#include "libs/Watchdog.h"
 #include "SimpleShell.h"
 #include "modules/utils/simpleshell/FileTransfer.h"
 #include "modules/utils/webserver/WebServer.h"
@@ -89,8 +90,9 @@ void WifiProvider::on_module_loaded()
 {
     udp_link_no = 0;
     tcp_link_no = 1;
-    next_available_link_no = 2;
+    web_link_no = 2;
     wifi_init_ok = false;
+    ap_address[0] = ap_netmask[0] = '\0';
 
     const WifiConfig &wifi_config = ConfigTable::config<WifiConfig>(wifi_provider_config_groups);
     configure(&wifi_config);
@@ -98,15 +100,12 @@ void WifiProvider::on_module_loaded()
         // Not needed; free up resources
         return;
     }
-
-    // Initialize WiFi module
-    this->init_wifi_module();
+    wifi_enabled = true;
 
     // high while the module holds data; without it the link asks the module every few ms
     Pin pin;
     pin.from_spec(wifi_config.interrupt_pin);
     pin.as_input();
-    mbed::InterruptIn* data_pin = nullptr;
     if (pin.port_number == 0 || pin.port_number == 2) {
         static mbed::InterruptIn data(port_pin((PortName)pin.port_number, pin.pin));
         data_pin = &data;
@@ -115,11 +114,12 @@ void WifiProvider::on_module_loaded()
         printk("Error: WiFi interrupt pin must be on P0 or P2.\n");
     }
     console.attach(&link, tcp_link_no);
-    if (wifi_init_ok)
-        link.start(tcp_link_no, data_pin);
+
+    // Initialize WiFi module (and start link if ready)
+    this->init_wifi_module();
 
     static const SimpleShell::Command k_cmds[] = {
-        { "wifi", &WifiProvider::shell, "wifi webserver|tcp|clients|flashread|flashwrite|ota", SimpleShell::ACTION },
+        { "wifi", &WifiProvider::shell, "wifi status|webserver|tcp|clients|reset|flashread|flashwrite|ota", SimpleShell::ACTION },
         { "net",  net_cmd,              "net - display network status",                        SimpleShell::ACTION },
         { "ap",   ap_cmd,               "ap [channel] - configure access point",               SimpleShell::ACTION },
         { "wlan", wlan_cmd,             "wlan [ssid] [password] [-d] [-e] - configure WLAN",   SimpleShell::ACTION },
@@ -220,12 +220,14 @@ void WifiProvider::query_ap_param(Gcode *gcode)
 }
 
 const SimpleShell::Sub<WifiProvider> WifiProvider::SUBS[] = {
+    {"status", &WifiProvider::sub_status, "- show SPI, links, STA and AP status"},
     {"flashread", &WifiProvider::sub_flashread, "<address> <length> <sd-file> - dump module flash"},
     {"flashwrite", &WifiProvider::sub_flashwrite, "<address> <sd-file> - program and verify module flash"},
     {"ota", &WifiProvider::sub_ota, "- start the module's own OTA update"},
     {"webserver", &WifiProvider::sub_webserver, "on [port] | off - the module's own web server"},
     {"clients", &WifiProvider::sub_clients, "- the console sessions and the module's client list"},
     {"tcp", &WifiProvider::sub_tcp, "- the console server's TCP window"},
+    {"reset", &WifiProvider::sub_reset, "- hardware-reset and re-initialize the wifi module"},
     {nullptr, nullptr, nullptr},
 };
 
@@ -533,18 +535,64 @@ void WifiProvider::sub_tcp(std::string, StreamOutput* stream)
                    WIFI_TCP_WINDOW);
 }
 
+void WifiProvider::print_link_status(const char* prefix, StreamOutput* stream) const
+{
+    stream->printf("%s: SPI %s, console %s, discovery %s, http %s\r\n", prefix,
+                   wifi_init_ok ? "ready" : "failed", console_ready ? "up" : "down",
+                   beacon_ready ? "up" : "down",
+                   web == nullptr ? "off" : (web_ready ? "up" : "down"));
+}
+
 void WifiProvider::sub_clients(std::string, StreamOutput* stream)
 {
-    if (!wifi_init_ok || !console_ready || !beacon_ready)
-        stream->printf("wifi startup: SPI %s, console %s, discovery %s\r\n",
-                       wifi_init_ok ? "ready" : "failed", console_ready ? "ready" : "down",
-                       beacon_ready ? "ready" : "down");
+    if (!wifi_init_ok || !links_ready())
+        print_link_status("wifi startup", stream);
     console.list(stream);
     if (web != nullptr)
         web->list(stream);
 
     stream->printf("rx queued: %s, module lists %u clients, last list status 0x%04x\n",
                    link.rx_head() ? "yes" : "no", list_count, list_status);
+}
+
+void WifiProvider::sub_reset(std::string, StreamOutput* stream)
+{
+    if (flash_transfer != nullptr) {
+        stream->printf("error:wifi flash transfer busy\r\n");
+        return;
+    }
+    init_wifi_module();
+    print_link_status("wifi reset", stream);
+}
+
+void WifiProvider::sub_status(std::string, StreamOutput* stream)
+{
+    print_link_status("wifi", stream);
+    if (!wifi_init_ok)
+        return;
+
+    u16 status = 0;
+    u8 op_mode = 0, cs = 0, len = 0;
+    char ssid[33] = {}, ip[16] = {}, mask[16] = {}, ap_ssid[33] = {};
+    {
+        ModuleLock lock;
+        M8266WIFI_SPI_Get_Opmode(&op_mode, &status);
+        M8266WIFI_SPI_Get_STA_Connection_Status(&cs, &status);
+        M8266WIFI_SPI_Query_STA_Param(STA_PARAM_TYPE_SSID, (u8*)ssid, &len, &status);
+        M8266WIFI_SPI_Query_STA_Param(STA_PARAM_TYPE_IP_ADDR, (u8*)ip, &len, &status);
+        M8266WIFI_SPI_Query_STA_Param(STA_PARAM_TYPE_NETMASK_ADDR, (u8*)mask, &len, &status);
+        M8266WIFI_SPI_Query_AP_Param(AP_PARAM_TYPE_SSID, (u8*)ap_ssid, &len, &status);
+    }
+    static const char* const k_modes[] = { "?", "STA", "AP", "STA+AP" };
+    static const char* const k_cs[] = { "idle", "connecting", "wrong-pw", "no-ap", "failed", "connected" };
+    const char* mode_s = op_mode < 4 ? k_modes[op_mode] : "?";
+    const char* cs_s = cs < 6 ? k_cs[cs] : "?";
+    stream->printf("mode: %s, STA: %s (%u) ssid=\"%s\" ip=%s mask=%s\r\n",
+                   mode_s, cs_s, cs, ssid, ip[0] ? ip : "0.0.0.0", mask[0] ? mask : "0.0.0.0");
+    stream->printf("AP:   ssid=\"%s\" ip=%s mask=%s\r\n",
+                   ap_ssid, ap_address[0] ? ap_address : "-", ap_netmask[0] ? ap_netmask : "-");
+    stream->printf("clients: %u (last list 0x%04x), rx=%s\r\n",
+                   list_count, list_status, link.rx_head() ? "yes" : "no");
 }
 
 // the module's built-in web page for the WLAN setup, not the firmware's web server; "on"
@@ -638,22 +686,51 @@ void WifiProvider::on_second_tick()
     u8 client_num = 0;
     ClientInfo clients[15];
 
-    if (!wifi_init_ok)
+    if (!wifi_init_ok) {
+        if (++retry_ticks >= retry_interval) {
+            retry_ticks = 0;
+            init_wifi_module();
+            if (!wifi_init_ok && retry_interval < 60)
+                retry_interval = retry_interval < 30 ? 30 : 60;
+        }
         return;
+    }
+
+    if (!links_ready() || ap_address[0] == '\0' || ap_netmask[0] == '\0') {
+        if (++retry_ticks >= 5) {
+            retry_ticks = 0;
+            ensure_links();
+        }
+    } else {
+        retry_ticks = 0;
+    }
 
     bool listed = false;
+    bool sta_ok = false;
     {
         ModuleLock lock;
         listed = console_ready && M8266WIFI_SPI_List_Clients_On_A_TCP_Server(
             tcp_link_no, &client_num, clients, &status);
         list_status = listed ? 0 : status;
         list_count = client_num;
-        M8266WIFI_SPI_Get_STA_Connection_Status(&connection_status, &status);
+        sta_ok = M8266WIFI_SPI_Get_STA_Connection_Status(&connection_status, &status) != 0;
     }
+    if (!listed && !sta_ok) {
+        if (flash_transfer == nullptr && ++spi_fail_streak >= 5) {
+            printk("error:wifi module unresponsive, scheduling reset\n");
+            wifi_init_ok = console_ready = beacon_ready = web_ready = false;
+            spi_fail_streak = 0;
+            retry_interval = 10;
+            retry_ticks = retry_interval;
+        }
+        return;
+    }
+    spi_fail_streak = 0;
+
     if (listed)
         console.reap(clients, std::min<u8>(client_num, 15));
 
-    if (web != nullptr) {
+    if (web != nullptr && web_ready) {
         u8 web_num = 0;
         bool web_listed = false;
         {
@@ -665,21 +742,48 @@ void WifiProvider::on_second_tick()
             web->reap(clients, std::min<u8>(web_num, 15));
     }
 
-    if (connection_status == 5) {
-        // joined: the beacon goes out on the station's network too
+    if (sta_ok && connection_status == 5) {
+        sta_down_ticks = 0;
+        bool ip_ok = false;
         {
             ModuleLock lock;
-            M8266WIFI_SPI_Query_STA_Param(STA_PARAM_TYPE_IP_ADDR, (u8*)sta_address, &param_len,
-                                          &status);
-            M8266WIFI_SPI_Query_STA_Param(STA_PARAM_TYPE_NETMASK_ADDR, (u8*)sta_netmask,
-                                          &param_len, &status);
+            ip_ok = M8266WIFI_SPI_Query_STA_Param(STA_PARAM_TYPE_IP_ADDR, (u8*)sta_address,
+                                                  &param_len, &status) != 0
+                 && M8266WIFI_SPI_Query_STA_Param(STA_PARAM_TYPE_NETMASK_ADDR, (u8*)sta_netmask,
+                                                  &param_len, &status) != 0;
         }
-        if (beacon_ready)
+        if (ip_ok && beacon_ready)
             send_beacon(sta_address, sta_netmask, client_num);
+    } else if (sta_ok && !sta_user_disconnected && ++sta_down_ticks >= 20) {
+        sta_down_ticks = 0;
+        kick_sta_reconnect();
     }
 
-    if (beacon_ready)
+    if (beacon_ready && ap_address[0] != '\0' && ap_netmask[0] != '\0')
         send_beacon(ap_address, ap_netmask, client_num);
+}
+
+void WifiProvider::kick_sta_reconnect()
+{
+    u16 status = 0;
+    u8 op_mode = 0, len = 0;
+    char ssid[33] = {};
+    char pass[65] = {};
+    u8 ok = 1;
+    {
+        ModuleLock lock;
+        if (!M8266WIFI_SPI_Get_Opmode(&op_mode, &status) || (op_mode != 1 && op_mode != 3))
+            return;
+        if (!M8266WIFI_SPI_Query_STA_Param(STA_PARAM_TYPE_SSID, (u8*)ssid, &len, &status)
+            || ssid[0] == '\0')
+            return;
+        if (!M8266WIFI_SPI_Query_STA_Param(STA_PARAM_TYPE_PASSWORD, (u8*)pass, &len, &status))
+            return;
+        // saved = 0: reconnect in RAM without wearing the module's flash
+        ok = M8266WIFI_SPI_STA_Connect_Ap((u8*)ssid, (u8*)pass, 0, 0, &status);
+    }
+    if (!ok)
+        module_error("STA reconnect", status);
 }
 
 // "name,ip,port,busy" to the network's broadcast address: how clients find the machine.
@@ -700,14 +804,16 @@ void WifiProvider::send_beacon(char* ip, char* netmask, u8 clients)
 // console server, other links' to their callbacks), then each session's commands.
 void WifiProvider::service()
 {
-    // wifi disabled in the config: no task, no queues
-    if (!link.running())
+    if (!wifi_enabled)
         return;
 
     if (beacon_due) {
         beacon_due = false;
         on_second_tick();
     }
+
+    if (!link.running())
+        return;
 
     while (WifiRxBuf* b = link.rx_head()) {
         if (b->off < b->len) {
@@ -757,24 +863,26 @@ std::string WifiProvider::scan_wlans()
     }
 
     ScannedSigs wlans[MAX_WLAN_SIGNALS];
-    // Start scanning for WLAN signals
-    locked([&] {
+    // Start scanning for WLAN signals (timeout=0 returns 0 with 0x28/0x26 while scanning)
+    u8 started = locked([&] {
         return M8266WIFI_SPI_STA_Scan_Signals(wlans, MAX_WLAN_SIGNALS, 0xff, 0, &status);
     });
-    // Wait for scan to finish
-    while (true) {
+    if (!started && (status & 0xff) != 0x28 && (status & 0xff) != 0x26)
+        return std::string();
+
+    // Wait up to 10 s for scan to finish
+    TickType_t start = xTaskGetTickCount();
+    while (xTaskGetTickCount() - start < pdMS_TO_TICKS(10000)) {
+        watchdog.alive();
         signals = locked([&] {
             return M8266WIFI_SPI_STA_Fetch_Last_Scanned_Signals(wlans, MAX_WLAN_SIGNALS, &status);
         });
         if (signals == 0) {
             if ((status & 0xff) == 0x26) {
-                // Still scanning; wait
-                delay_ms(1);
+                M8266HostIf_delay_ms(50);
                 continue;
-            } else {
-                // Scan failed
-                return std::string();
             }
+            return std::string();
         } else {
             // Prepare data for public request
             size_t n;
@@ -816,57 +924,68 @@ std::string WifiProvider::scan_wlans()
 void WifiProvider::connect_ap(struct ap_conn_info *s)
 {
     u16 status = 0;
-    u8 connection_status;
+    u8 connection_status = 0;
 
     s->has_error = false;
+    s->ip_address[0] = '\0';
     if (s->disconnect) {
-        // Disconnect from AP
-        u8 ok;
-        ok = locked([&] { return M8266WIFI_SPI_STA_DisConnect_Ap(&status); });
+        sta_user_disconnected = true;
+        u8 ok = locked([&] { return M8266WIFI_SPI_STA_DisConnect_Ap(&status); });
         if (ok == 0) {
             s->has_error = true;
             snprintf(s->error_info, sizeof(s->error_info), "Disconnect error!");
         }
-    } else {
-        // Connect to AP
-        locked([&] {
-            return M8266WIFI_SPI_STA_Connect_Ap((u8*)s->ssid, (u8*)s->password, 1, 0, &status);
-        });
-        // Wait for connection
-        while (true) {
-            locked([&] {
-                return M8266WIFI_SPI_Get_STA_Connection_Status(&connection_status, &status);
-            });
-            if (connection_status == 1) {
-                // Connecting; wait
-                delay_ms(1);
-                continue;
-            } else if (connection_status == 5) {
-                // Connection successful
-                s->has_error = false;
-                break;
-            } else {
-                // Connection failed
-                s->has_error = true;
-                if (connection_status == 0) {
-                    snprintf(s->error_info, sizeof(s->error_info), "No connection started!");
-                } else if (connection_status == 2) {
-                    snprintf(s->error_info, sizeof(s->error_info), "WiFi password incorrect!");
-                } else if (connection_status == 3) {
-                    snprintf(s->error_info, sizeof(s->error_info), "WiFi SSID not found: %s!",
-                             s->ssid);
-                } else if (connection_status == 4) {
-                    snprintf(s->error_info, sizeof(s->error_info), "Other error!");
-                }
-                break;
-            }
-        }
-        // Get IP address if connected
-        if (!s->has_error) {
-            ModuleLock lock;
-            M8266WIFI_SPI_Get_STA_IP_Addr(s->ip_address, &status);
-        }
+        return;
     }
+    sta_user_disconnected = false;
+    sta_down_ticks = 0;
+
+    if (!locked([&] {
+        return M8266WIFI_SPI_STA_Connect_Ap((u8*)s->ssid, (u8*)s->password, 1, 0, &status);
+    })) {
+        s->has_error = true;
+        snprintf(s->error_info, sizeof(s->error_info), "Connect command failed (0x%04x)!", status);
+        return;
+    }
+
+    TickType_t start = xTaskGetTickCount();
+    while (true) {
+        watchdog.alive();
+        TickType_t elapsed = xTaskGetTickCount() - start;
+        if (elapsed >= pdMS_TO_TICKS(20000)) {
+            s->has_error = true;
+            snprintf(s->error_info, sizeof(s->error_info), "Connection timed out!");
+            return;
+        }
+        if (!locked([&] {
+            return M8266WIFI_SPI_Get_STA_Connection_Status(&connection_status, &status);
+        })) {
+            s->has_error = true;
+            snprintf(s->error_info, sizeof(s->error_info), "Status query failed!");
+            return;
+        }
+        // 1 = connecting; 0, early 3 ("not found"), and early 2 (old fw < 1.2.0-A) are transient
+        if (connection_status == 1 || connection_status == 0
+            || (connection_status == 3 && elapsed < pdMS_TO_TICKS(2000))
+            || (connection_status == 2 && elapsed < pdMS_TO_TICKS(5000))) {
+            M8266HostIf_delay_ms(100);
+            continue;
+        }
+        if (connection_status == 5)
+            break;
+
+        s->has_error = true;
+        if (connection_status == 2)
+            snprintf(s->error_info, sizeof(s->error_info), "WiFi password incorrect!");
+        else if (connection_status == 3)
+            snprintf(s->error_info, sizeof(s->error_info), "WiFi SSID not found: %s!", s->ssid);
+        else
+            snprintf(s->error_info, sizeof(s->error_info), "Connection failed (%u)!", connection_status);
+        return;
+    }
+
+    ModuleLock lock;
+    M8266WIFI_SPI_Get_STA_IP_Addr(s->ip_address, &status);
 }
 
 bool WifiProvider::config_ap(AP_PARAM_TYPE type, const void* value, u8 len, const char* what)
@@ -939,57 +1058,70 @@ void WifiProvider::query_wifi_status()
     }
 }
 
-void WifiProvider::init_wifi_module()
+void WifiProvider::ensure_links()
 {
     u16 status = 0;
-    u8 param_len = 0;
+    if (!console_ready)
+        console_ready = setup_tcp_server(tcp_link_no, tcp_port, MAX_SESSIONS);
+    if (!beacon_ready) {
+        beacon_ready = locked([&] {
+            return M8266WIFI_SPI_Setup_Connection(0, udp_recv_port,
+                const_cast<char*>("192.168.4.255"), 0, udp_link_no, 3, &status);
+        });
+        if (!beacon_ready)
+            module_error("beacon link setup", status);
+    }
+    if (web != nullptr && !web_ready)
+        web_ready = setup_tcp_server(web_link_no, web_port, web_max_clients);
 
-    M8266HostIf_Init();
-    M8266WIFI_Module_Hardware_Reset();
-    if (!M8266WIFI_Module_Init_Via_SPI()) {
-        // Retry before any link task or clients start. Re-init SSP1 so LPC CR0 (CPHA=0)
-        // matches the module's post-reset SPI mode if the first handshake switched phase.
-        M8266HostIf_Init();
-        M8266WIFI_Module_Hardware_Reset();
-        M8266HostIf_delay_ms(1000);
+    auto query_ap = [&](AP_PARAM_TYPE type, char* dst, const char* what) {
+        if (dst[0] != '\0')
+            return;
+        u16 st = 0;
+        u8 len = 0;
+        if (!locked([&] { return M8266WIFI_SPI_Query_AP_Param(type, (u8*)dst, &len, &st); })) {
+            dst[0] = '\0';
+            module_error(what, st);
+        }
+    };
+    query_ap(AP_PARAM_TYPE_IP_ADDR, ap_address, "AP address query");
+    query_ap(AP_PARAM_TYPE_NETMASK_ADDR, ap_netmask, "AP netmask query");
+}
+
+void WifiProvider::init_wifi_module()
+{
+    wifi_init_ok = console_ready = beacon_ready = web_ready = false;
+    ap_address[0] = ap_netmask[0] = '\0';
+    spi_fail_streak = retry_ticks = sta_down_ticks = 0;
+    sta_user_disconnected = false;
+
+    u16 host_st = 0;
+    bool host_ok = true;
+    watchdog.alive();
+    {
+        ModuleLock lock;
         if (!M8266WIFI_Module_Init_Via_SPI()) {
-            printk("error:wifi module init failed after retry\n");
+            printk("error:wifi module init failed\n");
             return;
         }
+        // the router gets this name by DHCP, from the module's next lease on
+        host_ok = M8266WIFI_SPI_Set_STA_Hostname(this->machine_name, &host_st) != 0;
     }
-
-    // the router gets this name by DHCP, from the module's next lease on
-    if (M8266WIFI_SPI_Set_STA_Hostname(this->machine_name, &status) == 0) {
-        module_error("set hostname", status);
-    }
-
-    // Retry only links that failed. Opening a link again drops its existing clients.
-    for (unsigned attempt = 0; attempt < 3; ++attempt) {
-        if (!console_ready)
-            console_ready = setup_tcp_server(tcp_link_no, tcp_port, MAX_SESSIONS);
-        if (!beacon_ready) {
-            beacon_ready = M8266WIFI_SPI_Setup_Connection(0, udp_recv_port,
-                const_cast<char*>("192.168.4.255"), 0, udp_link_no, 3, &status);
-            if (!beacon_ready)
-                module_error("beacon link setup", status);
-        }
-        if (console_ready && beacon_ready)
-            break;
-        if (attempt < 2)
-            delay_ms(500);
-    }
-
-    // the beacon's broadcast address comes from these
-    if (M8266WIFI_SPI_Query_AP_Param(AP_PARAM_TYPE_IP_ADDR, (u8*)ap_address, &param_len,
-                                     &status) == 0) {
-        module_error("AP address query", status);
-    }
-    if (M8266WIFI_SPI_Query_AP_Param(AP_PARAM_TYPE_NETMASK_ADDR, (u8*)ap_netmask, &param_len,
-                                     &status) == 0) {
-        module_error("AP netmask query", status);
-    }
+    if (!host_ok)
+        module_error("set hostname", host_st);
+    watchdog.alive();
 
     wifi_init_ok = true;
+    retry_interval = 10;
+    if (!link.running())
+        link.start(tcp_link_no, data_pin);
+    for (unsigned attempt = 0; attempt < 3; ++attempt) {
+        ensure_links();
+        if (links_ready())
+            break;
+        if (attempt < 2)
+            M8266HostIf_delay_ms(500);
+    }
 }
 
 // The vendor's reset, about 800 ms: nCS (also the ESP8266's GPIO15 boot strap) is held low
@@ -1010,46 +1142,47 @@ void WifiProvider::M8266WIFI_Module_Hardware_Reset(void)
 u8 WifiProvider::M8266WIFI_Module_Init_Via_SPI()
 {
     u16 status = 0;
+    // Try 25/30 MHz (CPHA=1) first, then step down to slower CPHA=0 dividers; hardware-reset
+    // before each attempt so the module is always back in its post-reset CPHA=0 state.
+    static const u32 k_prescalers[] = { 4, 6, 8 };
 
-    // CPU clock / 2, the SSP's fastest (about 48 MHz); a board or module that fails the
-    // stress test there gets / 4, about 24 MHz, as before
-    // CPU / 4, 25 MHz: the Carvera's module fails at / 2
-    const u32 prescaler = 4;
-    M8266HostIf_SPI_SetSpeed(prescaler);
-    delay_ms(1);
-    if (M8266HostIf_SPI_Select((uint32_t)M8266WIFI_INTERFACE_SPI, SystemCoreClock / prescaler,
-                               &status) == 0) {
-        module_error("SPI select", status);
-        return 0;
+    for (u32 prescaler : k_prescalers) {
+        watchdog.alive();
+        M8266HostIf_Init();
+        M8266WIFI_Module_Hardware_Reset();
+        M8266HostIf_SPI_SetSpeed(prescaler);
+        M8266HostIf_delay_ms(1);
+        if (M8266HostIf_SPI_Select((uint32_t)M8266WIFI_INTERFACE_SPI, SystemCoreClock / prescaler,
+                                   &status) == 0) {
+            module_error("SPI select", status);
+            continue;
+        }
+
+        u8 byte;
+        if (M8266WIFI_SPI_Interface_Communication_OK(&byte) == 0) {
+            printk("error:wifi SPI test failed (div %lu)\n", (unsigned long)prescaler);
+            continue;
+        }
+
+        const int tries = 2000;
+        int passed = M8266WIFI_SPI_Interface_Communication_Stress_Test(tries);
+        if (passed < tries && tries - passed > 2) {
+            printk("error:wifi SPI stress test failed (div %lu, %d/%d)\n",
+                   (unsigned long)prescaler, passed, tries);
+            continue;
+        }
+
+        if (M8266WIFI_SPI_Set_Tx_Max_Power(68, &status) == 0) {
+            module_error("set TX power", status);
+            continue;
+        }
+        return 1;
     }
 
-    u8 byte;
-    if (M8266WIFI_SPI_Interface_Communication_OK(&byte) == 0) {
-        printk("error:wifi SPI test failed\n");
-        return 0;
-    }
-
-    const int tries = 100000;
-    int passed = M8266WIFI_SPI_Interface_Communication_Stress_Test(tries);
-    if (passed < tries && tries - passed > 5) {
-        printk("error:wifi SPI stress test failed\n");
-        return 0;
-    }
-
-    // Step 5: Configure module
-    if (M8266WIFI_SPI_Set_Tx_Max_Power(68, &status) == 0) {
-        module_error("set TX power", status);
-        return 0;
-    }
-
-    return 1;
+    return 0;
 }
 
 /* API */
-
-uint8_t WifiProvider::getNextLinkNo() {
-    return next_available_link_no++;
-}
 
 // A TCP server on link_no: the window before any client connects (a connection keeps the
 // window its server had, and the default of 2 segments makes an upload wait for every ACK),
@@ -1089,18 +1222,14 @@ bool WifiProvider::setup_tcp_server(u8 link_no, u16 port, u8 max_clients)
 
 bool WifiProvider::add_http(WebServer* w, uint16_t port, uint8_t max_clients)
 {
-    if (!wifi_init_ok || !link.running())
+    if (!wifi_enabled)
         return false;
 
-    uint8_t link_no = getNextLinkNo();
-    if (!setup_tcp_server(link_no, port, max_clients)) {
-        delay_ms(500);
-        if (!setup_tcp_server(link_no, port, max_clients))
-            return false;
-    }
-
-    web_link_no = link_no;
     web = w;
-    w->attach(&link, link_no);
+    web_port = port;
+    web_max_clients = max_clients;
+    w->attach(&link, web_link_no);
+    if (wifi_init_ok)
+        ensure_links();
     return true;
 }

@@ -406,23 +406,35 @@ static u8 set_spi_mode(uint8_t mode, u16* status)
     return transact(f, 30, 32, 0, 0, status) != 0;
 }
 
+static void ssp_reconfig(uint32_t cpsr, uint32_t cpha)
+{
+    while (ssp->SR & SR_BSY)
+        ;
+    ssp->CR1 &= ~(1u << 1);
+    ssp->CPSR = cpsr;
+    if (cpha)
+        ssp->CR0 |= 0x80u;
+    else
+        ssp->CR0 &= ~0x80u;
+    ssp->CR1 |= 1u << 1;
+}
+
 u8 M8266HostIf_SPI_Select(uint32_t spi_base_addr, uint32_t spi_clock, u16* status)
 {
     ssp = (Ssp*)spi_base_addr;
+    module_ver[0] = '\0';
+    reread_after_write = 0;
     if (status)
         *status = 0;
 
     // Negotiate at a slow clock with CPHA=0; above 20 MHz the module wants CPHA=1.
     uint32_t cpsr = ssp->CPSR;
-    ssp->CPSR = 128;
-    ssp->CR0 &= ~0x80u;
+    ssp_reconfig(128, 0);
     uint8_t fast = spi_clock >= 20000000;
     if (!set_spi_mode(fast ? 1 : 2, status))
         return 0;
 
-    ssp->CPSR = cpsr;
-    if (fast)
-        ssp->CR0 |= 0x80;
+    ssp_reconfig(cpsr, fast);
 
     delay_ms(1);
     if (!M8266WIFI_SPI_Get_Module_Info(NULL, NULL, module_ver, status))
@@ -628,17 +640,9 @@ u8 M8266WIFI_SPI_Set_Tx_Max_Power(u8 tx_max_power, u16* status)
 u8 M8266WIFI_SPI_Get_STA_Connection_Status(u8* connection_status, u16* status)
 {
     uint8_t f[32];
-    // Older modules report 2 (wrong password) for a while during a connect; poll
-    // through it for up to 5 s.
-    for (uint8_t tries = 51;;) {
-        if (!query(0x12, f, status))
-            return 0;
+    if (!query(0x12, f, status))
+        return 0;
 
-        if (ver_cmp("1.2.0-A") >= 0 || f[2] != 2 || --tries == 0)
-            break;
-
-        delay_ms(100);
-    }
     if (connection_status)
         *connection_status = f[2];
 
@@ -847,6 +851,8 @@ static u8 connect_legacy(u8* ssid, u8* password, u8 saved, u8 timeout_in_s, u16*
         fail(status, 0x80);
         return 0;
     }
+    if (timeout_in_s == 0)
+        return 1;
     for (u32 i = 0; i != (u32)timeout_in_s * 5; i++) {
         delay_ms(200);
         u8 cs;
@@ -905,6 +911,9 @@ u8 M8266WIFI_SPI_STA_Connect_Ap(u8 ssid[32], u8 password[64], u8 saved, u8 timeo
     // Type 0xff applies the settings and starts connecting.
     if (!param_set(40, 0xff, NULL, 0, saved, status))
         return 0;
+
+    if (timeout_in_s == 0)
+        return 1;
 
     for (int i = 0; i < timeout_in_s * 20; i++) {
         delay_ms(50);

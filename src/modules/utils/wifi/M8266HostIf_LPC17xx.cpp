@@ -30,15 +30,22 @@ void M8266HostIf_Init(void)
 
     // 8-bit SPI frames, CPOL 0, CPHA 0 (M8266HostIf_SPI_Select sets CPHA for fast clocks),
     // master, enabled; CPU clock / 8 until the speed is set
+    while (M8266WIFI_INTERFACE_SPI->SR & (1UL << 4))
+        ;
+    M8266WIFI_INTERFACE_SPI->CR1 = 0;
     M8266WIFI_INTERFACE_SPI->CR0 = 7;
-    M8266WIFI_INTERFACE_SPI->CR1 = 1UL << 1;
     M8266WIFI_INTERFACE_SPI->CPSR = 8;
     M8266WIFI_INTERFACE_SPI->ICR = 3;
+    M8266WIFI_INTERFACE_SPI->CR1 = 1UL << 1;
 }
 
 void M8266HostIf_SPI_SetSpeed(u32 prescaler)
 {
+    while (M8266WIFI_INTERFACE_SPI->SR & (1UL << 4))
+        ;
+    M8266WIFI_INTERFACE_SPI->CR1 &= ~(1UL << 1);
     M8266WIFI_INTERFACE_SPI->CPSR = prescaler;
+    M8266WIFI_INTERFACE_SPI->CR1 |= 1UL << 1;
 }
 
 void M8266HostIf_Set_nRESET_Pin(u8 level)
@@ -60,7 +67,7 @@ void M8266HostIf_Set_SPI_nCS_Pin(u8 level)
 void M8266HostIf_delay_us(u8 nus)
 {
     uint32_t start = us_ticker_read();
-    while (us_ticker_read() - start < nus)
+    while (us_ticker_read() - start <= nus)
         ;
 }
 
