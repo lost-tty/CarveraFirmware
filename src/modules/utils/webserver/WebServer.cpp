@@ -433,6 +433,7 @@ namespace {
 
     bool being_played(const char* path)
     {
+        Program::Guard g;
         return program.playing() && strcasecmp(program.job_name(), path) == 0;
     }
 

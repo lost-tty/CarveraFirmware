@@ -185,7 +185,7 @@ function Program({ path, name, size, macro, args, line, read, choosable, caller,
       }, 'Set')]);
     if (items.length) openMenu(e, items);
   };
-  const mayStep = !offline && (r === RUN.READY || active(r));
+  const mayStep = !offline && (r === RUN.READY || r === RUN.HELD || r === RUN.SUSPENDED);
   const canUnload = !macro && !caller && r !== RUN.NONE && !active(r);
   const openStep = !caller && (showStep || stepping);
   const argText = (args || '').trim();

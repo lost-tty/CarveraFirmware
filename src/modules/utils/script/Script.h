@@ -35,6 +35,7 @@ public:
     Source() {}
     ~Source() { clear(); }
     void clear();
+    static bool exists(const char *path);
     int add(const char *path);   // the segment, -1 when the file cannot be read or there is no room
     bool add_job(const char *path);
     void remove_job();

@@ -208,6 +208,7 @@ export function Files() {
   const chosen = multi.length === 1 ? multi[0] : (picked.size === 1 ? shown.find(f => picked.has(f.name)) : null);
   const pathOf = f => join(dir, f.name);
   const loaded = f => s.job.known && s.job.path === pathOf(f);
+  const inUse = f => loaded(f) && s.job.phase !== 'idle';
 
   const open = f => go(pathOf(f));
   const removeFiles = list => {
@@ -227,7 +228,7 @@ export function Files() {
     }, 'delete');
   };
   const remove = f => removeFiles([f]);
-  const deletable = multi.filter(f => !loaded(f));
+  const deletable = multi.filter(f => !inUse(f));
   const removeMany = () => removeFiles(deletable);
   const selectAll = () => setPicked(new Set(shown.filter(f => !f.dir).map(f => f.name)));
   const clickEntry = (e, f) => {
@@ -297,9 +298,9 @@ export function Files() {
       setSel('');
     } else if (e.key === 'Delete' && multi.length > 1) {
       removeMany();
-    } else if (e.key === 'Delete' && chosen && !chosen.dir && !loaded(chosen)) {
+    } else if (e.key === 'Delete' && chosen && !chosen.dir && !inUse(chosen)) {
       remove(chosen);
-    } else if (e.key === 'F2' && chosen && dir !== '/') {
+    } else if (e.key === 'F2' && chosen && dir !== '/' && !inUse(chosen)) {
       e.preventDefault();
       rename(chosen);
     }
@@ -317,8 +318,8 @@ export function Files() {
       : [['preview', true, () => setPreview(f)],
          ['set as job', !busy, () => setJob(pathOf(f))],
          ['download', true, () => location.assign(fileUrl(pathOf(f)))],
-         ['rename…', !loaded(f), () => rename(f)],
-         ['delete…', !loaded(f), () => remove(f)]]);
+         ['rename…', !inUse(f), () => rename(f)],
+         ['delete…', !inUse(f), () => remove(f)]]);
   };
 
   // the path, a step a click
@@ -396,9 +397,9 @@ export function Files() {
                                       h(NameInput, { editing, setEditing, commit })),
         body),
       h(Details, { f: chosen, multi, offline, busy, dirShown: dir, all: shown,
-                   loaded: chosen && loaded(chosen), act })),
+                   loaded: chosen && inUse(chosen), act })),
     preview && h(Preview, {
-      f: preview, path: pathOf(preview), dirShown: dir, offline, busy, loaded: loaded(preview),
+      f: preview, path: pathOf(preview), dirShown: dir, offline, busy, loaded: inUse(preview),
       onClose: () => setPreview(null),
       onJob: () => setJob(pathOf(preview)),
       onDownload: () => location.assign(fileUrl(pathOf(preview))),

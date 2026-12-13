@@ -15,6 +15,7 @@ const RACK = { anchor1_x: -358.245, anchor1_y: -234.955, toolrack_offset_x: 355.
                anchor2_offset_y: 45, rotation_offset_y: 37.53, bed_z: -160.6 };
 import { createSim } from '../src/sim.js';
 import { normalizeTools, slotTool, toolLabel, nextToolId, cutterSpan } from '../src/tools.js';
+import { RUN, runOf } from '../src/run.js';
 
 let failed = 0;
 const check = (ok, what) => {
@@ -226,6 +227,13 @@ const g52Tp = toolpath(['G90', 'G52 X30 Y20', 'G0 X5 Y0 Z12', 'G1 Z5 F300']);
 check(g52Tp.cuts.length === 2 && near(g52Tp.hi[0], 5), 'toolpath skips non-motion G52');
 const g52Sim = createSim(g52Tp, simHold, RACK, [130, 70, -160.6], [], simDb, 90, [100, 50, -160.6]).advanceTo(g52Tp.cuts.length);
 check(near(g52Sim.tip[0], 80) && near(g52Sim.tip[1], 85), 'sim rotates G52-shifted tip around G54 pivot');
+
+check(runOf({ known: true, phase: 'loaded', outcome: '-', stack: [] }) === RUN.READY &&
+      runOf({ known: true, phase: 'loaded', outcome: '-', stack: [{ phase: 'run' }] }) === RUN.RUNNING &&
+      runOf({ known: true, phase: 'loaded', outcome: '-', stack: [{ phase: 'hold' }] }) === RUN.HELD &&
+      runOf({ known: true, phase: 'loaded', outcome: '-', stack: [{ phase: 'pause' }] }) === RUN.SUSPENDED &&
+      runOf({ known: true, phase: 'idle', outcome: 'done', stack: [] }) === RUN.FINISHED,
+      'runOf loaded job with and without macro stack');
 
 // the archive: each entry gunzips to the built file
 const cpio = readFileSync('dist/web.cpio');

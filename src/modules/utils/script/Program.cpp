@@ -129,21 +129,39 @@ void Program::file_changed(const char *path)
 bool Program::load_job(const std::string &path, std::string &err)
 {
     Guard g;
-    script::Source &src= source;
-    library.reset();
     if(path.size() >= script::Source::MAX_PATH) {
         err= "Path too long: " + path;
         return false;
     }
+    if(!script::Source::exists(path.c_str())) {
+        err= "File not found: " + path;
+        return false;
+    }
+
+    const char *prev= playing() ? job_name() : name;
+    bool same_job= strncmp(prev, path.c_str(), sizeof(name)) == 0;
+
+    if(loaded()) {
+        runner->stop();
+        reset_run_state();
+    }
+
+    script::Source &src= source;
+    library.reset();
     if(!src.add_job(path.c_str())) {
+        reset_run_state();
+        name[0]= '\0';
         err= "File not found: " + path;
         return false;
     }
     if(!runner->start_main(src.segment(src.job()).base, err)) {
+        runner->stop();
         src.remove_job();
+        reset_run_state();
+        name[0]= '\0';
         return false;
     }
-    if(strncmp(name, path.c_str(), sizeof(name)) != 0)
+    if(!same_job)
         clear_breakpoints();
 
     strncpy(name, path.c_str(), sizeof(name) - 1);
@@ -1156,6 +1174,11 @@ void Program::resume()
     operator_msg[0]= '\0';
     lift_fence();
     stepper.stop_depth= 0;
+    if(loaded() && in_sub()) {
+        pause= JOB;
+        machine_exec.hold(false);
+        return;
+    }
     pause= NONE;
     release();
 }

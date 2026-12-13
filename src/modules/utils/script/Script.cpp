@@ -42,6 +42,31 @@ bool Source::room() const
     return false;
 }
 
+static bool stat_source(const char *path, const char *&data, size_t &size)
+{
+    if (strlen(path) >= Source::MAX_PATH)
+        return false;
+
+    const char *name = blob_name(path);
+    if (name != nullptr)
+        return MacroFS::find(name, data, size);
+
+    FILINFO info;
+    if (f_stat(fat_path(path), &info) != FR_OK || (info.fattrib & AM_DIR))
+        return false;
+
+    data = nullptr;
+    size = info.fsize;
+    return true;
+}
+
+bool Source::exists(const char *path)
+{
+    const char *data;
+    size_t size;
+    return stat_source(path, data, size);
+}
+
 int Source::add(const char *path)
 {
     int slot = -1;
@@ -49,23 +74,13 @@ int Source::add(const char *path)
         if (!segments[i].used)
             slot = i;
     }
-    if (slot < 0 || strlen(path) >= MAX_PATH)
+    if (slot < 0)
         return -1;
 
     Segment &s = segments[slot];
-    const char *name = blob_name(path);
     size_t size;
-    if (name != nullptr) {
-        if (!MacroFS::find(name, s.data, size))
-            return -1;
-    } else {
-        FILINFO info;
-        if (f_stat(fat_path(path), &info) != FR_OK || (info.fattrib & AM_DIR))
-            return -1;
-
-        s.data = nullptr;
-        size = info.fsize;
-    }
+    if (!stat_source(path, s.data, size))
+        return -1;
     s.base = this->size();
     s.size = size;
     strcpy(s.path, path);

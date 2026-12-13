@@ -154,7 +154,8 @@ void Player::buffer_command( string parameters, StreamOutput *stream )
 
 bool Player::open_job(const string &path, StreamOutput *stream)
 {
-    if (program.busy() || program.suspended()) {
+    Program::Guard g;
+    if (program.in_sub() || ((program.busy() || program.suspended()) && !program.loaded())) {
         stream->errorf("Job active, stop or unload first");
         return false;
     }
@@ -170,6 +171,8 @@ bool Player::open_job(const string &path, StreamOutput *stream)
         return false;
     }
 
+    last = Last::none();
+    m1_stops = false;
     run_ticks = 0;
     sampled_at = xTaskGetTickCount();
     return true;
@@ -186,6 +189,7 @@ static bool homed(StreamOutput *stream)
 
 void Player::play_command( string parameters, StreamOutput *stream )
 {
+    Program::Guard g;
     string name = shift_parameter(parameters);
     if (name.empty() && (program.busy() || program.suspended())) {
         resume_command("", stream);
@@ -272,6 +276,11 @@ void Player::break_command( string parameters, StreamOutput *stream )
 // Goto a certain line when playing or stopped on a file
 void Player::goto_command( string parameters, StreamOutput *stream )
 {
+    Program::Guard g;
+    if (program.in_sub()) {
+        stream->errorf("script running");
+        return;
+    }
     if (!program.busy() && !program.suspended()) {
         if (last.path.empty()) {
             stream->errorf("Missing file handle!");
@@ -441,10 +450,10 @@ void Player::job_command( string parameters, StreamOutput *stream )
 
 const char *Player::phase_name() const
 {
-    if (program.loaded())
+    if (program.loaded() && !program.in_sub())
         return "loaded";
 
-    if (program.paused())
+    if (program.paused() && !program.running())
         return "pause";
 
     return machine_exec.progress().feed_hold ? "hold" : "run";
@@ -678,8 +687,13 @@ void Player::resume_command(string parameters, StreamOutput *stream )
 
 void Player::resume(StreamOutput *stream)
 {
+    Program::Guard g;
     if (program.cancel_pause()) {
         stream->printf("Suspend cancelled\n");
+        return;
+    }
+    if (program.loaded() && program.in_sub() && program.running()) {
+        stream->errorf("script running");
         return;
     }
     if(!program.suspended()) {
@@ -687,7 +701,7 @@ void Player::resume(StreamOutput *stream)
         return;
     }
 
-    if (program.loaded() && !homed(stream))
+    if (program.loaded() && !program.in_sub() && !homed(stream))
         return;
 
     program.resume();
@@ -699,6 +713,12 @@ void Player::step_command(string parameters, StreamOutput *stream)
     string how = shift_parameter(parameters);
     if (how != "" && how != "over" && how != "out") {
         stream->errorf("step [over|out]");
+        return;
+    }
+
+    Program::Guard g;
+    if (program.loaded() && program.in_sub()) {
+        stream->errorf("script running");
         return;
     }
 
