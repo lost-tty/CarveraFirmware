@@ -184,6 +184,7 @@ export function keepoutBoxes(rack, hold, ko, toolLen = 0) {
   const dz = toolLen > 0 ? (lastKoDz = (ko.reach || 0) - toolLen) : lastKoDz;
   const out = [];
   for (const z of ko.zones) {
+    if (!z.enabled) continue;
     const x0 = z.x_min ?? bb.x0, x1 = z.x_max ?? bb.x1;
     const y0 = z.y_min ?? bb.y0, y1 = z.y_max ?? bb.y1;
     const z1 = z.z_max != null ? z.z_max + dz : 0;

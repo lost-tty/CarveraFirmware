@@ -8,6 +8,7 @@ const STALE_MS = 3000;            // no word for this long while up: the machine
 
 let heard = 0;
 let lastTempAt = 0;
+let lastKeepoutGen = null, koBusy = false;
 let ws = null;
 const ups = [];
 
@@ -65,6 +66,15 @@ function dispatchEvent(type, d) {
     const isAlarm = /^Alarm/.test(parsed.state);
     const isPaused = /^Pause/.test(parsed.state);
     const isJog = /^Jog/.test(parsed.state);
+    const koGen = parsed.fields.K;
+    if (koGen !== undefined && koGen !== lastKeepoutGen && !koBusy) {
+      if (lastKeepoutGen === null) {
+        lastKeepoutGen = koGen;
+      } else {
+        koBusy = true;
+        askKeepout().then(ok => { if (ok) lastKeepoutGen = koGen; }).finally(() => { koBusy = false; });
+      }
+    }
     update(s => {
       s.status = d;
       if (pct != null && !isNaN(pct)) s.percent = pct;
@@ -75,9 +85,7 @@ function dispatchEvent(type, d) {
       if (!isPaused && !isJog && s.msg) s.msg = '';
     }, 'status');
   } else if (type === 'modal') {
-    const changed = !!S.modal && S.modal !== d;
     update(s => { s.modal = d; }, 'modal');
-    if (changed) askKeepout();
   } else if (type === 'atc') {
     const m = d.match(/\bclamp\s+(clamped|loosed|unhomed)\b/);
     if (m) update(s => { s.clamp = m[1]; });
@@ -144,17 +152,19 @@ export async function req(url, opts, want = 200) {
 export function askKeepout() {
   return req('/cmd/get?keepout').then(r => r.text())
     .then(t => {
-      let enabled = true, reach = 0;
+      let enabled = true, reach = 0, mask = 0xffff;
       const zones = [];
       for (const raw of t.split('\n')) {
         const line = raw.replace(/\r$/, '');
-        const hm = line.match(/^\[G22:(\d+),reach:([^\]]+)\]$/);
-        if (hm) { enabled = hm[1] !== '0'; reach = parseFloat(hm[2]) || 0; continue; }
-        const zm = line.match(/^\[G22\.([1-4]):([^\]]+)\]$/);
+        const hm = line.match(/^\[G22:(\d+),reach:([^,]+),mask:([0-9a-f]+)\]$/i);
+        if (hm) { enabled = hm[1] !== '0'; reach = parseFloat(hm[2]) || 0; mask = parseInt(hm[3], 16); continue; }
+        const zm = line.match(/^\[G22\.(\d+):([^\]]+)\]$/);
         if (!zm) continue;
+        const idx = +zm[1];
         const n = zm[2].split(',').map(parseFloat);
         zones.push({
-          n: +zm[1],
+          n: idx,
+          enabled: (mask & (1 << (idx - 1))) !== 0,
           x_min: Number.isFinite(n[0]) ? n[0] : undefined,
           x_max: Number.isFinite(n[1]) ? n[1] : undefined,
           y_min: Number.isFinite(n[2]) ? n[2] : undefined,
@@ -163,9 +173,10 @@ export function askKeepout() {
           z_max: Number.isFinite(n[5]) ? n[5] : undefined,
         });
       }
-      update(s => { s.keepout = { enabled, reach, zones }; }, 'keepout');
+      update(s => { s.keepout = { enabled, reach, mask, zones }; }, 'keepout');
+      return true;
     })
-    .catch(e => log('Keepout query failed: ' + e.message));
+    .catch(e => { log('Keepout query failed: ' + e.message); return false; });
 }
 
 export function askTemp() {
@@ -199,7 +210,6 @@ export function send(line, quiet, shown = line) {
     if (S.err) update(s => { s.err = ''; });
     log('> ' + shown);
   }
-  if (/^\s*G2[23]\b/i.test(line)) setTimeout(askKeepout, 250);
   return tx(line, 'Disconnected: ' + line);
 }
 
@@ -235,8 +245,8 @@ const cfg = key => '/config/' + encodeURIComponent(key);
 
 export const listConfig = () => req('/config').then(r => r.text());
 export const getConfig = key => req(cfg(key)).then(r => r.text()).then(t => t.trim());
-export const setConfig = (key, value) => req(cfg(key), { method: 'PUT', body: String(value) }).then(() => {});
-export const resetConfig = key => req(cfg(key), { method: 'DELETE' }).then(() => {});
+export const setConfig = (key, value) => req(cfg(key), { method: 'PUT', body: String(value) });
+export const resetConfig = key => req(cfg(key), { method: 'DELETE' });
 
 // A file's address for the browser to save it.
 export const fileUrl = path => fs(path);
