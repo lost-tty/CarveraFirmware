@@ -211,19 +211,20 @@ const fs = path => '/fs' + path.split('/').map(encodeURIComponent).join('/');
 export const fetchFile = (path, signal) => req(fs(path), signal ? { signal } : undefined).then(r => r.text());
 export const listDir = dir => req(fs(dir === '/' ? '/' : dir + '/')).then(r => r.json());
 
-// A file written, its progress told as a share of its bytes; XMLHttpRequest, since fetch
-// says nothing while a body goes out.
-export function putFile(path, body, progress) {
+function xhrUpload(method, url, body, progress) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
-    x.open('PUT', fs(path));
+    x.open(method, url);
     x.upload.onprogress = e => progress && e.lengthComputable && progress(e.loaded / e.total);
-    x.onload = () => (x.status === 201 ? resolve()
+    x.onload = () => (x.status === 200 || x.status === 201 ? resolve()
                       : reject(new Error(x.status === 409 ? 'In use' : `${x.status}`)));
     x.onerror = () => reject(new Error('Disconnected'));
     x.send(body);
   });
 }
+
+export const putFile = (path, body, progress) => xhrUpload('PUT', fs(path), body, progress);
+export const postUpdate = (body, progress) => xhrUpload('POST', '/update', body, progress);
 
 // A setting of the machine's config by its key: its value; 404 when there is no such key.
 const cfg = key => '/config/' + encodeURIComponent(key);

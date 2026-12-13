@@ -5,7 +5,7 @@
 // and the round stock's sizes are edited and then applied, so a half-typed number does not
 // move them.
 import { h } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { S, update, useStore } from '../store.js';
 import { send } from '../api.js';
 import { machineState } from '../parse.js';
@@ -622,6 +622,7 @@ function ToolRack({ db }) {
 
 export function Setup() {
   const s = useStore();
+  const fwPicker = useRef(null);
   const hold = setup();
   const anchor = hold.mount === 'anchor1' ? 0 : hold.mount === 'anchor2' ? 1 : -1;
   return h('div', { class: 'setup' },
@@ -643,5 +644,21 @@ export function Setup() {
     h('section', null,
       h('div', { class: 'sec-hdr' },
         h('h4', null, 'Machine'),
-        h('button', { onClick: openConfig }, 'Config…'))));
+        h('div', { class: 'row' },
+          h('button', {
+            disabled: s.link !== 'up' || active(runOf(s.job)),
+            onClick: () => fwPicker.current && fwPicker.current.click(),
+          }, 'Update firmware…'),
+          h('input', {
+            type: 'file', accept: '.bin', hidden: true, ref: fwPicker,
+            onChange: e => {
+              if (e.target.files && e.target.files.length) {
+                dispatchEvent(new CustomEvent('carvera-upload', {
+                  detail: { files: [...e.target.files], fw: true },
+                }));
+              }
+              e.target.value = '';
+            },
+          }),
+          h('button', { onClick: openConfig }, 'Config…')))));
 }

@@ -2,7 +2,7 @@
 import { h } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { S, useStore, log } from '../store.js';
-import { putFile } from '../api.js';
+import { putFile, postUpdate } from '../api.js';
 import { runOf, active } from '../run.js';
 import { PROGRAM, setJob } from './files.js';
 
@@ -30,14 +30,16 @@ export function DropUpload() {
     return () => clearTimeout(id);
   }, [card, busy]);
 
-  const enqueue = async (files, curDir) => {
+  const enqueue = async (files, curDir, fw = false) => {
     if (!files.length) return;
     const b = st.current;
     const base = (curDir || S.ui.dir || '').startsWith('/sd') ? (curDir || S.ui.dir) : '/sd/gcodes';
     const todo = files.map(file => {
-      const fw = /^firmware\.bin$/i.test(file.name);
-      const dir = fw || /^web\.cpio$/i.test(file.name) ? '/sd' : base;
-      return { file, name: file.name, dir, path: `${dir}/${file.name}`, gcode: PROGRAM.test(file.name), fw };
+      const dir = fw || file.name.toLowerCase() === 'web.cpio' ? '/sd' : base;
+      return {
+        file, name: file.name, dir, path: fw ? '/sd/firmware.bin' : `${dir}/${file.name}`,
+        gcode: !fw && PROGRAM.test(file.name), fw,
+      };
     });
     if (!b.busy) Object.assign(b, { done: 0, total: todo.length, u: null, err: [] });
     else b.total += todo.length;
@@ -52,7 +54,8 @@ export function DropUpload() {
         const u = b.u = b.q.shift();
         snap(0);
         try {
-          await putFile(u.path, u.file, snap);
+          if (u.fw) await postUpdate(u.file, snap);
+          else await putFile(u.path, u.file, snap);
           b.done++;
           dirs.add(u.dir);
           log('uploaded ' + u.path);
@@ -83,7 +86,7 @@ export function DropUpload() {
           : [...(dt.files || [])];
         enqueue(files);
       }],
-      ['carvera-upload', e => { if (S.link === 'up' && e.detail) enqueue(e.detail.files || [], e.detail.dir); }],
+      ['carvera-upload', e => { if (S.link === 'up' && e.detail) enqueue(e.detail.files || [], e.detail.dir, !!e.detail.fw); }],
     ];
     for (const [k, f] of evs) addEventListener(k, f);
     return () => { for (const [k, f] of evs) removeEventListener(k, f); };
