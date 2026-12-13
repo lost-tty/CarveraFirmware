@@ -141,11 +141,11 @@ export function Jog() {
         h('h4', null, 'Work Offset (WCS)'),
         h('div', { class: 'row' },
           h('button', {
-            class: st.g52 ? 'on' : '', disabled: busy,
+            class: st.g52 ? 'on' : '',
             onClick: () => openWcsRot('g52'),
           }, 'G52'),
           h('button', {
-            class: Math.abs(wcsRot) > 0.001 ? 'on' : '', disabled: busy,
+            class: Math.abs(wcsRot) > 0.001 ? 'on' : '',
             onClick: () => openWcsRot('rot'),
           }, Math.abs(wcsRot) > 0.001 ? `R ${wcsRot > 0 ? '+' : ''}${wcsRot.toFixed(2)}°` : 'Rotate'))),
       h('div', { class: 'seg6' },

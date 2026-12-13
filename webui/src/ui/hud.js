@@ -230,11 +230,11 @@ export function Hud() {
     (wcs || Math.abs(wcsRot) > 0.001 || st.g52 || pathMode || inch || g93 || hasTool || wp > 0 || al != null || held) && h('div', { class: 'hud-chips' },
       wcs && h('span', { class: 'tag g' }, wcs),
       st.g52 && h('button', {
-        class: 'tag m', disabled: droLocked, title: `G52 ${st.g52.join(',')}`,
+        class: 'tag m', title: `G52 ${st.g52.join(',')}`,
         onClick: () => openWcsRot('g52'),
       }, 'G52'),
       Math.abs(wcsRot) > 0.001 && h('button', {
-        class: 'tag m', disabled: droLocked,
+        class: 'tag m',
         title: `WCS XY rotation ${wcsRot.toFixed(3)}°`,
         onClick: () => openWcsRot('rot'),
       }, `R ${wcsRot > 0 ? '+' : ''}${wcsRot.toFixed(2)}°`),

@@ -14,7 +14,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 button { font: inherit; color: var(--text); background: var(--grid); border: 0; border-radius: 4px;
   padding: 2px 9px; cursor: pointer; user-select: none; touch-action: manipulation; }
 button:hover { background: #3d4049; }
-button:disabled { opacity: .4; cursor: default; }
+button:disabled { opacity: .62; cursor: default; }
 button.on { background: color-mix(in srgb, var(--orange) 40%, transparent); }
 select, input[type=search], input[type=text], input.num, .dro-in, input.fname {
   background: var(--s0); border: 1px solid var(--grid); border-radius: 4px;
@@ -22,7 +22,7 @@ select, input[type=search], input[type=text], input.num, .dro-in, input.fname {
 select:focus, input[type=search]:focus, input[type=text]:focus, input.num:focus { border-color: var(--line); }
 input.num { width: 100%; }
 input.num::-webkit-inner-spin-button { appearance: none; }
-input.num:disabled { opacity: .5; }
+input.num:disabled { opacity: .65; }
 input[type=radio], input[type=range] { accent-color: var(--orange); }
 table { width: 100%; border-collapse: collapse; }
 th { color: var(--dim); font-weight: 500; border-bottom: 1px solid var(--grid); }
@@ -85,7 +85,6 @@ em { font-style: normal; }
 .op-panel { display: grid; grid-template-columns: 1.35fr 1fr 1fr .85fr; gap: 5px; margin-top: 8px; }
 .op-panel button { min-height: 34px; padding: 4px 2px; font-size: 12px; font-weight: 600; border: 1px solid var(--grid); }
 .op-panel button.tint { border-color: color-mix(in srgb, var(--c) 45%, transparent); }
-.op-panel button:disabled { opacity: .32; filter: grayscale(.6); }
 .op-panel .op-susp { --c: var(--line); background: var(--s2); color: var(--text); }
 button.tint:hover:not(:disabled), .op-panel button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--c, var(--line)) 30%, transparent); }
