@@ -12,8 +12,8 @@ ToolHead tool_head;
 
 void ToolHead::on_module_loaded()
 {
-    ADD_MCODE(m3, 3, ACTION, ToolHead::start);
-    ADD_MCODE(m5, 5, ACTION, ToolHead::stop);
+    ADD_MCODE(m3, 3, BARRIER, ToolHead::start);
+    ADD_MCODE(m5, 5, BARRIER, ToolHead::stop);
 }
 
 void ToolHead::start(Gcode *gcode)
