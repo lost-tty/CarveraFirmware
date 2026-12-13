@@ -1038,13 +1038,11 @@ void Robot::on_gcode_received(Gcode *argument)
 
 // process a G0/G1/G2/G3
 
-// M2, M30: end of program, back to the modal state a program starts from
+// M2, M30: end of program, reset modal state and outputs while keeping active WCS
 void Robot::end_of_program(Gcode *gcode)
 {
     gcode_dispatch.program_end();
     reset_modal_state();
-    current_wcs = 0;
-    update_wcs_trig();
     keepout_on = true;
     THECONVEYOR.set_feed_factor(1.0F);
     tool_head.stop_all();
