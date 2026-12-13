@@ -4,9 +4,8 @@
 // T1..T6 with their bits and lengths; and where the machine's config puts the anchors, the
 // rack and the chuck, asked of it at each connection.
 import { S, update, log } from './store.js';
-import { getConfig, setConfig, fetchFile, putFile } from './api.js';
-import { parseStatus, nums } from './parse.js';
-import { hasRack, bedZ, probeLength, CONFIG_KEYS, MOUNTS, anchorCorner, defaultOrigin } from './scene/model.js';
+import { req, setConfig, fetchFile, putFile } from './api.js';
+import { hasRack, bedZ, probeLength, MOUNTS, anchorCorner, defaultOrigin } from './scene/model.js';
 export { hasRack, probeLength, MOUNTS, anchorCorner };
 import { TOOLS_PATH, normalizeTools, slotTool } from './tools.js';
 
@@ -75,16 +74,12 @@ export function saveBedZ(z) {
 }
 
 export async function askRack() {
-  const got = {};
-  for (const k of CONFIG_KEYS) {
-    try {
-      const v = parseFloat(await getConfig('coordinate.' + k));
-      if (Number.isFinite(v)) got[k] = v;
-    } catch (e) {
-      if (e.message !== '404') log(`Config coordinate.${k} failed: ${e.message}`);
-    }
+  try {
+    const got = await req('/api/rack').then(r => r.json());
+    update(s => { s.rack = got || {}; }, 'rack');
+  } catch (e) {
+    log('Rack query failed: ' + e.message);
   }
-  update(s => { s.rack = got; }, 'rack');
 }
 
 let toolSaveTimer = 0;
@@ -128,23 +123,22 @@ export function blockPlaced(h, r, offset = null, known = false) {
   return { x: c[0], y: c[1], z: scrap, w, d, h: hgt };
 }
 
-// Active tool from status T:n,tlo; length derived from probe length + firmware TLO.
+// Active tool from status t:[active_tool,tlo]; length derived from probe length + firmware TLO.
 let lastTlo = 0;
 export function heldTool() {
-  const t = parseStatus(S.status).fields.T;
+  const t = S.status && S.status.t;
   if (!t) return { n: -1, len: 0, dia: 0, tlo: lastTlo };
-  const parts = t.split(',');
-  const n = parseInt(parts[0], 10);
-  const tlo = parts.length > 1 ? parseFloat(parts[1]) : NaN;
-  const tloVal = isFinite(tlo) ? (lastTlo = tlo) : lastTlo;
-  if (isNaN(n) || n < 0) return { n: -1, len: 0, dia: 0, tlo: tloVal };
+  const n = t[0];
+  const tlo = t.length > 1 ? t[1] : NaN;
+  const tloVal = Number.isFinite(tlo) ? (lastTlo = tlo) : lastTlo;
+  if (!Number.isFinite(n) || n < 0) return { n: -1, len: 0, dia: 0, tlo: tloVal };
   const base = probeLength(rack());
   if (n === 0) return { n, len: base, dia: 2, tlo: tloVal };
   const spec = slotTool(S.tools, n);
   const fallback = spec && spec.oal > 12 ? spec.oal - 12 : base;
-  return { n, len: isFinite(tlo) ? Math.max(5, base + tlo) : fallback,
+  return { n, len: Number.isFinite(tlo) ? Math.max(5, base + tlo) : fallback,
            dia: spec ? spec.dia : 3.175, tlo: tloVal };
 }
 
 // The A axis's angle, as the status says it.
-export const angleA = () => nums(parseStatus(S.status).fields.MPos)[3] || 0;
+export const angleA = () => (S.status && S.status.m && S.status.m[3]) || 0;

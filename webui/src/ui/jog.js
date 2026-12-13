@@ -60,12 +60,12 @@ export function Jog() {
   const clamp = s.clamp;
   const set = patch => update(st => Object.assign(st.ui.jog, patch), 'ui');
 
-  const { st, m, w, known, uScale, fmtU, wcs, wcsRot, offline, alarm, held, paused, spindleOn } = machineState(s);
+  const { st, m, w, known, uScale, fmtU, wcs, wcsRot, offline, alarm, held, paused, running, homing, moving, spindleOn } = machineState(s);
   const jr = runOf(s.job);
-  const halt = st.fields.H;
-  const busy = offline || active(jr) || alarm || held || paused || /^(Run|Home)/.test(st.state);
-  const homeDisabled = offline || active(jr) || /^(Home|Run|Jog)/.test(st.state);
-  const needsHome = !!(halt && haltInfo(halt).action === 'home') || (!halt && /^Alarm/.test(st.state));
+  const halt = st.h;
+  const busy = offline || active(jr) || alarm || held || paused || running || homing;
+  const homeDisabled = offline || active(jr) || moving;
+  const needsHome = !!(halt && haltInfo(halt).action === 'home') || (!halt && alarm);
   const doHome = () => (needsHome
     ? send('$H')
     : ask('Re-home all axes ($H)?', () => send('$H'), 'Home All'));
@@ -141,7 +141,7 @@ export function Jog() {
         h('h4', null, 'Work Offset (WCS)'),
         h('div', { class: 'row' },
           h('button', {
-            class: st.fields.G52 ? 'on' : '', disabled: busy,
+            class: st.g52 ? 'on' : '', disabled: busy,
             onClick: () => openWcsRot('g52'),
           }, 'G52'),
           h('button', {

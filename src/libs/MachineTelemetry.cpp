@@ -149,6 +149,17 @@ void get_coords(Coords &out)
     out.probe[2] = THEROBOT.from_millimeters(pz);
 }
 
+void get_probe_result(ProbeResult &out)
+{
+    float px, py, pz;
+    std::tie(px, py, pz, out.ok) = THEROBOT.get_last_probe_position();
+    out.x = THEROBOT.from_millimeters(px);
+    out.y = THEROBOT.from_millimeters(py);
+    out.z = THEROBOT.from_millimeters(pz);
+    out.seq = THEROBOT.get_probe_seq();
+    out._pad = 0;
+}
+
 void get_keepout_header(KeepoutHeader &out)
 {
     out.reach = THEROBOT.get_keepout_reach();

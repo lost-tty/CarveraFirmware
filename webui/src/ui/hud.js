@@ -4,7 +4,7 @@
 import { h } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
-import { nums, haltInfo, evalDro, fmtTime, fmtDur, machineState, baseName } from '../parse.js';
+import { haltInfo, evalDro, fmtTime, fmtDur, machineState, baseName } from '../parse.js';
 import { send, realtime } from '../api.js';
 import { RUN, runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
@@ -12,11 +12,8 @@ import { programLines } from '../programs.js';
 import { slotTool, toolLabel } from '../tools.js';
 import { openWcsRot } from './wcsrot.js';
 
-function stateClass(state) {
-  if (/^(Run|Home)/.test(state)) return 'green';
-  if (/^Alarm/.test(state)) return 'red';
-  if (/^(Hold|Pause)/.test(state)) return 'orange';
-  return '';
+function stateClass(m) {
+  return m.running || m.homing ? 'green' : m.alarm ? 'red' : m.held || m.paused ? 'orange' : '';
 }
 
 function clampPct(p, min = 10, max = 200) {
@@ -135,31 +132,32 @@ function TempSpark({ hist, warnT, maxT, cur }) {
 
 export function Hud() {
   const s = useStore();
-  const { st, m, w, inch, wcs, wcsRot, offline, alarm, held, paused, spindleOn } = machineState(s);
-  const halt = st.fields.H;
+  const ms = machineState(s);
+  const { st, modal, state, m, w, inch, wcs, wcsRot, offline, alarm, held, paused, running, jogging, moving, spindleOn } = ms;
+  const halt = st.h;
   const j = s.job;
   const jr = runOf(j);
   const feedHeld = held || jr === RUN.HELD;
   const suspended = paused || jr === RUN.SUSPENDED;
-  const running = /^(Run|Jog)/.test(st.state);
-  const moving = running || st.state === 'Home';
+  const runOrJog = running || jogging;
   const droLocked = offline || active(jr) || alarm || feedHeld || suspended || moving;
   const rotary = s.setup.mount === 'rotary';
   const info = halt ? haltInfo(halt) : null;
-  const g93 = /\bG93\b/.test(s.modal);
+  const g93 = modal.fm === 93;
 
-  const fv = nums(st.fields.F);
+  const fv = st.f || [];
   const fPct = (fv.length > 2 && fv[2] > 0 ? fv[2] : 100) / 100;
-  const sv = nums(st.fields.S);
+  const sv = st.sp || [];
   const sCur = sv[0] || 0, sTarget = sv[1] || 0, sPct = sv.length > 2 ? sv[2] : 100;
   const sEff = sTarget * sPct / 100;
   const sAt = sEff > 0 && Math.abs(sCur - sEff) < 0.1 * sEff;
   const spindleLamp = h('span', { class: 'lamp ' + (spindleOn ? (sAt ? 'green' : 'orange') : '') });
 
-  const tParts = (st.fields.T || '').split(',');
-  const pathMode = (/\b(G64(?:\s+P[0-9.]+(?:e[+-]?[0-9]+)?)?|G61)\b/i.exec(s.modal) || [])[1] || '';
-  const wp = st.fields.W;
-  const al = st.fields.O;
+  const tArr = st.t;
+  const hasTool = !!(tArr && Number.isFinite(tArr[0]) && tArr[0] >= 0);
+  const pathMode = modal.tol == null ? '' : modal.tol === 0 ? 'G61' : `G64 P${+modal.tol.toFixed(4)}`;
+  const wp = st.wp;
+  const al = st.o;
 
   const tp = j.known ? toolpath(programLines(j.path)) : null;
   const est = tp && tp.lineTime && tp.info.est > 0 ? tp.info.est : 0;
@@ -179,15 +177,15 @@ export function Hud() {
                  : est > 0 && !j.secs ? 'Estimated runtime' : 'Elapsed job time';
   const canUnload = jr !== RUN.NONE && !active(jr);
   const startOn = !offline && !alarm && ((canUnload && !moving) || feedHeld || suspended);
-  const holdOn = !offline && !alarm && !feedHeld && !suspended && (jr === RUN.RUNNING || running);
+  const holdOn = !offline && !alarm && !feedHeld && !suspended && (jr === RUN.RUNNING || runOrJog);
   const suspOn = !offline && !alarm && !suspended && (jr === RUN.RUNNING || jr === RUN.HELD);
-  const stopOn = !offline && (active(jr) || feedHeld || suspended || running || j.stack.length > 0);
+  const stopOn = !offline && (active(jr) || feedHeld || suspended || runOrJog || j.stack.length > 0);
   const onStart = () => (suspended ? send('resume')
                        : feedHeld ? realtime('~', 'Cycle Start') : send('play'));
   const pm = (s.msg || '').match(/^((?:Install|Remove) T)(\d+)\b(.*)$/i);
   const pt = pm && slotTool(s.tools, +pm[2]);
   const pauseText = pt ? `${pm[1]}${pm[2]} — ${toolLabel(pt)}${pm[3]}` : (s.msg || 'Paused');
-  const activeTool = tParts[0] && slotTool(s.tools, +tParts[0]);
+  const activeTool = hasTool && slotTool(s.tools, tArr[0]);
   const banner = info
     ? ['', info.text, h('div', { class: 'row' },
         info.action === 'home' && h('button', { disabled: offline, onClick: () => send('$H') }, 'Home'),
@@ -204,7 +202,7 @@ export function Hud() {
   return h('div', { class: 'hud' + (offline ? ' stale' : '') },
     h('div', { class: 'hud-top' },
       !offline
-        ? h('span', { class: 'badge tint ' + stateClass(st.state) }, st.state || '...')
+        ? h('span', { class: 'badge tint ' + stateClass(ms) }, state || '...')
         : h('span', { class: 'badge' }, 'Offline'),
       h('div', { class: 'hud-job' + (j.known ? ' on' : ''),
                  title: j.known ? j.path : '',
@@ -229,10 +227,10 @@ export function Hud() {
 
     banner && h('div', { class: 'halt' + banner[0] }, h('span', null, banner[1]), banner[2]),
 
-    (wcs || Math.abs(wcsRot) > 0.001 || st.fields.G52 || pathMode || inch || g93 || tParts[0] || wp || al || held) && h('div', { class: 'hud-chips' },
+    (wcs || Math.abs(wcsRot) > 0.001 || st.g52 || pathMode || inch || g93 || hasTool || wp > 0 || al != null || held) && h('div', { class: 'hud-chips' },
       wcs && h('span', { class: 'tag g' }, wcs),
-      st.fields.G52 && h('button', {
-        class: 'tag m', disabled: droLocked, title: `G52 ${st.fields.G52}`,
+      st.g52 && h('button', {
+        class: 'tag m', disabled: droLocked, title: `G52 ${st.g52.join(',')}`,
         onClick: () => openWcsRot('g52'),
       }, 'G52'),
       Math.abs(wcsRot) > 0.001 && h('button', {
@@ -246,22 +244,22 @@ export function Hud() {
       }, pathMode),
       inch && h('span', { class: 'tag g', title: 'Inch mode (G20)' }, 'G20'),
       g93 && h('span', { class: 'tag g', title: 'Inverse-time feed mode (G93)' }, 'G93'),
-      tParts[0] && h('span', {
+      hasTool && h('span', {
         class: 'tag t', title: activeTool ? toolLabel(activeTool) : '',
-      }, `T${tParts[0]}` + (tParts[1] ? ` TLO ${(+tParts[1]).toFixed(2)}` : '')),
-      wp && h('span', { class: 'tag', title: 'Probe battery' }, `Probe ${wp}V`),
-      al && h('span', {
+      }, `T${tArr[0]}` + (tArr.length > 1 && Number.isFinite(tArr[1]) ? ` TLO ${tArr[1].toFixed(2)}` : '')),
+      wp > 0 && h('span', { class: 'tag', title: 'Probe battery' }, `Probe ${wp}V`),
+      al != null && h('span', {
         class: 'tag g', style: 'cursor:pointer', title: 'Auto-level active',
         onClick: () => update(st => { st.ui.tab = 'setup'; }, 'ui'),
-      }, `AL ${al}`),
+      }, `AL ${al.toFixed(2)}`),
       held && h('span', { class: 'tag m' }, 'Held')),
 
     h('div', { class: 'hud-grid' },
       h(Dro, { m, w, locked: droLocked, rotary, wcs, unit: inch ? 'in' : 'mm' }),
       h('div', { class: 'ov' },
-        st.fields.F && h(OverrideRow, { label: 'Feed', val: fv, unit: inch ? 'in/m' : 'mm/m', mcode: 'M220',
-                                        min: 10, max: 500, disabled: offline }),
-        st.fields.S && h(OverrideRow, {
+        st.f && h(OverrideRow, { label: 'Feed', val: fv, unit: inch ? 'in/m' : 'mm/m', mcode: 'M220',
+                                 min: 10, max: 500, disabled: offline }),
+        st.sp && h(OverrideRow, {
           label: 'Spindle', val: sv, unit: 'rpm', mcode: 'M223',
           min: 50, disabled: offline, lamp: spindleLamp,
           extra: h(TempSpark, { hist: s.tempHist, warnT: s.tempWarn, maxT: s.tempMax, cur: sv.length >= 5 ? sv[4] : NaN }),

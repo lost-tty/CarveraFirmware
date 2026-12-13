@@ -1,8 +1,11 @@
 #include "WebServer.h"
+#include "WebJson.h"
 #include "PlayerTask.h"
 #include "WifiProvider.h"
 #include "ConfigTable.h"
 #include "ConfigStore.h"
+#include "libs/MachineTelemetry.h"
+#include "libs/checksumm.h"
 #include "libs/StreamOutputPool.h"
 #include "libs/Logging.h"
 #include "libs/Frame.h"
@@ -17,6 +20,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -204,7 +208,7 @@ namespace {
             dst[h++] = (uint8_t)len;
         }
         if (len > 0)
-            memcpy(dst + h, payload, len);
+            memmove(dst + h, payload, len);
         return h + len;
     }
 
@@ -345,10 +349,10 @@ namespace {
     public:
         WebReply(WifiLink* link, WebPeer* p) : link(link), p(p) {}
 
-        void begin(int code)
+        void begin(int code, const char* type = "text/plain")
         {
             started = true;
-            failed = !write_head(link, p, code, "text/plain", -1, nullptr);
+            failed = !write_head(link, p, code, type, -1, nullptr);
         }
 
         void send(uint8_t type, const void* payload, size_t len) override
@@ -501,10 +505,6 @@ void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
     static constexpr uint32_t SNAPSHOT_BACKLOG = 384;
 
     if (n_ws > 0) {
-        size_t nlen = strlen(name);
-        size_t plen = nlen + 1 + len;
-        size_t hdr = plen < 126 ? 2 : 4;
-        size_t need = hdr + plen;
         uint8_t lf[32];
         size_t lfn = 0;
         if (lost_now != 0) {
@@ -512,32 +512,61 @@ void WebConsole::write(uint8_t type, const void* payload, size_t len, bool wait)
             int ll = snprintf(lbuf, sizeof(lbuf), "lost\n%lu", (unsigned long)lost_now);
             if (ll > 0) lfn = ws_frame(lf, 0x1, lbuf, (size_t)ll);
         }
-        if (need <= sizeof(record)) {
-            size_t h = 0;
-            record[h++] = 0x81;
-            if (plen < 126) {
-                record[h++] = (uint8_t)plen;
-            } else {
-                record[h++] = 126;
-                record[h++] = (uint8_t)(plen >> 8);
-                record[h++] = (uint8_t)plen;
-            }
-            memcpy(record + h, name, nlen);
-            record[h + nlen] = '\n';
-            if (len > 0)
-                memcpy(record + h + nlen + 1, b, len);
+        auto emit_ws = [&](const char* ev, size_t dlen, bool throttle, bool count_miss) {
+            size_t el = strlen(ev);
+            char* dst = (char*)(record + 4);
+            memcpy(dst, ev, el); dst[el] = '\n';
+            size_t fl = ws_frame(record, 0x1, dst, el + 1 + dlen);
             for (int i = 0; i < n_ws; i++) {
                 WebPeer* p = ws_peers[i];
-                if (throttle_status && p->tx.queued > SNAPSHOT_BACKLOG)
-                    continue;
-                if (lfn != 0 && try_write(p, WebPeer::WS, lf, lfn))
-                    sent_lost = true;
-                if (try_write(p, WebPeer::WS, record, h + plen))
-                    continue;
-                missed = true;
+                if (throttle && p->tx.queued > SNAPSHOT_BACKLOG) continue;
+                if (lfn != 0 && try_write(p, WebPeer::WS, lf, lfn)) sent_lost = true;
+                if (!try_write(p, WebPeer::WS, record, fl) && count_miss) missed = true;
+            }
+            if (sent_lost) lfn = 0;
+        };
+        auto push_ws = [&](const char* ev, const void* data, size_t dlen, bool throttle, bool count_miss) {
+            size_t el = strlen(ev);
+            if (el + 1 + dlen + 4 > sizeof(record)) { if (count_miss) missed = true; return; }
+            if (dlen > 0) memcpy(record + 4 + el + 1, data, dlen);
+            emit_ws(ev, dlen, throttle, count_miss);
+        };
+
+        if (WebJson::is_ws_json(type)) {
+            size_t el = strlen(name);
+            if (4 + el + 1 < sizeof(record)) {
+                size_t jlen = WebJson::format_ws(type, (char*)(record + 4 + el + 1), sizeof(record) - 4 - el - 1);
+                if (jlen > 0) emit_ws(name, jlen, throttle_status, true);
+                else missed = true;
             }
         } else {
-            missed = true;
+            push_ws(name, b, len, throttle_status, true);
+        }
+
+        if (type == Frame::STATUS) {
+            MachineTelemetry::ProbeResult pr;
+            MachineTelemetry::get_probe_result(pr);
+            if (pr.seq != probe_seq && pr.seq != 0) {
+                probe_seq = pr.seq;
+                if (pr.ok) {
+                    char pb[96];
+                    WebJson::Buf jb(pb, sizeof(pb));
+                    jb.obj();
+                    jb.kv("x", pr.x, "%.3f"); jb.kv("y", pr.y, "%.3f"); jb.kv("z", pr.z, "%.3f");
+                    jb.kv("seq", (unsigned)pr.seq);
+                    jb.end_obj();
+                    if (!jb.overflow()) push_ws("probe", pb, jb.len(), false, false);
+                }
+            }
+        } else if (type == Frame::INFO) {
+            each_line(b, len, [&](const uint8_t* ln, size_t n) {
+                if (n > 6 && strncasecmp((const char*)ln, "error:", 6) == 0) {
+                    const char* s = (const char*)ln + 6;
+                    size_t r = n - 6;
+                    while (r > 0 && *s == ' ') { s++; r--; }
+                    if (r > 0) push_ws("err", s, r, false, false);
+                }
+            });
         }
     }
 
@@ -663,8 +692,8 @@ WebPeer* WebServer::peer_for(const uint8_t ip[4], uint16_t port)
     p.dropped_seen = p.tx.dropped;
     p.gen_seen = p.tx.gen;
     p.fd = -1;
-    p.ws_key[0] = 0;
     p.path[0] = 0;
+    p.path[4] = 0;
     p.since = xTaskGetTickCount();
     return &p;
 }
@@ -757,10 +786,13 @@ void WebServer::on_line(WebPeer* p)
         if (p->line[0] == 0)
             return;
 
-        if (over || !parse_request(p))
+        if (over || !parse_request(p)) {
             fail(p, 400);
-        else
+        } else {
+            if (strcmp(p->path, "/ws") == 0)
+                p->path[4] = 0;
             p->state = WebPeer::HEADERS;
+        }
 
         return;
     }
@@ -799,17 +831,18 @@ void WebServer::on_line(WebPeer* p)
             val++;
 
         p->expect_continue = strncasecmp(val, "100-continue", 12) == 0;
-    } else if (strncasecmp(p->line, "sec-websocket-key:", 18) == 0) {
+    } else if (strncasecmp(p->line, "sec-websocket-key:", 18) == 0 && strcmp(p->path, "/ws") == 0) {
         const char* val = p->line + 18;
         while (*val == ' ')
             val++;
 
+        char* dst = p->path + 4;
         size_t k = 0;
-        while (val[k] != 0 && val[k] != ' ' && k < sizeof(p->ws_key) - 1) {
-            p->ws_key[k] = val[k];
+        while (val[k] != 0 && val[k] != ' ' && k < 31) {
+            dst[k] = val[k];
             k++;
         }
-        p->ws_key[k] = 0;
+        dst[k] = 0;
     }
 }
 
@@ -912,6 +945,8 @@ void WebServer::dispatch(WebPeer* p)
         dispatch_fs(p);
     } else if (strcmp(path, "/config") == 0 || strncmp(path, "/config/", 8) == 0) {
         dispatch_config(p);
+    } else if (strncmp(path, "/api/", 5) == 0) {
+        dispatch_api(p);
     } else if (strcmp(path, "/update") == 0) {
         if (p->method != WebPeer::POST) {
             fail(p, 405);
@@ -932,7 +967,8 @@ void WebServer::dispatch(WebPeer* p)
 
 void WebServer::begin_ws(WebPeer* p)
 {
-    if (p->ws_key[0] == 0) {
+    const char* ws_key = p->path + 4;
+    if (ws_key[0] == 0) {
         fail(p, 400);
         return;
     }
@@ -941,7 +977,7 @@ void WebServer::begin_ws(WebPeer* p)
         return;
     }
     char accept[29];
-    sha1_ws_accept(p->ws_key, accept);
+    sha1_ws_accept(ws_key, accept);
     char resp[160];
     int n = snprintf(resp, sizeof(resp),
                      "HTTP/1.1 101 Switching Protocols\r\n"
@@ -1229,7 +1265,7 @@ void WebServer::run_command(WebPeer* p, const char* name, const char* args)
 }
 
 // A setting by its key: the value in effect as the body, a PUT's body as the new value, a
-// DELETE back to the default. The listing is the shell's own "config list".
+// DELETE back to the default. The listing streams a JSON array.
 void WebServer::dispatch_config(WebPeer* p)
 {
     const char* key = strncmp(p->path, "/config/", 8) == 0 ? p->path + 8 : "";
@@ -1242,9 +1278,66 @@ void WebServer::dispatch_config(WebPeer* p)
         if (p->query != 0 && strncmp(p->path + p->query, "prefix=", 7) == 0)
             prefix = p->path + p->query + 7;
 
-        char args[WEB_PATH_MAX + 8];
-        snprintf(args, sizeof(args), "list %s", prefix);
-        run_command(p, "config", args);
+        if (!ConfigTable::build(ConfigStore::source(SimpleShell::CONFIG_PATH))) {
+            fail(p, 503, "out of memory");
+            return;
+        }
+        WebReply reply(link, p);
+        reply.begin(200, "application/json");
+        reply.chunk((const uint8_t*)"[", 1);
+
+        struct Ctx {
+            WebReply* reply;
+            const char* prefix;
+            size_t plen;
+            bool first;
+        } ctx{ &reply, prefix, strlen(prefix), true };
+
+        ConfigTable::for_each([](const char* name, const ConfigTable::Group* g,
+                                 const ConfigTable::Key* k, void* u) {
+            Ctx* c = static_cast<Ctx*>(u);
+            if (!c->reply->ok()) return;
+            watchdog.alive();
+            char value[64], dflt[64];
+            ConfigTable::format(g, k, value, sizeof(value));
+            ConfigTable::format_default(g, k, dflt, sizeof(dflt));
+            char buf[256];
+            WebJson::Buf jb(buf, sizeof(buf));
+            if (!c->first) jb.ch(',');
+            jb.obj();
+            jb.kv("k", name);
+            jb.kv("v", value);
+            if (strcmp(value, dflt) != 0) jb.kv("d", dflt);
+            jb.end_obj();
+            if (jb.overflow()) return;
+            c->first = false;
+            c->reply->chunk((const uint8_t*)buf, jb.len());
+        }, &ctx, prefix);
+        ConfigTable::release();
+
+        ConfigStore::for_each_line(SimpleShell::CONFIG_PATH, [](const char* name, const char* val,
+                                                                void* u) {
+            Ctx* c = static_cast<Ctx*>(u);
+            if (!c->reply->ok()) return;
+            if (strncmp(name, c->prefix, c->plen) != 0) return;
+            const ConfigTable::Group* g; const ConfigTable::Key* k;
+            if (ConfigTable::find(name, &g, &k)) return;
+            watchdog.alive();
+            char buf[256];
+            WebJson::Buf jb(buf, sizeof(buf));
+            if (!c->first) jb.ch(',');
+            jb.obj();
+            jb.kv("k", name);
+            jb.kv("v", val);
+            jb.end_obj();
+            if (jb.overflow()) return;
+            c->first = false;
+            c->reply->chunk((const uint8_t*)buf, jb.len());
+        }, &ctx);
+
+        reply.chunk((const uint8_t*)"]", 1);
+        reply.end();
+        done(p);
         return;
     }
     switch (p->method) {
@@ -1277,6 +1370,171 @@ void WebServer::dispatch_config(WebPeer* p)
         default:
             fail(p, 405);
     }
+}
+
+void WebServer::dispatch_api(WebPeer* p)
+{
+    if (p->method != WebPeer::GET) {
+        fail(p, 405);
+        return;
+    }
+    const char* ep = p->path + 5;
+    if (strcmp(ep, "keepout") == 0)      api_keepout(p);
+    else if (strcmp(ep, "temp") == 0)    api_temp(p);
+    else if (strcmp(ep, "level") == 0)   api_level(p);
+    else if (strcmp(ep, "rack") == 0)    api_rack(p);
+    else                                 fail(p, 404);
+}
+
+void WebServer::api_keepout(WebPeer* p)
+{
+    MachineTelemetry::KeepoutHeader h;
+    MachineTelemetry::get_keepout_header(h);
+
+    WebReply reply(link, p);
+    reply.begin(200, "application/json");
+    char buf[160];
+    WebJson::Buf hb(buf, sizeof(buf));
+    hb.obj();
+    hb.kv("enabled", h.enabled != 0);
+    hb.kv("reach", h.reach, "%.3f");
+    hb.kv("mask", (unsigned)h.mask);
+    hb.key("zones"); hb.ch('[');
+    reply.chunk((const uint8_t*)buf, hb.len());
+
+    bool first = true;
+    for (uint8_t n = 0; n < h.zones && reply.ok(); ++n) {
+        MachineTelemetry::KeepoutZone z;
+        MachineTelemetry::get_keepout_zone(n, z);
+        bool any = false;
+        for (int i = 0; i < 3; ++i)
+            any = any || !std::isnan(z.min[i]) || !std::isnan(z.max[i]);
+        if (!any) continue;
+
+        WebJson::Buf zb(buf, sizeof(buf));
+        if (!first) zb.ch(',');
+        zb.obj();
+        zb.kv("n", (unsigned)(n + 1));
+        zb.kv("enabled", (h.mask & (1u << n)) != 0);
+        static const char* const MIN_K[3] = { "x_min", "y_min", "z_min" };
+        static const char* const MAX_K[3] = { "x_max", "y_max", "z_max" };
+        for (int i = 0; i < 3; ++i) {
+            if (!std::isnan(z.min[i])) zb.kv(MIN_K[i], z.min[i], "%.3f");
+            if (!std::isnan(z.max[i])) zb.kv(MAX_K[i], z.max[i], "%.3f");
+        }
+        zb.end_obj();
+        if (zb.overflow()) continue;
+        first = false;
+        reply.chunk((const uint8_t*)buf, zb.len());
+    }
+    reply.chunk((const uint8_t*)"]}", 2);
+    reply.end();
+    done(p);
+}
+
+void WebServer::api_temp(WebPeer* p)
+{
+    MachineTelemetry::TempHistory h{};
+    MachineTelemetry::get_temp_history(CHECKSUM("spindle"), h);
+
+    char buf[192];
+    WebJson::Buf b(buf, sizeof(buf));
+    b.obj();
+    b.kv("warn", h.warn_c, "%.1f");
+    b.kv("max", (int)h.max_c);
+    b.key("hist"); b.ch('[');
+    for (uint8_t i = 0; i < h.count; ++i) {
+        if (i > 0) b.ch(',');
+        b.flt(h.half_c[i] * 0.5f, "%.1f");
+    }
+    b.ch(']');
+    b.end_obj();
+    head(p, 200, "application/json", (long)b.len(), nullptr);
+    link->write(p, (const uint8_t*)buf, b.len());
+    done(p);
+}
+
+void WebServer::api_level(WebPeer* p)
+{
+    MachineTelemetry::LevelGridInfo g;
+    MachineTelemetry::get_level_info(g);
+    if (!g.valid) {
+        head(p, 200, "application/json", 4, nullptr);
+        link->write(p, (const uint8_t*)"null", 4);
+        done(p);
+        return;
+    }
+
+    WebReply reply(link, p);
+    reply.begin(200, "application/json");
+    char buf[160];
+    WebJson::Buf hb(buf, sizeof(buf));
+    hb.obj();
+    hb.kv("active", g.active != 0);
+    hb.kv("nx", (unsigned)g.nx);
+    hb.kv("ny", (unsigned)g.ny);
+    hb.kv("x0", g.x_start, "%.3f");
+    hb.kv("y0", g.y_start, "%.3f");
+    hb.kv("w",  g.x_size,  "%.3f");
+    hb.kv("d",  g.y_size,  "%.3f");
+    hb.kv("delta", g.max_delta, "%.3f");
+    hb.key("z"); hb.ch('[');
+    reply.chunk((const uint8_t*)buf, hb.len());
+
+    bool first = true;
+    for (uint8_t y = 0; y < g.ny && reply.ok(); ++y) {
+        for (uint8_t x0 = 0; x0 < g.nx && reply.ok(); x0 += 8) {
+            float row[8];
+            uint8_t cnt = (g.nx - x0) < 8 ? (g.nx - x0) : 8;
+            if (!MachineTelemetry::get_level_chunk(g.nx, g.ny, y, x0, row, cnt)) {
+                for (uint8_t i = 0; i < cnt; ++i) row[i] = 0.0f;
+            }
+            WebJson::Buf rb(buf, sizeof(buf));
+            for (uint8_t i = 0; i < cnt; ++i) {
+                if (!first) rb.ch(',');
+                first = false;
+                rb.flt(row[i], "%.4f");
+            }
+            reply.chunk((const uint8_t*)buf, rb.len());
+        }
+    }
+    reply.chunk((const uint8_t*)"]}", 2);
+    reply.end();
+    done(p);
+}
+
+void WebServer::api_rack(WebPeer* p)
+{
+    static const char* const KEYS[] = {
+        "anchor1_x", "anchor1_y",
+        "anchor2_offset_x", "anchor2_offset_y",
+        "toolrack_offset_x", "toolrack_offset_y", "toolrack_z",
+        "rotation_offset_y", "bed_z",
+    };
+    WebReply reply(link, p);
+    reply.begin(200, "application/json");
+    reply.chunk((const uint8_t*)"{", 1);
+
+    bool first = true;
+    for (const char* k : KEYS) {
+        char full[40], val[32];
+        snprintf(full, sizeof(full), "coordinate.%s", k);
+        if (!ConfigTable::get(full, val, sizeof(val))) continue;
+        char* end = nullptr;
+        float v = strtof(val, &end);
+        if (end == val || !std::isfinite(v)) continue;
+
+        char item[64];
+        WebJson::Buf ib(item, sizeof(item));
+        if (!first) ib.ch(',');
+        first = false;
+        ib.fmt("\"%s\":", k);
+        ib.flt(v, "%g");
+        reply.chunk((const uint8_t*)item, ib.len());
+    }
+    reply.chunk((const uint8_t*)"}", 1);
+    reply.end();
+    done(p);
 }
 
 void WebServer::dispatch_fs(WebPeer* p)
@@ -1482,9 +1740,7 @@ void WebServer::finish_upload(WebPeer* p, bool ok)
     done(p);
 }
 
-// The entries as "d|f<TAB>size<TAB>yyyy-mm-ddThh:mm:ss<TAB>name" lines, the name last since
-// it alone may hold spaces, "-" for a time the entry has none of (the mounts); a chunk per
-// entry, into the ring like a command's output.
+// Streams a JSON array: [{"name":"...","dir":<bool>,"size":<u32>,"time":"YYYY-MM-DDTHH:MM:SS"},...]
 void WebServer::list_dir(WebPeer* p)
 {
     DIR* d = opendir(p->path);
@@ -1494,13 +1750,15 @@ void WebServer::list_dir(WebPeer* p)
     }
     bool root = strcmp(p->path, "/") == 0;
     WebReply reply(link, p);
-    reply.begin(200);
+    reply.begin(200, "application/json");
+    reply.chunk((const uint8_t*)"[", 1);
+    bool first = true;
     struct dirent* e;
     while (reply.ok() && (e = readdir(d)) != nullptr) {
         if (e->d_name[0] == '.')
             continue;
 
-        char when[32] = "-";
+        char when[32] = "";
         if (!root) {
             struct tm t;
             get_fftime(e->d_date, e->d_time, &t);
@@ -1508,11 +1766,20 @@ void WebServer::list_dir(WebPeer* p)
                      t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
         }
         char line[LIST_LINE];
-        int n = snprintf(line, sizeof(line), "%c\t%u\t%s\t%s\n", e->d_isdir ? 'd' : 'f',
-                         e->d_isdir || root ? 0u : e->d_fsize, when, e->d_name);
-        reply.chunk((const uint8_t*)line, std::min<size_t>(n, sizeof(line) - 1));
+        WebJson::Buf jb(line, sizeof(line));
+        if (!first) jb.ch(',');
+        jb.obj();
+        jb.kv("name", e->d_name);
+        jb.kv("dir",  e->d_isdir != 0);
+        jb.kv("size", e->d_isdir || root ? 0u : (unsigned)e->d_fsize);
+        jb.kv("time", when);
+        jb.end_obj();
+        if (jb.overflow()) continue;
+        first = false;
+        reply.chunk((const uint8_t*)line, jb.len());
     }
     closedir(d);
+    reply.chunk((const uint8_t*)"]", 1);
     reply.end();
     done(p);
 }

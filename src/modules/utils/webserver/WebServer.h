@@ -24,7 +24,7 @@
                                          // are skipped, a longer body is 413
 #define WEB_RING 192                     // a reply's head, and a body piece: one frame in
                                          // the link's ring; bodies go out as sources or in pieces
-#define WEB_RECORD 384                   // an event record, one frame in the link's ring
+#define WEB_RECORD 512                   // an event record, one frame in the link's ring
 
 class WifiProvider;
 class SharedBuffer;
@@ -55,7 +55,6 @@ struct WebPeer : WifiPeer {
     uint8_t gen_seen = 0;                // tx.gen when the request came
     TickType_t since = 0;
     int fd = -1;
-    char ws_key[32];
     char path[WEB_PATH_MAX];
     char line[WEB_LINE_MAX];
     FdSource file;
@@ -88,6 +87,7 @@ private:
     SemaphoreHandle_t lock = nullptr;    // held while a record's pieces go out
     std::atomic<uint32_t> lost{0};       // info records skipped for want of room, or for a
                                          // record under way from another task
+    uint16_t probe_seq = 0;
     uint8_t record[WEB_RECORD];
 };
 
@@ -129,6 +129,11 @@ private:
     void dispatch(WebPeer* p);
     void dispatch_fs(WebPeer* p);
     void dispatch_config(WebPeer* p);
+    void dispatch_api(WebPeer* p);
+    void api_keepout(WebPeer* p);
+    void api_temp(WebPeer* p);
+    void api_level(WebPeer* p);
+    void api_rack(WebPeer* p);
     void begin_stream(WebPeer* p);
     void begin_ws(WebPeer* p);
     void take_ws(WebPeer* p, uint8_t c);

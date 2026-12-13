@@ -1,85 +1,17 @@
-// The machine's texts as the page needs them: the status report, the job's heads, the modal
-// state, a directory listing. Nothing here touches the page.
-
-function parseKv(parts) {
-  const out = {};
-  for (const p of parts) {
-    const c = p.indexOf(':');
-    if (c > 0) out[p.slice(0, c)] = p.slice(c + 1);
-  }
-  return out;
-}
-
-// "<Idle|MPos:1,2,3|WPos:...|F:...>": the state and the fields by name
-let lastStatusText = null, lastStatusVal = null;
-export function parseStatus(text) {
-  if (text === lastStatusText) return lastStatusVal;
-  const parts = (text || '').replace(/^</, '').replace(/>\s*$/, '').split('|');
-  lastStatusText = text;
-  lastStatusVal = { state: parts[0] || '', fields: parseKv(parts.slice(1)) };
-  return lastStatusVal;
-}
-
-export const nums = v => (v || '').split(',').map(Number);
-
-// "<role> <phase> <outcome> <flags> <line> <read> <secs> <stamp> <path>" a head for each frame
-// the machine is in, the file's first; "args <name=value> ..." after a head is its frame's;
-// "none" with neither.
-export function parseJob(text) {
-  const job = { known: false, stack: [], args: '', bps: [] };
-  let args = null;
-  for (const l of text.split('\n')) {
-    const line = l.replace(/\r$/, '');
-    if (line.startsWith('args ')) {
-      if (args) args.args = line.slice(5);
-      continue;
-    }
-    if (line.startsWith('bp ')) {
-      job.bps = line.slice(3).trim().split(/\s+/).map(Number).filter(n => n > 0);
-      continue;
-    }
-    const m = line.match(/^(\S+) (\S+) (\S+) (\S+) (\d+) (\d+) (\d+) (\S+) ?(.*)$/);
-    if (!m) continue;
-    const [, role, phase, outcome, flags, n, read, secs, stamp, path] = m;
-    if (role === 'script') {
-      args = { path, phase, line: +n, args: '' };
-      job.stack.push(args);
-      continue;
-    }
-    if (role !== 'file') continue;
-    Object.assign(job, { known: true, phase, outcome, line: +n, read: +read, secs: +secs,
-                         size: parseInt(stamp, 16), path, stepping: flags === 'single' });
-    args = job;
-  }
-  return job;
-}
+// Machine state helpers and formatters. Nothing here touches the page.
 
 // What a move typed now would do, from the modal state: the work offset, the motion mode,
-// absolute or relative; inches and a plane other than XY only when set.
+// absolute or relative; inches, non-XY plane, and inverse-time feed only when set.
 export function promptWords(modal) {
-  let wcs = '', motion = '', distance = '', extra = '';
-  for (const w of modal.replace(/^\[|\]$/g, '').split(' ')) {
-    if (w.length < 2 || w[0] !== 'G') continue;
-    const n = parseFloat(w.slice(1));
-    if (n >= 54 && n < 60) wcs = w;
-    else if (n < 4 || (n >= 38 && n < 39) || (n >= 80 && n < 90)) motion = w;
-    else if (n === 90 || n === 91) distance = w;
-    else if (n === 20 || n === 18 || n === 19) extra += ' ' + w;
-  }
-  return [wcs, motion, distance].filter(Boolean).join(' ') + extra;
-}
-
-// GET /fs/<dir>/: a line an entry, "type<TAB>size<TAB>time<TAB>name", the type d or f, the
-// time ISO 8601 without a zone; the name is the rest, spaces and all.
-export function parseListing(text) {
-  const out = [];
-  for (const l of text.split('\n')) {
-    const a = l.indexOf('\t'), b = l.indexOf('\t', a + 1), c = l.indexOf('\t', b + 1);
-    if (a < 0 || b < 0 || c < 0) continue;
-    out.push({ dir: l.slice(0, a) === 'd', size: +l.slice(a + 1, b), time: l.slice(b + 1, c),
-               name: l.slice(c + 1) });
-  }
-  return out;
+  if (!modal) return '';
+  const parts = [];
+  if (modal.wcs) parts.push(modal.wcs);
+  if (modal.m != null) parts.push('G' + modal.m);
+  if (modal.d === 90 || modal.d === 91) parts.push('G' + modal.d);
+  if (modal.pl === 18 || modal.pl === 19) parts.push('G' + modal.pl);
+  if (modal.u === 20) parts.push('G20');
+  if (modal.fm === 93) parts.push('G93');
+  return parts.join(' ');
 }
 
 // Firmware HALT_REASON (src/modules/robot/MachineTask.h)
@@ -115,28 +47,27 @@ export function haltInfo(code) {
              : { text: `Alarm #${code}`, action: n > 20 ? 'reset' : 'unlock' };
 }
 
-export const activeWcs = modal => ((modal || '').match(/\bG5[4-9](?:\.[1-3])?\b/) || [''])[0];
-
-export function parseDiag(text) {
-  return parseKv((text || '').replace(/^\{/, '').replace(/\}\s*$/, '').split('|'));
-}
-
 export function machineState(s) {
-  const st = parseStatus(s.status || '');
-  const modal = s.modal || '';
-  const m = nums(st.fields.MPos), w = nums(st.fields.WPos);
+  const st = s.status || {};
+  const modal = s.modal || {};
+  const state = st.s || '';
+  const m = Array.isArray(st.m) ? st.m : [];
+  const w = Array.isArray(st.w) ? st.w : [];
   const known = m.length >= 3 && w.length >= 3;
-  const inch = /\bG20\b/.test(modal);
+  const inch = modal.u === 20;
   const uScale = inch ? 25.4 : 1;
   const fmtU = mm => (mm / uScale).toFixed(inch ? 4 : 3);
-  const wcs = activeWcs(modal);
-  const wcsRot = parseFloat(st.fields.R) || 0;
+  const wcs = modal.wcs || '';
+  const wcsRot = st.r || 0;
   const offline = s.link !== 'up';
-  const alarm = /^Alarm/.test(st.state) || !!st.fields.H;
-  const held = /^Hold/.test(st.state);
-  const paused = /^Pause/.test(st.state);
-  const spindleOn = (nums(st.fields.S)[0] || 0) > 50 || /\bM[34]\b/.test(modal);
-  return { st, m, w, known, inch, uScale, fmtU, wcs, wcsRot, offline, alarm, held, paused, spindleOn };
+  const alarm = state.startsWith('Alarm') || !!st.h;
+  const held = state.startsWith('Hold');
+  const paused = state.startsWith('Pause');
+  const running = state === 'Run', homing = state === 'Home', jogging = state === 'Jog';
+  const moving = running || homing || jogging;
+  const spindleOn = ((st.sp && st.sp[0]) || 0) > 50 || modal.sp === 3 || modal.sp === 4;
+  return { st, modal, state, m, w, known, inch, uScale, fmtU, wcs, wcsRot, offline,
+           alarm, held, paused, running, homing, jogging, moving, spindleOn };
 }
 
 // DRO inline coordinate expression: plain number (-3.175), leading / or * (/2, *2), or a op b

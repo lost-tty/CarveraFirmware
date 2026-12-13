@@ -8,27 +8,12 @@ import { Modal } from './dialog.js';
 export const openConfig = () => update(s => { s.configOpen = true; });
 const close = () => update(s => { s.configOpen = false; });
 
-function parseList(text) {
-  const out = [];
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/\r$/, '');
-    if (/^error:/i.test(line)) throw new Error(line.slice(6).trim() || line);
-    const m = line.match(/^(\S+) = (.*)$/);
-    if (!m) continue;
-    let value = m[2], dflt = null;
-    const d = value.match(/^(.*) \(default: (.*)\)$/);
-    if (d) { value = d[1]; dflt = d[2]; }
-    out.push({ key: m[1], value, dflt });
-  }
-  return out;
-}
-
 function ConfigRow({ item, rev, onSave, onReset }) {
-  const [val, setVal] = useState(item.value);
+  const [val, setVal] = useState(item.v);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setVal(item.value); }, [item.value, rev]);
+  useEffect(() => { setVal(item.v); }, [item.v, rev]);
 
-  const dirty = val !== item.value;
+  const dirty = val !== item.v;
   const run = async fn => {
     if (busy) return;
     setBusy(true);
@@ -37,22 +22,22 @@ function ConfigRow({ item, rev, onSave, onReset }) {
   const save = () => dirty && run(() => onSave(item, val));
   const onKey = e => {
     if (e.key === 'Enter') { e.preventDefault(); save(); }
-    else if (e.key === 'Escape' && dirty) { e.stopPropagation(); setVal(item.value); }
+    else if (e.key === 'Escape' && dirty) { e.stopPropagation(); setVal(item.v); }
   };
 
   return h('div', null,
     h('span', {
-      class: item.dflt != null ? 'orange' : '',
-      title: item.dflt != null ? `${item.key} (default: ${item.dflt})` : item.key,
-    }, item.key, item.dflt != null && h('span', { class: 'dim' }, ` (default: ${item.dflt})`)),
+      class: item.d != null ? 'orange' : '',
+      title: item.d != null ? `${item.k} (default: ${item.d})` : item.k,
+    }, item.k, item.d != null && h('span', { class: 'dim' }, ` (default: ${item.d})`)),
     h('input', {
       type: 'text', value: val, readOnly: busy,
       onInput: e => setVal(e.target.value), onKeyDown: onKey,
     }),
     dirty
       ? h('button', { class: 'tint orange', disabled: busy, onClick: save, title: 'Save (Enter)' }, 'Save')
-      : item.dflt != null
-        ? h('button', { disabled: busy, onClick: () => run(() => onReset(item.key)), title: `Reset to ${item.dflt}` }, 'Reset')
+      : item.d != null
+        ? h('button', { disabled: busy, onClick: () => run(() => onReset(item.k)), title: `Reset to ${item.d}` }, 'Reset')
         : h('span'));
 }
 
@@ -71,7 +56,7 @@ export function ConfigModal() {
     setLoading(true);
     setErr('');
     try {
-      const next = parseList(await listConfig());
+      const next = await listConfig();
       if (id !== seq.current) return;
       setItems(next);
       setRev(r => r + 1);
@@ -90,7 +75,7 @@ export function ConfigModal() {
 
   const q = filter.trim().toLowerCase();
   const shown = items.filter(it =>
-    (!onlyMod || it.dflt != null) && (!q || it.key.toLowerCase().includes(q) || it.value.toLowerCase().includes(q)));
+    (!onlyMod || it.d != null) && (!q || it.k.toLowerCase().includes(q) || it.v.toLowerCase().includes(q)));
 
   const apply = async (action, label) => {
     setErr('');
@@ -105,11 +90,11 @@ export function ConfigModal() {
 
   const onSave = (item, value) => {
     if (value === '') {
-      if (item.dflt != null) return apply(() => resetConfig(item.key), `config reset ${item.key}`);
-      setErr(`${item.key}: value cannot be empty`);
+      if (item.d != null) return apply(() => resetConfig(item.k), `config reset ${item.k}`);
+      setErr(`${item.k}: value cannot be empty`);
       return;
     }
-    return apply(() => setConfig(item.key, value), `config set ${item.key} = ${value}`);
+    return apply(() => setConfig(item.k, value), `config set ${item.k} = ${value}`);
   };
   const onReset = key => apply(() => resetConfig(key), `config reset ${key}`);
 
@@ -132,5 +117,5 @@ export function ConfigModal() {
         ? h('p', { class: 'dim' }, 'Loading…')
         : shown.length === 0
           ? h('p', { class: 'dim' }, 'No matching keys')
-          : shown.map((item, i) => h(ConfigRow, { key: item.key + ':' + i, item, rev, onSave, onReset }))));
+          : shown.map((item, i) => h(ConfigRow, { key: item.k + ':' + i, item, rev, onSave, onReset }))));
 }

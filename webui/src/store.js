@@ -43,14 +43,19 @@ export const AL_DEFAULT = { x: 0, y: 0, w: 50, d: 40, nx: 5, ny: 4, h: 2, margin
 const savedUi = load('ui', {});
 const savedJob = load('job', {});
 
+const loadObj = key => {
+  const v = load(key, null);
+  return v && typeof v === 'object' ? v : null;
+};
+
 export const S = {
   link: 'connecting',                 // connecting, up, down
-  status: load('status', ''),         // "<Idle|MPos:...>" as the machine last said it
-  level: load('level', null),         // active bed-leveling grid (synced from GET /cmd/level)
+  status: loadObj('status'),          // parsed status JSON object or null
+  level: load('level', null),         // active bed-leveling grid (synced from GET /api/level)
   alPreview: false,                   // ephemeral pre-leveling probe grid overlay
-  modal: load('modal', ''),           // "[G0 G54 ...]"
-  clamp: '',                          // "clamped" | "loosed" | "unhomed" (pushed by ConsoleWatch)
-  diag: '',                           // "{S:...|V:...|G:...}"
+  modal: loadObj('modal'),            // parsed modal JSON object or null
+  clamp: '',                          // "clamped" | "loosed" | "unhomed" (pushed by atc frame)
+  diag: null,                         // parsed diag JSON object or null
   tempHist: [],                       // 5-min spindle temp history (C, 15 s cadence)
   tempWarn: 51,                       // firmware spindle warning threshold (C)
   tempMax: 60,                        // firmware spindle max_temp (C)

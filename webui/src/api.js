@@ -2,7 +2,10 @@
 // machine says, typed as its frames are, and posts for what the page says. The stream
 // reconnects by itself while the machine is away; the page keeps what it had.
 import { S, update, log } from './store.js';
-import { parseJob, parseStatus } from './parse.js';
+
+const parseJson = s => {
+  try { return JSON.parse(s); } catch { return null; }
+};
 
 const STALE_MS = 3000;            // no word for this long while up: the machine is gone
 
@@ -26,7 +29,9 @@ function down() {
 }
 
 function heads(text) {
-  const job = parseJob(text);
+  const raw = parseJson(text);
+  if (!raw) return;
+  const job = { known: false, args: '', bps: [], stack: [], ...raw };
   const loadedWanted = S.wantJob && job.known && job.path === S.wantJob && job.phase === 'loaded';
   update(s => {
     const was = s.job;
@@ -53,20 +58,20 @@ function dispatchEvent(type, d) {
   heard = Date.now();
   up();
   if (type === 'status') {
-    const parsed = parseStatus(d);
-    const p = parsed.fields.P;
-    const pct = p ? +p.split(',')[1] : null;
-    const sv = (parsed.fields.S || '').split(',');
-    const temp = sv.length >= 5 ? parseFloat(sv[4]) : NaN;
+    const st = parseJson(d);
+    if (!st) return;
+    const pct = st.p ? st.p[1] : null;
+    const temp = st.sp && st.sp.length >= 5 ? st.sp[4] : NaN;
     const now = Date.now();
     const pushTemp = Number.isFinite(temp) && (S.tempHist.length === 0 || now - lastTempAt >= 15000);
     if (pushTemp) lastTempAt = now;
-    const prevState = parseStatus(S.status).state;
-    const wasAlarm = /^Alarm/.test(prevState);
-    const isAlarm = /^Alarm/.test(parsed.state);
-    const isPaused = /^Pause/.test(parsed.state);
-    const isJog = /^Jog/.test(parsed.state);
-    const koGen = parsed.fields.K;
+    const prevState = (S.status && S.status.s) || '';
+    const curState = st.s || '';
+    const wasAlarm = prevState.startsWith('Alarm');
+    const isAlarm = curState.startsWith('Alarm');
+    const isPaused = curState.startsWith('Pause');
+    const isJog = curState === 'Jog';
+    const koGen = st.k;
     if (koGen !== undefined && koGen !== lastKeepoutGen && !koBusy) {
       if (lastKeepoutGen === null) {
         lastKeepoutGen = koGen;
@@ -76,7 +81,7 @@ function dispatchEvent(type, d) {
       }
     }
     update(s => {
-      s.status = d;
+      s.status = st;
       if (pct != null && !isNaN(pct)) s.percent = pct;
       if (pushTemp) {
         s.tempHist = [...s.tempHist.slice(-19), temp];
@@ -85,28 +90,31 @@ function dispatchEvent(type, d) {
       if (!isPaused && !isJog && s.msg) s.msg = '';
     }, 'status');
   } else if (type === 'modal') {
-    update(s => { s.modal = d; }, 'modal');
+    const m = parseJson(d);
+    if (m) update(s => { s.modal = m; }, 'modal');
   } else if (type === 'atc') {
-    const m = d.match(/\bclamp\s+(clamped|loosed|unhomed)\b/);
-    if (m) update(s => { s.clamp = m[1]; });
+    const a = parseJson(d);
+    if (a && a.clamp) update(s => { s.clamp = a.clamp; });
   } else if (type === 'msg') {
     update(s => { s.msg = d.trim(); });
   } else if (type === 'job') {
     heads(d);
+  } else if (type === 'probe') {
+    const pr = parseJson(d);
+    if (pr) update(s => { s.lastProbe = pr; });
+  } else if (type === 'err') {
+    update(s => { s.err = d; s.wantJob = ''; });
   } else if (type === 'info') {
     for (const l of d.split('\n')) {
-      const line = l.replace(/\r$/, '');
-      if (!line) continue;
-      log(line);
-      const prb = line.match(/^\[PRB:([-.\d]+),([-.\d]+),([-.\d]+):1\]/);
-      if (prb) update(s => { s.lastProbe = { x: +prb[1], y: +prb[2], z: +prb[3], seq: (s.lastProbe ? s.lastProbe.seq : 0) + 1 }; });
-      if (/^error:/i.test(line)) update(s => { s.err = line.replace(/^error:\s*/i, ''); s.wantJob = ''; });
+      const line = l.endsWith('\r') ? l.slice(0, -1) : l;
+      if (line) log(line);
     }
   } else if (type === 'lost') {
     const n = parseInt(d, 10);
     if (n > 0) log(`[dropped ${n} console chunk${n === 1 ? '' : 's'}]`);
   } else if (type === 'diag') {
-    update(s => { s.diag = d; });
+    const dg = parseJson(d);
+    if (dg) update(s => { s.diag = dg; });
   }
 }
 
@@ -150,46 +158,23 @@ export async function req(url, opts, want = 200) {
 }
 
 export function askKeepout() {
-  return req('/cmd/get?keepout').then(r => r.text())
-    .then(t => {
-      let enabled = true, reach = 0, mask = 0xffff;
-      const zones = [];
-      for (const raw of t.split('\n')) {
-        const line = raw.replace(/\r$/, '');
-        const hm = line.match(/^\[G22:(\d+),reach:([^,]+),mask:([0-9a-f]+)\]$/i);
-        if (hm) { enabled = hm[1] !== '0'; reach = parseFloat(hm[2]) || 0; mask = parseInt(hm[3], 16); continue; }
-        const zm = line.match(/^\[G22\.(\d+):([^\]]+)\]$/);
-        if (!zm) continue;
-        const idx = +zm[1];
-        const n = zm[2].split(',').map(parseFloat);
-        zones.push({
-          n: idx,
-          enabled: (mask & (1 << (idx - 1))) !== 0,
-          x_min: Number.isFinite(n[0]) ? n[0] : undefined,
-          x_max: Number.isFinite(n[1]) ? n[1] : undefined,
-          y_min: Number.isFinite(n[2]) ? n[2] : undefined,
-          y_max: Number.isFinite(n[3]) ? n[3] : undefined,
-          z_min: Number.isFinite(n[4]) ? n[4] : undefined,
-          z_max: Number.isFinite(n[5]) ? n[5] : undefined,
-        });
-      }
-      update(s => { s.keepout = { enabled, reach, mask, zones }; }, 'keepout');
+  return req('/api/keepout').then(r => r.json())
+    .then(ko => {
+      update(s => { s.keepout = ko; }, 'keepout');
       return true;
     })
     .catch(e => { log('Keepout query failed: ' + e.message); return false; });
 }
 
 export function askTemp() {
-  return req('/cmd/get?temp%20history').then(r => r.text())
+  return req('/api/temp').then(r => r.json())
     .then(t => {
-      const [, w, m, list] = t.trim().split(/\s+/);
-      const warn = +w, max = +m;
-      if (!Number.isFinite(warn) || !Number.isFinite(max)) return;
+      if (!Number.isFinite(t.warn) || !Number.isFinite(t.max) || t.max <= 0) return;
       lastTempAt = Date.now();
       update(s => {
-        s.tempWarn = warn;
-        s.tempMax = max;
-        if (list) s.tempHist = list.split(',').map(Number).filter(Number.isFinite).slice(-20);
+        s.tempWarn = t.warn;
+        s.tempMax = t.max;
+        if (Array.isArray(t.hist)) s.tempHist = t.hist.filter(Number.isFinite).slice(-20);
       });
     })
     .catch(e => log('Temp history failed: ' + e.message));
@@ -224,7 +209,7 @@ export function realtime(ch, words) {
 const fs = path => '/fs' + path.split('/').map(encodeURIComponent).join('/');
 
 export const fetchFile = (path, signal) => req(fs(path), signal ? { signal } : undefined).then(r => r.text());
-export const listDir = dir => req(fs(dir === '/' ? '/' : dir + '/')).then(r => r.text());
+export const listDir = dir => req(fs(dir === '/' ? '/' : dir + '/')).then(r => r.json());
 
 // A file written, its progress told as a share of its bytes; XMLHttpRequest, since fetch
 // says nothing while a body goes out.
@@ -243,8 +228,7 @@ export function putFile(path, body, progress) {
 // A setting of the machine's config by its key: its value; 404 when there is no such key.
 const cfg = key => '/config/' + encodeURIComponent(key);
 
-export const listConfig = () => req('/config').then(r => r.text());
-export const getConfig = key => req(cfg(key)).then(r => r.text()).then(t => t.trim());
+export const listConfig = () => req('/config').then(r => r.json());
 export const setConfig = (key, value) => req(cfg(key), { method: 'PUT', body: String(value) });
 export const resetConfig = key => req(cfg(key), { method: 'DELETE' });
 

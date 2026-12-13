@@ -21,6 +21,7 @@
 #include "libs/MachineExec.h"
 #include "DirHandle.h"
 #include "Program.h"
+#include "modules/utils/webserver/WebJson.h"
 
 #include <math.h>
 
@@ -398,6 +399,17 @@ size_t Player::status_fields(char *buf, size_t cap) const
     return (size_t)w < cap ? (size_t)w : cap - 1;
 }
 
+bool Player::get_progress(uint32_t &played_lines, uint8_t &percent, uint32_t &elapsed_secs) const
+{
+    HostProgress p;
+    if (!read_host_progress(p))
+        return false;
+    played_lines = p.played_lines;
+    percent = p.percent;
+    elapsed_secs = p.elapsed_secs;
+    return true;
+}
+
 void Player::service()
 {
     Program::Guard g;
@@ -486,6 +498,83 @@ void Player::job_status( string, StreamOutput *stream )
         print_head(stream, phase_name(), "-", secs, heads[i]);
     }
     print_breakpoints(stream);
+}
+
+size_t Player::format_job_json(char *buf, size_t cap)
+{
+    Program::Guard g;
+    WebJson::Buf b(buf, cap);
+    auto write_bps = [&]() {
+        uint32_t bps[Program::MAX_BREAKPOINTS];
+        unsigned nb = program.get_breakpoints(bps);
+        b.raw(",\"bps\":[");
+        for (unsigned i = 0; i < nb; ++i) {
+            if (i > 0) b.ch(',');
+            b.fmt("%lu", (unsigned long)bps[i]);
+        }
+        b.ch(']');
+    };
+
+    if (!program.busy() && last.path.empty()) {
+        b.raw("{\"known\":false,\"stack\":[],\"args\":\"\"");
+        write_bps();
+        b.ch('}');
+        return b.overflow() ? 0 : b.len();
+    }
+    if (!program.busy()) {
+        static const char *const NAMES[] = {"done", "stopped", "halted"};
+        b.raw("{\"known\":true,\"phase\":\"idle\",\"outcome\":");
+        b.str(NAMES[last.how]);
+        b.fmt(",\"stepping\":%s,\"line\":%lu,\"read\":%lu,\"secs\":%lu,\"size\":%lu,\"path\":",
+              program.stepping() ? "true" : "false",
+              (unsigned long)last.head.line, (unsigned long)last.head.read,
+              (unsigned long)last.secs, (unsigned long)last.head.size);
+        b.str(last.head.path);
+        b.raw(",\"args\":\"\"");
+        write_bps();
+        b.raw(",\"stack\":[]}");
+        return b.overflow() ? 0 : b.len();
+    }
+    Program::Head heads[script::Runner::MAX_DEPTH];
+    unsigned n = program.heads(heads);
+    if (n == 0) {
+        b.raw("{\"known\":false,\"stack\":[],\"args\":\"\"");
+        write_bps();
+        b.ch('}');
+        return b.overflow() ? 0 : b.len();
+    }
+    unsigned long secs = calculate_elapsed_secs();
+    const char *ph = phase_name();
+    const Program::Head &h0 = heads[0];
+    bool has_job = h0.job;
+    string a0 = has_job ? program.args(h0) : "";
+
+    b.fmt("{\"known\":%s,\"phase\":", has_job ? "true" : "false");
+    b.str(ph);
+    b.fmt(",\"outcome\":\"-\",\"stepping\":%s,\"line\":%lu,\"read\":%lu,\"secs\":%lu,\"size\":%lu,\"path\":",
+          program.stepping() ? "true" : "false",
+          (unsigned long)h0.line, (unsigned long)h0.read,
+          (unsigned long)secs, (unsigned long)(has_job ? h0.size : 0u));
+    b.str(has_job ? h0.path : "");
+    b.raw(",\"args\":");
+    b.str(a0.c_str());
+    write_bps();
+    b.raw(",\"stack\":[");
+    bool first = true;
+    for (unsigned i = has_job ? 1u : 0u; i < n; ++i) {
+        if (!first) b.ch(',');
+        first = false;
+        string ai = program.args(heads[i]);
+        b.raw("{\"path\":");
+        b.str(heads[i].path);
+        b.raw(",\"phase\":");
+        b.str(ph);
+        b.fmt(",\"line\":%lu,\"args\":", (unsigned long)heads[i].line);
+        b.str(ai.c_str());
+        b.ch('}');
+    }
+    b.raw("]}");
+    return b.overflow() ? 0 : b.len();
 }
 
 // the job ended, was stopped or the machine halted

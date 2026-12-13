@@ -4,7 +4,7 @@
 import { h } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
-import { machineState, nums, parseDiag, fmtDur } from '../parse.js';
+import { machineState, fmtDur } from '../parse.js';
 import { send } from '../api.js';
 import { runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
@@ -28,9 +28,9 @@ const LINE_NOW = [1.0, 0.90, 0.20, 1.0];
 const DROP = [0.22, 0.88, 0.78, 0.65], HOVER = [1.0, 0.68, 0.25, 0.85];
 const BND_OK = [0.36, 0.58, 0.90], BND_WARN = [0.90, 0.43, 0.36];
 const AUX = [
-  ['Vac', 'V', 'M801', 'M802', 'Vacuum (M801/M802)'],
-  ['Air', 'R', 'M7', 'M9', 'Air assist (M7/M9)'],
-  ['Light', 'G', 'M821', 'M822', 'Light (M821/M822)'],
+  ['Vac', 'v', 'M801', 'M802', 'Vacuum (M801/M802)'],
+  ['Air', 'r', 'M7', 'M9', 'Air assist (M7/M9)'],
+  ['Light', 'g', 'M821', 'M822', 'Light (M821/M822)'],
 ];
 
 function boundsBuffers(lo, hi, warn) {
@@ -245,15 +245,15 @@ export function View3d() {
   const tool = heldTool();
   const tp = toolpath(s.job.known ? programLines(s.job.path) : null);
   useEffect(() => { setHiddenTools({}); setSimOn(false); setSimPlay(false); }, [s.job.path, s.job.size]);
-  const { st, m: mRaw, w: wRaw, known, inch, uScale, fmtU, wcs, wcsRot, offline } = machineState(s);
-  const alVal = st.fields.O || '';
+  const { st, state, m: mRaw, w: wRaw, known, inch, uScale, fmtU, wcs, wcsRot, offline, alarm, held, paused, running, homing } = machineState(s);
+  const alVal = st.o;
   useEffect(() => {
     if (s.link === 'up') refreshLevel();
   }, [alVal, s.link]);
   const m = known ? mRaw.slice(0, 3).map(v => v * uScale) : [];
   const w = known ? wRaw.slice(0, 3).map(v => v * uScale) : [];
-  const busy = offline || active(runOf(s.job)) || st.state === 'Home';
-  const diag = parseDiag(s.diag);
+  const busy = offline || active(runOf(s.job)) || state === 'Home';
+  const diag = s.diag || {};
   const toggleAux = (onCmd, offCmd, cur) => {
     send(cur ? offCmd : onCmd);
     setTimeout(() => send('diagnose', true), 150);
@@ -264,7 +264,7 @@ export function View3d() {
   const tip = known ? [m[0], m[1], m[2] - L] : null;
   const [rwx, rwy] = known ? rotXY(w[0], w[1], wcsRot) : [0, 0];
   const rawOff = known ? [m[0] - rwx, m[1] - rwy, m[2] - w[2] - probeLength(at) - tool.tlo] : null;
-  const g52Raw = nums(st.fields.G52);
+  const g52Raw = st.g52 || [];
   const g52 = g52Raw.length >= 3 ? g52Raw.slice(0, 3).map(v => v * uScale) : [0, 0, 0];
   const g52On = !!(g52[0] || g52[1] || g52[2]);
   const [rgx, rgy] = g52On ? rotXY(g52[0], g52[1], wcsRot) : [0, 0];
@@ -343,15 +343,15 @@ export function View3d() {
   useEffect(() => {
     const bp = bedProbe.current;
     if (!bp || !known) return;
-    if (/^(Run|Home)/.test(st.state)) { bp.sawActive = true; return; }
-    if (/^Alarm/.test(st.state)) { bedProbe.current = null; return; }
-    if (st.state === 'Idle' && bp.sawActive) {
+    if (running || homing) { bp.sawActive = true; return; }
+    if (alarm) { bedProbe.current = null; return; }
+    if (state === 'Idle' && bp.sawActive) {
       bedProbe.current = null;
-      if (s.lastProbe && s.lastProbe.seq > bp.seq) {
+      if (s.lastProbe && s.lastProbe.seq !== bp.seq) {
         saveBedZ(s.lastProbe.z - probeLength(at));
       }
     }
-  }, [st.state, s.lastProbe, known]);
+  }, [state, s.lastProbe, known]);
 
   const r = gl.current, b = bufs.current;
   const setScene = () => {
@@ -441,8 +441,9 @@ export function View3d() {
   const stockTopZ = hold.mount !== 'rotary' && hold.blockOn ? bz + block.z + block.h : null;
   const lvlZ = (stockTopZ != null ? stockTopZ : bz) + 0.15;
   const al = s.ui.al;
-  const showPrev = !alVal && known && s.alPreview;
-  const lvlMode = alVal && s.level ? 'active' : showPrev ? 'preview' : s.level ? 'paused' : '';
+  const alOn = alVal != null;
+  const showPrev = !alOn && known && s.alPreview;
+  const lvlMode = alOn && s.level ? 'active' : showPrev ? 'preview' : s.level ? 'paused' : '';
   const lvlKey = lvlMode === 'preview'
     ? `p ${al.x} ${al.y} ${al.w} ${al.d} ${al.nx} ${al.ny} ${offset[0].toFixed(2)} ${offset[1].toFixed(2)} ${lvlZ}`
     : lvlMode
@@ -657,9 +658,7 @@ export function View3d() {
   }
   const headAt = tip ? screen(mx, tip, size.w, size.h) : null;
   const pickAt = s.menu && s.menu.hit ? screen(mx, s.menu.hit, size.w, size.h) : null;
-  const headCls = /^(Run|Home)/.test(st.state) ? 'run'
-                : /^Alarm/.test(st.state) ? 'alarm'
-                : /^(Hold|Pause)/.test(st.state) ? 'hold' : 'idle';
+  const headCls = running || homing ? 'run' : alarm ? 'alarm' : held || paused ? 'hold' : 'idle';
 
   // Z depth gauge (machine Z from 5 down to bz - 5)
   const zMin = bz - 5, zMax = 5;
@@ -718,7 +717,8 @@ export function View3d() {
          (outOfBed ? ' Out of bed' : '')),
       h('div', { class: 'view-seg end' },
         AUX.map(([lab, key, onCmd, offCmd, tip]) => {
-          const on = !!(diag[key] && diag[key].startsWith('1'));
+          const dv = diag[key];
+          const on = !!(Array.isArray(dv) ? dv[0] : dv);
           return h('button', { class: on ? 'on' : '', disabled: offline, title: tip,
                                onClick: () => toggleAux(onCmd, offCmd, on) }, lab);
         }))),

@@ -5,8 +5,7 @@ import { existsSync, readFileSync, writeFileSync, mkdtempSync } from 'fs';
 import { gunzipSync } from 'zlib';
 import { tmpdir } from 'os';
 import { encode, Unframer, T } from '../tools/frame.mjs';
-import { parseStatus, parseJob, promptWords, parseListing,
-         haltInfo, activeWcs, parseDiag, evalDro, fmtTime, fmtDur } from '../src/parse.js';
+import { machineState, promptWords, haltInfo, evalDro, fmtTime, fmtDur, fmtSize, baseName } from '../src/parse.js';
 import { pieces } from '../src/gcode.js';
 import { toolpath } from '../src/toolpath.js';
 import { matrices, ray, screen, rotAroundX, rotAroundZ, rotXY, apply } from '../src/scene/math.js';
@@ -47,32 +46,24 @@ const stream = Buffer.concat([Buffer.from('xx'), encode(T.INFO, 'ok\n'),
 for (const b of stream) un.push(Buffer.from([b]));
 check(got.length === 2 && got[0][1] === 'ok\n' && got[1][0] === T.STATUS, 'unframe');
 
-const st = parseStatus('<Run|MPos:-1.000,-2.500,-3.000,0.000,0.000|F:600.0,1200.0,100.0|T:1,-3.5>');
-check(st.state === 'Run' && st.fields.MPos.startsWith('-1.000') && st.fields.T === '1,-3.5',
-      'status');
+const ms = machineState({
+  link: 'up',
+  status: { s: 'Run', m: [-1, -2.5, -3, 0], w: [10, 20, -1, 0], r: 1.5, f: [600, 1200, 100], sp: [8000, 8000, 100, 0, 35], t: [1, -3.5] },
+  modal: { m: 1, wcs: 'G55', pl: 17, u: 21, st: 22, d: 90, fm: 94, tol: 0.05, sp: 3, cool: 9, t: 1, f: 1200, s: 8000 },
+});
+check(ms.state === 'Run' && ms.known && !ms.offline && !ms.inch && ms.wcs === 'G55' &&
+      ms.wcsRot === 1.5 && ms.spindleOn && !ms.alarm && ms.m[1] === -2.5 && ms.w[0] === 10, 'machineState');
+const msAlarm = machineState({ link: 'down', status: { s: 'Alarm', h: 15 }, modal: { u: 20, wcs: 'G54', sp: 5 } });
+check(msAlarm.offline && msAlarm.alarm && msAlarm.inch && !msAlarm.known && !msAlarm.spindleOn &&
+      msAlarm.fmtU(25.4) === '1.0000', 'machineState alarm/inch');
 
-const job = parseJob('file run - - 42 50 12 1a2b /sd/gcodes/part.nc\nargs depth=2\n' +
-                     'script run - - 3 3 0 0 /sd/macros/m6.ngc\nbp 12 42\n');
-check(job.known && job.phase === 'run' && job.line === 42 && job.size === 0x1a2b &&
-      job.path === '/sd/gcodes/part.nc' && job.args === 'depth=2' &&
-      job.stack.length === 1 && job.stack[0].line === 3 &&
-      job.bps.join() === '12,42', 'job heads');
-check(!parseJob('none\n').known, 'no job');
+check(promptWords({ m: 1, wcs: 'G54', pl: 17, u: 21, d: 90, fm: 94 }) === 'G54 G1 G90', 'prompt');
+check(promptWords({ m: 0, wcs: 'G55', pl: 18, u: 20, d: 91, fm: 93 }) === 'G55 G0 G91 G18 G20 G93', 'prompt extras');
+check(promptWords(null) === '', 'prompt null');
 
-check(promptWords('[G1 G54 G17 G21 G90 G94 M5 T1 F600 S0]') === 'G54 G1 G90', 'prompt');
-check(promptWords('[G0 G55 G18 G20 G91]') === 'G55 G0 G91 G18 G20', 'prompt extras');
-
-const ls = parseListing('d\t0\t2026-10-07T22:39:04\tgcodes\n' +
-                        'f\t24434\t2026-10-07T22:39:04\tconfig.txt\n' +
-                        'f\t1048604\t2026-10-07T22:39:04\tdemo 1mb.nc\n');
-check(ls.length === 3 && ls[0].dir && ls[0].name === 'gcodes' && !ls[1].dir &&
-      ls[1].size === 24434 && ls[2].name === 'demo 1mb.nc' &&
-      ls[2].time === '2026-10-07T22:39:04', 'listing');
-
-check(haltInfo('11').text === 'Cover open' && haltInfo('11').action === 'unlock', 'halt decode');
-check(haltInfo('21').action === 'reset' && haltInfo('15').action === 'home', 'halt actions');
-check(activeWcs('[G1 G55 G17 G90]') === 'G55' && activeWcs('[G0 G90]') === '', 'active wcs');
-check(parseDiag('{S:1,8000|V:1,100|G:0}').V === '1,100', 'diag parse');
+check(haltInfo(11).text === 'Cover open' && haltInfo(11).action === 'unlock', 'halt decode');
+check(haltInfo(21).action === 'reset' && haltInfo(15).action === 'home', 'halt actions');
+check(fmtSize(500) === '500 B' && fmtSize(1500) === '1.5 kB' && baseName('/sd/gcodes/a.nc') === 'a.nc', 'fmtSize/baseName');
 check(evalDro('-3.175', 50) === -3.175 && evalDro('/2', 50) === 25 && evalDro('*2', 12.5) === 25 &&
       Math.abs(evalDro('50-3.175', 0) - 46.825) < 1e-6 && evalDro('25.4+0.1', 0) === 25.5 &&
       Number.isNaN(evalDro('/0', 10)) && Number.isNaN(evalDro('abc', 10)), 'dro eval');

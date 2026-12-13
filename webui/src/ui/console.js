@@ -3,7 +3,7 @@
 import { h } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { S, update, useStore } from '../store.js';
-import { promptWords, parseDiag, nums } from '../parse.js';
+import { promptWords } from '../parse.js';
 import { send } from '../api.js';
 
 const HISTORY_KEEP = 200;
@@ -16,10 +16,9 @@ function IoPane({ diag, link }) {
     return () => clearInterval(id);
   }, [link]);
 
-  const d = parseDiag(diag);
-  const e = nums(d.E), p = nums(d.P), a = nums(d.A), estop = nums(d.I);
-  const v = nums(d.V), f = nums(d.F), g = nums(d.G), r = nums(d.R), c = nums(d.C), t = nums(d.T);
-  const sp = nums(d.S);
+  const d = diag || {};
+  const e = d.e || [], p = d.p || [], a = d.a || [];
+  const sp = d.sp || [], v = d.v || [], f = d.f || [];
 
   const led = (label, on, warn) => h('span', { class: on ? (warn ? 'warn' : 'on') : '' }, h('i'), label);
 
@@ -35,16 +34,16 @@ function IoPane({ diag, link }) {
       led('Cover', !!e[5], true),
       led('ATC Home', !!a[0]),
       led('ATC Tool', !!a[1]),
-      led('E-Stop', !!estop[0], true)),
+      led('E-Stop', !!d.i, true)),
     h('div', null,
       h('b', null, 'Outputs'),
       led(sp[0] ? `Spindle ${sp[1] || 0}` : 'Spindle', !!sp[0]),
       led(v[0] ? `Vacuum ${v[1] || 0}%` : 'Vacuum', !!v[0]),
-      led('Air', !!r[0]),
-      led('Light', !!g[0]),
+      led('Air', !!d.r),
+      led('Light', !!d.g),
       led(f[0] ? `Fan ${f[1] || 0}%` : 'Fan', !!f[0]),
-      led('Charger', !!c[0]),
-      led('TLS Pwr', !!t[0])));
+      led('Charger', !!d.c),
+      led('TLS Pwr', !!d.t)));
 }
 
 export function Console() {
@@ -149,7 +148,7 @@ export function Console() {
       h('button', { onClick: submit, disabled: !text.trim() }, 'Send'),
       h('button', { class: 'logb' + (open ? ' on' : ''), onClick: () => setOpen(o => !o),
                     title: last || 'Toggle console log' },
-        last && !open && h('small', { class: /^error:/i.test(last) ? 'red' : 'dim' }, last),
+        last && !open && h('small', { class: last.toLowerCase().startsWith('error:') ? 'red' : 'dim' }, last),
         h('span', null, open ? 'Log ▼' : 'Log ▲')),
       h('button', { class: io ? 'on' : '', onClick: () => setIo(v => !v),
                     title: 'Live I/O monitor' }, 'I/O')));

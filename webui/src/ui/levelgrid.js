@@ -1,4 +1,4 @@
-// Bed-leveling grid parser, WebGL 3D/2D overlay buffers, and numeric matrix view.
+// Bed-leveling grid sync, WebGL 3D/2D overlay buffers, and numeric matrix view.
 import { h } from 'preact';
 import { S, update, log } from '../store.js';
 import { req } from '../api.js';
@@ -8,10 +8,9 @@ let levelSeq = 0;
 export function refreshLevel() {
   if (S.link !== 'up') return Promise.resolve(null);
   const seq = ++levelSeq;
-  return req('/cmd/level').then(r => r.text())
-    .then(t => {
+  return req('/api/level').then(r => r.json())
+    .then(grid => {
       if (seq !== levelSeq) return null;
-      const grid = parseLevel(t);
       update(st => {
         st.level = grid;
         if (grid && grid.active) st.alPreview = false;
@@ -19,24 +18,6 @@ export function refreshLevel() {
       return grid;
     })
     .catch(e => { log('Level refresh failed: ' + e.message); return null; });
-}
-
-export function parseLevel(text) {
-  const lines = (text || '').trim().split(/\r?\n/).filter(Boolean);
-  if (!lines.length || (!lines[0].startsWith('on ') && !lines[0].startsWith('paused '))) return null;
-  const hdr = lines[0].split(/\s+/);
-  const active = hdr[0] === 'on';
-  const nx = +hdr[1], ny = +hdr[2];
-  const x0 = +hdr[3], y0 = +hdr[4], w = +hdr[5], d = +hdr[6], delta = +hdr[7];
-  if (!(nx >= 2 && ny >= 2) || lines.length < 1 + ny) return null;
-  if (![x0, y0, w, d, delta].every(Number.isFinite)) return null;
-  const z = [];
-  for (let y = 0; y < ny; y++) {
-    const row = lines[1 + y].trim().split(/\s+/).map(Number);
-    if (row.length < nx || row.some(v => !Number.isFinite(v))) return null;
-    z.push(...row.slice(0, nx));
-  }
-  return { active, nx, ny, x0, y0, w, d, delta, z };
 }
 
 function zRgb(t) {

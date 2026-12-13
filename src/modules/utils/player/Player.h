@@ -41,6 +41,8 @@ class Player : public Module {
         // Host-side status summary (monoid contributor: state + "|P:..." field)
         uint8_t host_state() const;
         size_t status_fields(char *buf, size_t cap) const;
+        bool get_progress(uint32_t &played_lines, uint8_t &percent, uint32_t &elapsed_secs) const;
+        size_t format_job_json(char *buf, size_t cap);
 
     private:
         typedef void (Player::*command_t)(string, StreamOutput *);

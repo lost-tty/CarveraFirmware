@@ -3,7 +3,7 @@ import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { update, useStore } from '../store.js';
 import { send } from '../api.js';
-import { machineState, nums } from '../parse.js';
+import { machineState } from '../parse.js';
 import { runOf, active } from '../run.js';
 import { heldTool } from '../setup.js';
 import { ask, Modal } from './dialog.js';
@@ -24,9 +24,9 @@ const EDGES = [
 
 export function WcsRotModal() {
   const s = useStore();
-  const { st, wcs: activeW, wcsRot: curRot, offline, alarm, held, paused } = machineState(s);
+  const { st, wcs: activeW, wcsRot: curRot, offline, alarm, held, paused, running, homing } = machineState(s);
   const wcs = activeW || 'WCS';
-  const g52Cur = nums(st.fields.G52);
+  const g52Cur = st.g52 || [];
   const g52On = g52Cur.length >= 3 && (g52Cur[0] || g52Cur[1] || g52Cur[2]);
   const [g52, setG52] = useState([0, 0, 0]);
   const [deg, setDeg] = useState(curRot);
@@ -40,7 +40,7 @@ export function WcsRotModal() {
   }, [s.wcsRotOpen]);
   if (!s.wcsRotOpen) return null;
 
-  const busy = offline || active(runOf(s.job)) || alarm || held || paused || /^(Run|Home)/.test(st.state);
+  const busy = offline || active(runOf(s.job)) || alarm || held || paused || running || homing;
   const [ax, d] = EDGES[edgeId];
   const tool = heldTool();
 

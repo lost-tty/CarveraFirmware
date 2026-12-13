@@ -10,7 +10,7 @@ import { h } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { S, update, useStore, log } from '../store.js';
 import { send, listDir, fetchFile, deleteFile, makeDir, moveFile, fileUrl, shellArg } from '../api.js';
-import { parseListing, fmtSize } from '../parse.js';
+import { fmtSize } from '../parse.js';
 import { runOf, active } from '../run.js';
 import { toolpath } from '../toolpath.js';
 import { PathView } from './pathview.js';
@@ -190,7 +190,7 @@ export function Files() {
     setFilter('');
   };
   const refresh = () => {
-    listDir(dir).then(t => setFiles(parseListing(t)), e => setFiles({ error: e.message }));
+    listDir(dir).then(setFiles, e => setFiles({ error: e.message }));
   };
   useEffect(() => {
     setFiles(null);

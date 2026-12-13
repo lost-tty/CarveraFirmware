@@ -155,6 +155,15 @@ struct KeepoutZone {
     float max[3];
 };
 
+struct ProbeResult {
+    float    x;
+    float    y;
+    float    z;
+    uint16_t seq;
+    uint8_t  ok;
+    uint8_t  _pad;
+};
+
 struct AtcState {
     float      tool_length;
     float      reference_z;
@@ -205,6 +214,7 @@ static_assert(std::is_trivially_copyable<ModalState>::value    && sizeof(ModalSt
 static_assert(std::is_trivially_copyable<Coords>::value        && sizeof(Coords)        == 196, "Coords layout");
 static_assert(std::is_trivially_copyable<KeepoutHeader>::value && sizeof(KeepoutHeader) == 8,  "KeepoutHeader layout");
 static_assert(std::is_trivially_copyable<KeepoutZone>::value   && sizeof(KeepoutZone)   == 24, "KeepoutZone layout");
+static_assert(std::is_trivially_copyable<ProbeResult>::value   && sizeof(ProbeResult)   == 16, "ProbeResult layout");
 static_assert(std::is_trivially_copyable<AtcState>::value      && sizeof(AtcState)      == 16,  "AtcState layout");
 static_assert(std::is_trivially_copyable<AtcRack>::value       && sizeof(AtcRack)       == 96,  "AtcRack layout");
 static_assert(std::is_trivially_copyable<TempInfo>::value      && sizeof(TempInfo)      == 28,  "TempInfo layout");
@@ -227,6 +237,7 @@ void   get_modal_state(ModalState &out);
 void   get_coords(Coords &out);
 void   get_keepout_header(KeepoutHeader &out);
 void   get_keepout_zone(uint8_t n, KeepoutZone &out);
+void   get_probe_result(ProbeResult &out);
 void   get_atc_state(AtcState &out);
 void   get_atc_rack(AtcRack &out);
 size_t list_temps(TempInfo *out, size_t max_out);

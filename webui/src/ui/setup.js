@@ -152,9 +152,8 @@ function Round({ hold, s }) {
 
 function AutoLevel({ s, hold }) {
   const al = s.ui.al;
-  const { st, known, inch, offline, alarm, held, paused } = machineState(s);
-  const alVal = st.fields.O || '';
-  const alOn = !!alVal;
+  const { st, known, inch, offline, alarm, held, paused, moving } = machineState(s);
+  const alOn = st.o != null;
   const setAl = (fn, preview) => update(st => {
     const cur = st.ui.al;
     st.ui.al = typeof fn === 'function' ? fn(cur) : { ...cur, ...fn };
@@ -175,8 +174,7 @@ function AutoLevel({ s, hold }) {
   const grid = s.level;
   const alPaused = !!grid && !alOn;
   useEffect(() => { if (S.link === 'up') refreshLevel(); }, []);
-  const busy = offline || active(runOf(s.job)) || alarm || held || paused ||
-               /^(Run|Home|Jog)/.test(st.state);
+  const busy = offline || active(runOf(s.job)) || alarm || held || paused || moving;
   const clearGrid = () => {
     update(st => { st.level = null; }, 'level');
     send('M370');
@@ -186,7 +184,7 @@ function AutoLevel({ s, hold }) {
     h('div', { class: 'sec-hdr' },
       h('h4', null, inch ? 'Auto-Level (mm)' : 'Auto-Level',
         h('span', { class: 'al-badge pill' + (alOn ? ' tint green' : alPaused ? ' tint orange' : '') },
-          alOn ? `On Δ${alVal}mm`
+          alOn ? `On Δ${st.o.toFixed(2)}mm`
                : alPaused ? `Paused Δ${grid.delta.toFixed(2)}mm` : 'Off')),
       h('div', { class: 'row' },
         h('button', {

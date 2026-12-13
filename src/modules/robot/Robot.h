@@ -139,7 +139,8 @@ class Robot : public Module {
         wcs_t get_g92_offset() const;
         wcs_t get_tool_offset() const { return tool_offset; }
         std::tuple<float, float, float, uint8_t> get_last_probe_position() const { return last_probe_position; }
-        void set_last_probe_position(std::tuple<float, float, float, uint8_t> p) { last_probe_position = p; }
+        uint16_t get_probe_seq() const { return probe_seq; }
+        void set_last_probe_position(std::tuple<float, float, float, uint8_t> p) { last_probe_position = p; probe_seq++; }
         bool delta_move(const float delta[], float rate_mm_s, uint8_t naxis);
         bool delta_move_watch(const float delta[], float rate_mm_s, uint8_t naxis, Watch &w);
         bool delta_move_sync(const float delta[], float rate_mm_s, uint8_t naxis);
@@ -273,6 +274,7 @@ class Robot : public Module {
         uint8_t current_wcs{0}; // 0 means G54 is enabled this is persistent once saved with M500
         wcs_t tool_offset; // used for multiple extruders, sets the tool offset for the current extruder applied first
         std::tuple<float, float, float, uint8_t> last_probe_position{0,0,0,0};
+        uint16_t probe_seq{0};
 
         float machine_position[k_max_actuators]; // Last requested position, in millimeters, which is what we were requested to move to in the gcode after offsets applied but before compensation transform
         float compensated_machine_position[k_max_actuators]; // Last machine position, which is the position before converting to actuator coordinates (includes compensation transform)
