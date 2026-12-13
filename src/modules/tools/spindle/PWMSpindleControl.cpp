@@ -207,7 +207,7 @@ void PWMSpindleControl::on_update_speed()
 // the wait is the spindle reaching speed, so it is a sleep and not a dwell in the path
 void PWMSpindleControl::turn_on() {
     spindle_on = true;
-    if (cfg.delay_s > 0) delay_ms(cfg.delay_s * 1000);
+    if (cfg.delay_s > 0) machine_task.sleep_ms((uint32_t)(cfg.delay_s * 1000.0f));
 }
 
 void PWMSpindleControl::kill() {
@@ -218,7 +218,7 @@ void PWMSpindleControl::kill() {
 
 void PWMSpindleControl::turn_off() {
     spindle_on = false;
-    if (cfg.delay_s > 0) delay_ms(cfg.delay_s * 1000);
+    if (cfg.delay_s > 0) machine_task.sleep_ms((uint32_t)(cfg.delay_s * 1000.0f));
 }
 
 

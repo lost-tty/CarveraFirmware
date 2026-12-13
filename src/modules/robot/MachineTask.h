@@ -104,6 +104,7 @@ public:
     bool is_halted() const { return (halt_bits.load(std::memory_order_acquire) & k_halt_active) != 0; }
     bool is_stopping() const { return stopping; }
     bool interrupted() const { return is_halted() || stopping; }
+    void sleep_ms(uint32_t ms);
     bool tracing_motion() const { return tracing; }
     void trace_motion(bool on) { tracing= on; traced_motion= 255; }   // `motion on`: the ticker's state changes, on the console
     void trace();   // from the main loop, when tracing   // a halt or a stop is in: no wait goes on, nothing more is queued

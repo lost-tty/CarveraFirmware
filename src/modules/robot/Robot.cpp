@@ -831,16 +831,9 @@ void Robot::on_gcode_received(Gcode *argument)
             case 2:  motion_mode = CW_ARC;  break;
             case 3:  motion_mode = CCW_ARC; break;
             case 4: { // G4 Dwell
-                uint32_t dwell = 0;
                 if (gcode->has_letter('P')) {
                     float f= gcode->get_value('P');
-                    if(f > 0.0F) dwell= f * 1000.0F;
-                }
-                while (dwell > 0 && !machine_task.is_halted() && !machine_task.is_stopping()) {
-                    uint32_t slice = dwell > 10 ? 10 : dwell;
-                    delay_ms(slice);
-                    dwell -= slice;
-                    watchdog.alive();
+                    if(f > 0.0F) machine_task.sleep_ms((uint32_t)(f * 1000.0F));
                 }
             }
             break;

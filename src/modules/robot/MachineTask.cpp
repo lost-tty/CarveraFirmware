@@ -145,6 +145,16 @@ void MachineTask::enforce_keepout()
     THEROBOT.set_keepout(true);
 }
 
+void MachineTask::sleep_ms(uint32_t ms)
+{
+    while(ms > 0 && !interrupted()) {
+        uint32_t slice = ms > 10 ? 10 : ms;
+        vTaskDelay(pdMS_TO_TICKS(slice));
+        ms -= slice;
+        watchdog.alive();
+    }
+}
+
 bool MachineTask::wait_idle(EventBits_t ends)
 {
     while(true) {
