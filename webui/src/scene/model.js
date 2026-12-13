@@ -11,7 +11,7 @@ export const MOUNT_LABELS = { none: 'None', anchor1: 'Anchor 1', anchor2: 'Ancho
 export const ATC_SLOTS = [1, 2, 3, 4, 5, 6];
 export const SPINDLE_RPM = { min: 1000, max: 15000, step: 500 };
 export const ANCHOR_TALL_MM = 15;
-const RACK_KEYS = ['anchor1_x', 'anchor1_y', 'toolrack_z', 'bed_z', 'rotation_offset_y'];
+const RACK_KEYS = [CONFIG_KEYS[0], CONFIG_KEYS[1], CONFIG_KEYS[6], CONFIG_KEYS[8], CONFIG_KEYS[7]];
 export const hasRack = r => !!(r && RACK_KEYS.every(k => Number.isFinite(r[k])));
 export const PLATE = { x: -15, y: -15, w: 357, d: 240, t: 18 };     // the MDF, from anchor1
 export function bedBounds(r) {
@@ -38,16 +38,14 @@ const FIXTURE = [15, 170, 15, 192, 21, 240, 21, 330, 21, 420, 24, 90, 60, 15, 80
                  400, 170, 15, 192, 15, 195, 260, 195, 282, 204, 180, 240, 105, 250, 21, 270,
                  114, 350, 105, 372, 105, 430, 21, 520, 21, 647, 105, 684, 60, 684, 150, 684,
                  240, 684, 330, 684, 420];
-// the rack's parts from slot 6, tops above the model's Z 0
+// the rack's parts from slot 6: [x0, x1, y0, y1, top, colour]
 const RACK_PARTS = [
-  { x0: -14, x1: 14, y0: -15, y1: 222.4, top: 33.76, colour: 'frame' },   // housing
-  { x0: -11, x1: 11, y0: -11, y1: 161, top: 43.66, colour: 'metal' },     // tool holders
-  { x0: -26, x1: -14, y0: -13, y1: 223, top: 52.66, colour: 'frame' },    // chip guard
-  { x0: -4, x1: 4, y0: 176, y1: 184, top: 41.66, colour: 'metal' },       // the setter's cap
-  { x0: -9, x1: 9, y0: 201, y1: 219, top: 28.66, colour: 'metal' },       // probe holder
+  [-14, 14, -15, 222.4, 33.76, 'frame'], [-11, 11, -11, 161, 43.66, 'metal'],
+  [-26, -14, -13, 223, 52.66, 'frame'], [-4, 4, 176, 184, 41.66, 'metal'],
+  [-9, 9, 201, 219, 28.66, 'metal'],
 ];
-// an anchor's L from its inside corner: the arm along Y, the arm along X
-const ANCHOR_ARMS = [{ x0: -15, x1: 0, y0: -15, y1: 85 }, { x0: -15, x1: 85, y0: -15, y1: 0 }];
+// an anchor's L from its inside corner: [x0, x1, y0, y1]
+const ANCHOR_ARMS = [[-15, 0, -15, 85], [-15, 85, -15, 0]];
 
 // 4th-axis chuck & housings from fixtures.mesh (relative to anchor1_x, anchor1_y, bedZ).
 const CHUCK_Z = 51.82, CHUCK_SEAT = 27;
@@ -94,8 +92,7 @@ export function machineModel(rack, hold = { mount: 'none' }) {
     const cx = ax + (anchor === 2 ? rack.anchor2_offset_x : 0);
     const cy = ay + (anchor === 2 ? rack.anchor2_offset_y : 0);
     const top = z0 + ((hold.tall || [])[anchor - 1] ? ANCHOR_TALL_MM : 0);
-    for (const a of ANCHOR_ARMS) box(cx + a.x0, cy + a.y0, bz, cx + a.x1, cy + a.y1, top,
-                                     'anchor');
+    for (const [x0, x1, y0, y1] of ANCHOR_ARMS) box(cx + x0, cy + y0, bz, cx + x1, cy + y1, top, 'anchor');
   }
   if (hold.mount !== 'rotary' && hold.blockOn !== false && hold.block) {
     const b = hold.block, bottom = bz + b.z;
@@ -106,26 +103,22 @@ export function machineModel(rack, hold = { mount: 'none' }) {
     box(b.x, b.y, bottom, b.x + b.w, b.y + b.d, bottom + b.h, 'stock');
   }
   if (hold.mount === 'rotary') {
-    const c = chuck(rack, hold), len = hold.round ? hold.round.len : 90;
-    const end = c.x + len;
-    // Exact CAD housing extents from CarveraC1 fixtures.mesh (base plate, harmonic drive,
-    // 48.4 mm chuck + 52 mm scroll ring, tailstock + live center).
+    const c = chuck(rack, hold), len = hold.round ? hold.round.len : 90, end = c.x + len;
+    const xcyl = (x, r, h, colour = 'metal') => parts.push({ kind: 'xcyl', at: [x, c.y, c.z], r, h, colour });
     box(ax - 59, ay - 15, bz, Math.max(ax + 332, end + 94), ay + 87.5, bz + 12, 'frame');
     box(ax - 102, ay - 12.5, bz + 8.5, ax + 0.5, ay + 87.5, bz + 78.5, 'frame');
-    parts.push({ kind: 'xcyl', at: [ax - 6, c.y, c.z], r: 24.2, h: 33, colour: 'metal' });
-    parts.push({ kind: 'xcyl', at: [ax + 0.5, c.y, c.z], r: 26, h: 14, colour: 'metal' });
+    xcyl(ax - 6, 24.2, 33);
+    xcyl(ax + 0.5, 26, 14);
     box(end + 18, ay - 12.5, bz + 8.5, end + 94, ay + 87.5, bz + 78.5, 'frame');
-    parts.push({ kind: 'xcyl', at: [end, c.y, c.z], r: 8, h: 18, colour: 'metal' });
-    if (hold.round)
-      parts.push({ kind: 'xcyl', at: [c.x, c.y, c.z], r: hold.round.dia / 2, h: hold.round.len,
-                   colour: 'stock' });
+    xcyl(end, 8, 18);
+    if (hold.round) xcyl(c.x, hold.round.dia / 2, hold.round.len, 'stock');
   }
 
   // the rack: bolted to the frame (anchored to toolrack_z, independent of wasteboard bed_z)
   const sx = ax + rack.toolrack_offset_x, sy = ay + rack.toolrack_offset_y;
   const rackZ0 = rack.toolrack_z - RACK_BELOW_SEAT;
-  for (const p of RACK_PARTS) box(sx + p.x0, sy + p.y0, rackZ0 - ABOVE_BED, sx + p.x1, sy + p.y1,
-                                  rackZ0 + p.top, p.colour);
+  for (const [x0, x1, y0, y1, top, colour] of RACK_PARTS)
+    box(sx + x0, sy + y0, rackZ0 - ABOVE_BED, sx + x1, sy + y1, rackZ0 + top, colour);
   return parts;
 }
 

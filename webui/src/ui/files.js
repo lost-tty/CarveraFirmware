@@ -90,18 +90,27 @@ function FileActions({ f, offline, busy, loaded, dirShown, onPreview, onJob, onD
 
 // the list's foot: the selection and what it is on one line, what can be done with it on
 // the next; without one, the folder in sum
-function Details({ f, offline, busy, loaded, dirShown, all, act = {} }) {
-  const total = all.reduce((n, e) => n + e.size, 0);
-  return h('div', { class: 'details' },
-    f ? h('div', { class: 'dline' }, h('span', { class: 'dname' }, f.name),
-          h('span', { class: 'dim' }, f.dir ? 'folder' : fmtSize(f.size)),
-          h('span', { class: 'dim' }, f.time.replace('T', ' ').slice(0, 16)))
-      : h('div', { class: 'dline dim' },
-          `${all.length} ${all.length === 1 ? 'entry' : 'entries'}, ${fmtSize(total)}`),
-    h('div', { class: 'dbtns' },
-      h(FileActions, { f, offline, busy, loaded, dirShown,
-                       onPreview: act.preview, onJob: act.job, onDownload: act.download,
-                       onRename: act.rename, onRemove: act.remove })));
+function Details({ f, multi, offline, busy, loaded, dirShown, all, act = {} }) {
+  const sum = xs => xs.reduce((n, e) => n + e.size, 0);
+  const isMulti = multi.length > 1;
+  return h('footer', null,
+    isMulti
+      ? h('p', null, h('b', null, `${multi.length} files selected`),
+          h('span', { class: 'dim' }, fmtSize(sum(multi))))
+      : f ? h('p', null, h('b', null, f.name),
+              h('span', { class: 'dim' }, f.dir ? 'folder' : fmtSize(f.size)),
+              h('span', { class: 'dim' }, f.time.replace('T', ' ').slice(0, 16)))
+          : h('p', { class: 'dim' },
+              `${all.length} ${all.length === 1 ? 'entry' : 'entries'}, ${fmtSize(sum(all))}`),
+    h('div', null,
+      isMulti
+        ? [h('button', { class: 'tint red', disabled: offline || !act.deletableCount, onClick: act.removeMany },
+             `Delete ${act.deletableCount}`),
+           h('button', { onClick: act.selectAll }, 'Select all'),
+           h('button', { onClick: act.clearSel }, 'Clear')]
+        : h(FileActions, { f, offline, busy, loaded, dirShown,
+                           onPreview: act.preview, onJob: act.job, onDownload: act.download,
+                           onRename: act.rename, onRemove: act.remove })));
 }
 
 const BINARY = /\.(bin|img|zip|gz|png|jpe?g|gif|pdf|ico|woff2?)$/i;
@@ -143,22 +152,21 @@ function Preview({ f, path, dirShown, offline, busy, loaded, onClose, onJob, onD
     : '';
 
   return h(Modal, { cls: 'preview', onClose },
-    h('div', { class: 'pv-hdr' },
-        h('span', { class: 'pname', title: path }, f.name),
-        hasPath && h('div', { class: 'view-seg' },
-          h('button', { class: tab === 'code' ? 'on' : '', onClick: () => setTab('code') }, 'Code'),
-          h('button', { class: tab === 'path' ? 'on' : '', onClick: () => setTab('path') }, 'Path')),
-        h('span', { class: 'dim pv-meta' },
-          [fmtSize(f.size), lines && `${lines.length} lines`, dims].filter(Boolean).join(', ')),
-        h('button', { class: 'pill-x', title: 'Close (Esc)', onClick: onClose }, '×')),
-      h('div', { class: 'pv-body' },
-        state.loading && h('p', { class: 'dim empty-prog' }, 'Loading…'),
-        state.error && h('p', { class: (blocked ? 'dim' : 'red') + ' empty-prog' },
-          blocked ? state.error : `Failed to load: ${state.error}`),
-        lines && tab === 'path' && hasPath && h(PathView, { tp }),
-        lines && tab === 'code' && h(CodeLines, { lines, isCode })),
-      h('div', { class: 'pv-foot' },
-        h(FileActions, { f, offline, busy, loaded, dirShown, onJob, onDownload, onRename, onRemove, onClose })));
+    h('header', null,
+      h('span', { class: 'pname', title: path }, f.name),
+      hasPath && h('div', { class: 'view-seg' },
+        h('button', { class: tab === 'code' ? 'on' : '', onClick: () => setTab('code') }, 'Code'),
+        h('button', { class: tab === 'path' ? 'on' : '', onClick: () => setTab('path') }, 'Path')),
+      h('small', null, [fmtSize(f.size), lines && `${lines.length} lines`, dims].filter(Boolean).join(', ')),
+      h('button', { class: 'pill-x', title: 'Close (Esc)', onClick: onClose }, '×')),
+    h('main', null,
+      state.loading && h('p', { class: 'dim empty-prog' }, 'Loading…'),
+      state.error && h('p', { class: (blocked ? 'dim' : 'red') + ' empty-prog' },
+        blocked ? state.error : `Failed to load: ${state.error}`),
+      lines && tab === 'path' && hasPath && h(PathView, { tp }),
+      lines && tab === 'code' && h(CodeLines, { lines, isCode })),
+    h('footer', null,
+      h(FileActions, { f, offline, busy, loaded, dirShown, onJob, onDownload, onRename, onRemove, onClose })));
 }
 
 export function Files() {
@@ -167,10 +175,11 @@ export function Files() {
   const sort = s.ui.sort || { key: 'name', up: true };
   const [files, setFiles] = useState(null);
   const [filter, setFilter] = useState('');
-  const [sel, setSel] = useState('');
+  const [picked, setPicked] = useState(() => new Set());
   const [editing, setEditing] = useState(null);     // {name, value}; name '' for a new folder
   const [preview, setPreview] = useState(null);     // file entry being previewed
-  const picker = useRef(null), list = useRef(null);
+  const picker = useRef(null), list = useRef(null), anchor = useRef('');
+  const setSel = name => { anchor.current = name; setPicked(name ? new Set([name]) : new Set()); };
   const offline = s.link !== 'up';
   const busy = offline || active(runOf(s.job));
   const writable = dir.startsWith('/sd');
@@ -195,16 +204,56 @@ export function Files() {
 
   const shown = files && !files.error
     ? sorted(files, sort).filter(f => f.name.toLowerCase().includes(filter.toLowerCase())) : [];
-  const chosen = shown.find(f => f.name === sel);
+  const multi = shown.filter(f => !f.dir && picked.has(f.name));
+  const chosen = multi.length === 1 ? multi[0] : (picked.size === 1 ? shown.find(f => picked.has(f.name)) : null);
   const pathOf = f => join(dir, f.name);
   const loaded = f => s.job.known && s.job.path === pathOf(f);
 
   const open = f => go(pathOf(f));
-  const remove = f => ask(`Delete ${pathOf(f)}?`, () => deleteFile(pathOf(f)).then(() => {
-    log('deleted ' + pathOf(f));
-    setSel('');
-    refresh();
-  }, e => log(`${pathOf(f)} not deleted: ${e.message}`)), 'delete');
+  const removeFiles = list => {
+    if (!list.length) return;
+    const msg = list.length === 1 ? `Delete ${pathOf(list[0])}?` : `Delete ${list.length} files in ${dir}?`;
+    ask(msg, async () => {
+      for (const f of list) {
+        try {
+          await deleteFile(pathOf(f));
+          log('deleted ' + pathOf(f));
+        } catch (e) {
+          log(`${pathOf(f)} not deleted: ${e.message}`);
+        }
+      }
+      setSel('');
+      refresh();
+    }, 'delete');
+  };
+  const remove = f => removeFiles([f]);
+  const deletable = multi.filter(f => !loaded(f));
+  const removeMany = () => removeFiles(deletable);
+  const selectAll = () => setPicked(new Set(shown.filter(f => !f.dir).map(f => f.name)));
+  const clickEntry = (e, f) => {
+    if (f.dir) { open(f); return; }
+    if (e.shiftKey && anchor.current) {
+      const a = shown.findIndex(x => x.name === anchor.current);
+      const b = shown.indexOf(f);
+      if (a >= 0 && b >= 0) {
+        const next = (e.metaKey || e.ctrlKey) ? new Set(picked) : new Set();
+        for (let i = Math.min(a, b); i <= Math.max(a, b); i++) {
+          if (!shown[i].dir) next.add(shown[i].name);
+        }
+        setPicked(next);
+        return;
+      }
+    }
+    if (e.metaKey || e.ctrlKey) {
+      const next = new Set(picked);
+      if (next.has(f.name)) next.delete(f.name);
+      else next.add(f.name);
+      anchor.current = f.name;
+      setPicked(next);
+      return;
+    }
+    setSel(f.name);
+  };
   const rename = f => setEditing({ name: f.name, value: f.name });
 
   // a rename by "mv", a new folder by "mkdir"
@@ -241,6 +290,13 @@ export function Files() {
     } else if (e.key === 'Backspace' && dir !== '/') {
       e.preventDefault();
       go(parent(dir));
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      selectAll();
+    } else if (e.key === 'Escape' && picked.size > 1) {
+      setSel('');
+    } else if (e.key === 'Delete' && multi.length > 1) {
+      removeMany();
     } else if (e.key === 'Delete' && chosen && !chosen.dir && !loaded(chosen)) {
       remove(chosen);
     } else if (e.key === 'F2' && chosen && dir !== '/') {
@@ -249,9 +305,10 @@ export function Files() {
     }
   };
   useEffect(() => {
+    if (picked.size !== 1) return;
     const el = list.current && list.current.querySelector('.entry.sel');
     if (el) el.scrollIntoView({ block: 'nearest' });
-  }, [sel]);
+  }, [picked]);
 
   const menu = (e, f) => {
     setSel(f.name);
@@ -265,13 +322,11 @@ export function Files() {
   };
 
   // the path, a step a click
-  const crumbs = [h('button', { class: 'crumb' + (dir === '/' ? ' here' : ''),
-                                onClick: () => go('/') }, '/')];
+  const crumbs = [h('button', { class: dir === '/' ? 'here' : '', onClick: () => go('/') }, '/')];
   dir.split('/').filter(Boolean).forEach((part, i, all) => {
     const to = '/' + all.slice(0, i + 1).join('/');
     if (i) crumbs.push(h('span', { class: 'dim' }, '›'));
-    crumbs.push(h('button', { class: 'crumb' + (to === dir ? ' here' : ''),
-                              onClick: () => go(to) }, part));
+    crumbs.push(h('button', { class: to === dir ? 'here' : '', onClick: () => go(to) }, part));
   });
 
   const head = (k, label) => h('button', {
@@ -286,8 +341,8 @@ export function Files() {
     const name = editing && editing.name === f.name
       ? h(NameInput, { editing, setEditing, commit })
       : h('span', { class: 'fname' }, f.name, loaded(f) && h('span', { class: 'jobmark pill tint green' }, 'job'));
-    const cls = 'entry' + (f.name === sel ? ' sel' : '') + (loaded(f) ? ' loaded' : '');
-    return h('div', { class: cls, onClick: () => (f.dir ? open(f) : setSel(f.name)),
+    const cls = 'entry' + (picked.has(f.name) ? ' sel' : '') + (loaded(f) ? ' loaded' : '');
+    return h('div', { class: cls, onClick: e => clickEntry(e, f),
                       onDblClick: () => (!f.dir && !editing && setPreview(f)),
                       onContextMenu: e => menu(e, f) },
       icon(kind), name,
@@ -301,17 +356,23 @@ export function Files() {
   else if (!shown.length) body = h('p', { class: 'dim' }, filter ? 'No matches' : 'Empty');
   else body = shown.map(entry);
 
-  const act = !chosen ? {} : {
-    preview: () => setPreview(chosen),
-    job: () => setJob(pathOf(chosen)),
-    download: () => location.assign(fileUrl(pathOf(chosen))),
-    rename: () => rename(chosen),
-    remove: () => remove(chosen),
+  const act = {
+    ...(chosen ? {
+      preview: () => setPreview(chosen),
+      job: () => setJob(pathOf(chosen)),
+      download: () => location.assign(fileUrl(pathOf(chosen))),
+      rename: () => rename(chosen),
+      remove: () => remove(chosen),
+    } : {}),
+    removeMany,
+    deletableCount: deletable.length,
+    selectAll,
+    clearSel: () => setSel(''),
   };
 
   return h('div', { class: 'files' },
-    h('div', { class: 'ftools' },
-      h('div', { class: 'crumbs' }, crumbs),
+    h('header', null,
+      h('nav', null, crumbs),
       h('button', { disabled: offline || !writable, onClick: () => setEditing({ name: '', value: '' }) },
         'New folder'),
       h('button', { title: 'Upload files', disabled: offline || !writable,
@@ -324,7 +385,7 @@ export function Files() {
                      }));
                      e.target.value = '';
                    } })),
-    h('input', { class: 'filter', placeholder: 'Filter', value: filter,
+    h('input', { type: 'search', placeholder: 'Filter', value: filter,
                  onInput: e => setFilter(e.target.value),
                  onKeyDown: e => e.key === 'Escape' && setFilter('') }),
     h('div', { class: 'fcols' }, h('span'), head('name', 'Name'), head('size', 'Size'),
@@ -334,7 +395,7 @@ export function Files() {
         editing && !editing.name && h('div', { class: 'entry sel' }, icon('dir'),
                                       h(NameInput, { editing, setEditing, commit })),
         body),
-      h(Details, { f: chosen, offline, busy, dirShown: dir, all: shown,
+      h(Details, { f: chosen, multi, offline, busy, dirShown: dir, all: shown,
                    loaded: chosen && loaded(chosen), act })),
     preview && h(Preview, {
       f: preview, path: pathOf(preview), dirShown: dir, offline, busy, loaded: loaded(preview),

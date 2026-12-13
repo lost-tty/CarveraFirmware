@@ -32,52 +32,47 @@ function JobInfoModal({ path, size, info, toolsDb, onClose }) {
     ['A', parseRange(info.a), '°'],
   ].filter(([, r]) => r);
 
-  return h(Modal, { cls: 'info-dlg', onClose },
-    h('div', { class: 'info-hdr' },
-        h('span', { class: 'info-title', title: path }, baseName(path)),
-        h('button', { class: 'pill-x', title: 'Close (Esc)', onClick: onClose }, '×')),
-      h('div', { class: 'info-path' }, path),
-      h('div', { class: 'info-grid' },
-        h('span', { class: 'info-k' }, 'Estimated'),
-        h('span', { class: 'info-v' }, info.est > 0 ? `~${fmtDur(info.est)}` : '—'),
-        h('span', { class: 'info-k' }, 'Size'),
-        h('span', { class: 'info-v' },
-          [fmtSize(size), info.lines > 0 ? `${info.lines} lines` : '']
-            .filter(Boolean).join(' · ') || '—'),
-        h('span', { class: 'info-k' }, 'Tools'),
-        h('span', { class: 'info-v info-tags' },
-          info.tools.length > 0
-            ? info.tools.map(t => {
-                const td = slotTool(toolsDb, t);
-                return h('span', { key: 't' + t, class: 'tag t',
-                                   title: td ? toolLabel(td) : '' }, `T${t}`);
-              })
-            : h('span', { class: 'dim' }, 'None (current)')),
-        info.rpm > 0 && h('span', { class: 'info-k' }, 'Max RPM'),
-        info.rpm > 0 && h('span', { class: 'info-v' }, String(info.rpm)),
-        (wcsList.length > 0 || flagList.length > 0) && h('span', { class: 'info-k' }, 'Modes'),
-        (wcsList.length > 0 || flagList.length > 0) && h('span', { class: 'info-v info-tags' },
-          wcsList.map(w => h('span', { key: w, class: 'tag g' }, w)),
-          flagList.map(f => h('span', { key: f, class: f === 'laser' ? 'tag m' : 'tag g' },
-            f === 'A' ? '4-Axis' : f === 'laser' ? 'Laser' : f)))),
-      axes.length > 0 && h('div', { class: 'info-sec' },
-        h('div', { class: 'info-sec-t' }, 'Cutting Bounds'),
-        h('table', { class: 'info-tbl' },
-          h('thead', null, h('tr', null,
-            h('th', null, 'Axis'), h('th', null, 'Min'), h('th', null, 'Max'), h('th', null, 'Span'))),
-          h('tbody', null, axes.map(([ax, r, u]) => {
-            const dec = u === '°' ? 0 : 1;
-            const spanTxt = u === '°' && r.span >= 720
-              ? `${(r.span / 360).toFixed(1)} rev`
-              : `${r.span.toFixed(dec)} ${u}`;
-            return h('tr', { key: ax },
-              h('td', { class: 'ax' }, ax),
-              h('td', null, `${r.lo.toFixed(dec)} ${u}`),
-              h('td', null, `${r.hi.toFixed(dec)} ${u}`),
-              h('td', { class: 'dim' }, spanTxt));
-          })))),
-      h('div', { class: 'row' },
-        h('button', { onClick: onClose }, 'Close')));
+  return h(Modal, { cls: 'info', onClose },
+    h('header', null,
+      h('b', { title: path }, baseName(path)),
+      h('button', { class: 'pill-x', title: 'Close (Esc)', onClick: onClose }, '×')),
+    h('p', null, path),
+    h('dl', null,
+      h('dt', null, 'Estimated'),
+      h('dd', null, info.est > 0 ? `~${fmtDur(info.est)}` : '—'),
+      h('dt', null, 'Size'),
+      h('dd', null, [fmtSize(size), info.lines > 0 ? `${info.lines} lines` : ''].filter(Boolean).join(' · ') || '—'),
+      h('dt', null, 'Tools'),
+      h('dd', null,
+        info.tools.length > 0
+          ? info.tools.map(t => {
+              const td = slotTool(toolsDb, t);
+              return h('span', { key: 't' + t, class: 'tag t', title: td ? toolLabel(td) : '' }, `T${t}`);
+            })
+          : h('span', { class: 'dim' }, 'None (current)')),
+      info.rpm > 0 && h('dt', null, 'Max RPM'),
+      info.rpm > 0 && h('dd', null, String(info.rpm)),
+      (wcsList.length > 0 || flagList.length > 0) && h('dt', null, 'Modes'),
+      (wcsList.length > 0 || flagList.length > 0) && h('dd', null,
+        wcsList.map(w => h('span', { key: w, class: 'tag g' }, w)),
+        flagList.map(f => h('span', { key: f, class: f === 'laser' ? 'tag m' : 'tag g' },
+          f === 'A' ? '4-Axis' : f === 'laser' ? 'Laser' : f)))),
+    axes.length > 0 && h('section', null,
+      h('h5', null, 'Cutting Bounds'),
+      h('table', null,
+        h('thead', null, h('tr', null,
+          h('th', null, 'Axis'), h('th', null, 'Min'), h('th', null, 'Max'), h('th', null, 'Span'))),
+        h('tbody', null, axes.map(([ax, r, u]) => {
+          const dec = u === '°' ? 0 : 1;
+          const spanTxt = u === '°' && r.span >= 720
+            ? `${(r.span / 360).toFixed(1)} rev` : `${r.span.toFixed(dec)} ${u}`;
+          return h('tr', { key: ax },
+            h('td', null, ax),
+            h('td', null, `${r.lo.toFixed(dec)} ${u}`),
+            h('td', null, `${r.hi.toFixed(dec)} ${u}`),
+            h('td', { class: 'dim' }, spanTxt));
+        })))),
+    h('div', { class: 'row' }, h('button', { onClick: onClose }, 'Close')));
 }
 
 function JobMetaBar({ info, onOpen }) {
@@ -109,17 +104,16 @@ function Row({ n, text, here, ahead, caller, r, top, bp, sel, onSel, onBp }) {
     mark = h('i', { class: 'm-end' + (r === RUN.HALTED ? ' red' : '') });
   else if (bp) mark = h('i', { class: 'm-bp' });
   else if (ahead) mark = h('i', { class: 'm-ahead' });
+  const bpProps = onBp ? { title: 'Toggle breakpoint', onClick: e => { e.stopPropagation(); onBp(n); } } : {};
+  const bpCls = onBp ? ' bp-hit' : '';
   return h('div', {
     class: 'line' + (here ? (caller ? ' caller' : ' here') : '') +
            (sel ? ' sel' : '') + (ahead ? ' ahead' : ''),
     style: top != null ? `top:${top}px` : '',
     onClick: onSel ? () => onSel(n) : undefined,
   },
-    h('span', { class: 'gut' + (onBp ? ' bp-hit' : ''), title: onBp ? 'Toggle breakpoint' : '',
-                onClick: onBp ? e => { e.stopPropagation(); onBp(n); } : undefined },
-      bp && here && h('i', { class: 'm-bp' }), mark),
-    h('span', { class: 'no' + (onBp ? ' bp-hit' : ''), title: onBp ? 'Toggle breakpoint' : '',
-                onClick: onBp ? e => { e.stopPropagation(); onBp(n); } : undefined }, n),
+    h('span', { class: 'gut' + bpCls, ...bpProps }, bp && here && h('i', { class: 'm-bp' }), mark),
+    h('span', { class: 'no' + bpCls, ...bpProps }, n),
     h('span', { class: 'code' }, codeSpans(text)));
 }
 

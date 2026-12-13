@@ -21,12 +21,11 @@ function IoPane({ diag, link }) {
   const v = nums(d.V), f = nums(d.F), g = nums(d.G), r = nums(d.R), c = nums(d.C), t = nums(d.T);
   const sp = nums(d.S);
 
-  const led = (label, on, warn) => h('span', { class: 'io-led' + (on ? (warn ? ' warn' : ' on') : '') },
-    h('i'), label);
+  const led = (label, on, warn) => h('span', { class: on ? (warn ? 'warn' : 'on') : '' }, h('i'), label);
 
-  return h('div', { class: 'io-pane' },
-    h('div', { class: 'io-row' },
-      h('span', { class: 'io-lbl' }, 'Inputs'),
+  return h('div', { class: 'io' },
+    h('div', null,
+      h('b', null, 'Inputs'),
       led('Probe', !!p[0]),
       led('TLS', !!p[1]),
       led('X Lim', !!e[0], true),
@@ -37,8 +36,8 @@ function IoPane({ diag, link }) {
       led('ATC Home', !!a[0]),
       led('ATC Tool', !!a[1]),
       led('E-Stop', !!estop[0], true)),
-    h('div', { class: 'io-row' },
-      h('span', { class: 'io-lbl' }, 'Outputs'),
+    h('div', null,
+      h('b', null, 'Outputs'),
       led(sp[0] ? `Spindle ${sp[1] || 0}` : 'Spindle', !!sp[0]),
       led(v[0] ? `Vacuum ${v[1] || 0}%` : 'Vacuum', !!v[0]),
       led('Air', !!r[0]),
@@ -135,24 +134,23 @@ export function Console() {
 
   return h('div', { class: 'mdi' },
     io && h(IoPane, { diag: s.diag, link: s.link }),
-    open && h('div', { class: 'mdi-drawer' },
-      h('div', { class: 'mdi-dhead' },
+    open && h('aside', null,
+      h('header', null,
         h('span', null, 'Log'),
         h('button', { onClick: () => { atEnd.current = true; update(st => { st.log = []; }, 'log'); } }, 'Clear')),
-      h('pre', { class: 'log', ref: logRef, onScroll: scrolled })),
-    h('div', { class: 'mdi-bar' },
-      prompt && h('span', { class: 'prompt', title: 'Modal state' }, prompt),
+      h('pre', { ref: logRef, onScroll: scrolled })),
+    h('footer', null,
+      prompt && h('em', { title: 'Modal state' }, prompt),
       h('span', { class: 'dim' }, '>'),
       h('input', {
-        ref: inRef, class: 'mdi-in', type: 'text', value: text, spellcheck: false,
-        placeholder: 'MDI',
+        ref: inRef, type: 'text', value: text, spellcheck: false, placeholder: 'MDI',
         onInput: e => setText(e.target.value), onKeyDown: key,
       }),
-      h('button', { class: 'mdi-send', onClick: submit, disabled: !text.trim() }, 'Send'),
-      h('button', { class: 'mdi-logbtn' + (open ? ' on' : ''), onClick: () => setOpen(o => !o),
+      h('button', { onClick: submit, disabled: !text.trim() }, 'Send'),
+      h('button', { class: 'logb' + (open ? ' on' : ''), onClick: () => setOpen(o => !o),
                     title: last || 'Toggle console log' },
-        last && !open && h('span', { class: 'mdi-last' + (/^error:/i.test(last) ? ' red' : '') }, last),
+        last && !open && h('small', { class: /^error:/i.test(last) ? 'red' : 'dim' }, last),
         h('span', null, open ? 'Log ▼' : 'Log ▲')),
-      h('button', { class: 'mdi-iobtn' + (io ? ' on' : ''), onClick: () => setIo(v => !v),
+      h('button', { class: io ? 'on' : '', onClick: () => setIo(v => !v),
                     title: 'Live I/O monitor' }, 'I/O')));
 }

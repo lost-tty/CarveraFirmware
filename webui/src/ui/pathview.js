@@ -62,11 +62,11 @@ export function PathView({ tp }) {
   const orig = screen(vp.mx, [0, 0, 0], vp.size.w, vp.size.h);
 
   return h('div', { class: 'pv-3d', ref: vp.wrap },
-    h('canvas', { ref: vp.canvas, class: 'pv-canvas', ...vp.bind }),
-    orig && h('span', { class: 'pv-orig', style: `left:${orig[0]}px;top:${orig[1]}px` }, '0,0'),
-    h('div', { class: 'view-seg pv-mode' },
+    h('canvas', { ref: vp.canvas, ...vp.bind }),
+    orig && h('em', { style: `left:${orig[0]}px;top:${orig[1]}px` }, '0,0'),
+    h('div', { class: 'view-seg' },
       h('button', { class: mode === '2d' ? 'on' : '', onClick: () => setMode('2d') }, '2D'),
       h('button', { class: mode === '3d' ? 'on' : '', onClick: () => setMode('3d') }, '3D')),
-    h('span', { class: 'pv-dims' },
+    h('small', null,
       `X [${tp.lo[0].toFixed(1)}, ${tp.hi[0].toFixed(1)}]  Y [${tp.lo[1].toFixed(1)}, ${tp.hi[1].toFixed(1)}]  Z [${tp.lo[2].toFixed(1)}, ${tp.hi[2].toFixed(1)}]`));
 }

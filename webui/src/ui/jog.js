@@ -10,6 +10,7 @@ import { heldTool, setup, rack, anchorCorner } from '../setup.js';
 import { ATC_SLOTS, MOUNT_LABELS, SPINDLE_RPM } from '../scene/model.js';
 import { slotTool, toolLabel } from '../tools.js';
 import { ask } from './dialog.js';
+import { openMenu } from './menu.js';
 import { openWcsRot } from './wcsrot.js';
 import { NumInput } from './num.js';
 
@@ -87,6 +88,11 @@ export function Jog() {
         () => send(`G10 L2 P0 X${fmtU(anchor[0])} Y${fmtU(anchor[1])}`), 'Set XY0');
   };
 
+  const setLoaded = n => ask(
+    n < 0 ? 'Clear loaded tool without moving (M493.2 T-1)?'
+      : `Set active tool to T${n} without moving (M493.2 T${n})?\nCalibrate TLO (M491) if the bit changed.`,
+    () => send(`M493.2 T${n}`), `Set T${n}`);
+
   return h('div', { class: 'jog' },
     h('div', { class: 'qbar' },
       h('button', { class: needsHome ? 'tint orange' : '', disabled: homeDisabled,
@@ -155,6 +161,15 @@ export function Jog() {
             class: 'al-badge pill' + (clamp === 'clamped' ? ' tint green' : clamp === 'loosed' ? ' tint orange' : ''),
           }, clamp === 'clamped' ? 'Clamped' : clamp === 'loosed' ? 'Unclamped' : 'Unhomed')),
         h('div', { class: 'row' },
+          h('button', {
+            disabled: busy, title: 'Set loaded tool without moving (M493.2)',
+            onClick: e => openMenu(e, [-1, 0, ...ATC_SLOTS].map(n => {
+              const td = n > 0 ? slotTool(s.tools, n) : null;
+              const lbl = (tool.n === n ? '• ' : '') + (n < 0 ? 'Empty (T-1)' : n === 0 ? 'T0 — Probe'
+                : td ? `T${n} — ${toolLabel(td)}` : `T${n}`);
+              return [lbl, true, () => setLoaded(n)];
+            }), { title: 'Set loaded (M493.2)' }),
+          }, 'Set'),
           h('button', { disabled: busy || tool.n < 0, title: 'Drop (M6 T-1)',
                         onClick: () => send('M6 T-1') }, 'Drop'),
           h('button', { disabled: busy, title: 'Calibrate TLO (M491)',
@@ -164,11 +179,16 @@ export function Jog() {
       h('div', { class: 'atc-grid' },
         [0, ...ATC_SLOTS].map(n => {
           const td = n > 0 ? slotTool(s.tools, n) : null;
-          const tip = n === 0 ? 'Load probe (M6 T0)'
-            : td ? `Load T${n} — ${toolLabel(td)} (M6 T${n})` : `Load tool ${n} (M6 T${n})`;
+          const tip = (n === 0 ? 'Load probe (M6 T0)'
+            : td ? `Load T${n} — ${toolLabel(td)} (M6 T${n})` : `Load tool ${n} (M6 T${n})`)
+            + ' · Right-click: set without moving';
           return h('button', {
             class: 'atc-btn' + (tool.n === n ? ' on' : ''), disabled: busy,
             title: tip, onClick: () => send(`M6 T${n}`),
+            onContextMenu: e => !busy && openMenu(e, [
+              [`Load T${n} (M6 T${n})`, true, () => send(`M6 T${n}`)],
+              [`Set as loaded (M493.2 T${n})`, true, () => setLoaded(n)],
+            ]),
           }, `T${n}`);
         })),
       h('div', { class: 'atc-clamp' },

@@ -33,6 +33,11 @@ function wcsOriginMm(s) {
   ];
 }
 
+function jobBounds(path, loK = 'cutLo', hiK = 'cutHi') {
+  const tp = toolpath(programLines(path));
+  return tp && isFinite(tp[loK][0]) ? [tp[loK], tp[hiK]] : null;
+}
+
 function Block({ hold, s }) {
   const b = hold.block;
   const corner = anchorCorner(hold, rack());
@@ -51,12 +56,11 @@ function Block({ hold, s }) {
   const atDot = (tx, ty) => Math.abs(xMin + tx * w) < 0.05 && Math.abs(yMin + ty * d) < 0.05;
   const atZ = tz => Math.abs(zMin + tz * hgt) < 0.05;
   const fromJob = () => {
-    const tp = toolpath(programLines(s.job.path));
-    if (!tp || !isFinite(tp.cutLo[0])) return;
-    const z1 = +Math.max(0, tp.cutHi[2]).toFixed(1);
-    const z0 = +Math.min(tp.cutLo[2], z1 - 1).toFixed(1);
-    set({ x0: +tp.cutLo[0].toFixed(1), x1: +tp.cutHi[0].toFixed(1),
-          y0: +tp.cutLo[1].toFixed(1), y1: +tp.cutHi[1].toFixed(1), z0, z1 });
+    const bnd = jobBounds(s.job.path);
+    if (!bnd) return;
+    const [lo, hi] = bnd, z1 = +Math.max(0, hi[2]).toFixed(1);
+    set({ x0: +lo[0].toFixed(1), x1: +hi[0].toFixed(1), y0: +lo[1].toFixed(1), y1: +hi[1].toFixed(1),
+          z0: +Math.min(lo[2], z1 - 1).toFixed(1), z1 });
   };
   const zeroAnchorXY = () => {
     if (!corner) return;
@@ -108,10 +112,10 @@ function Round({ hold, s }) {
   const { offline, fmtU } = machineState(s);
   const set = patch => setSetup({ round: { ...r, ...patch } });
   const fromJob = () => {
-    const tp = toolpath(programLines(s.job.path));
-    if (!tp || !isFinite(tp.cutLo[0])) return;
-    const rad = Math.max(Math.abs(tp.cutLo[2]), Math.abs(tp.cutHi[2]), 2);
-    set({ x0: +tp.cutLo[0].toFixed(1), x1: +tp.cutHi[0].toFixed(1), dia: +(rad * 2).toFixed(1) });
+    const bnd = jobBounds(s.job.path);
+    if (!bnd) return;
+    const [lo, hi] = bnd, rad = Math.max(Math.abs(lo[2]), Math.abs(hi[2]), 2);
+    set({ x0: +lo[0].toFixed(1), x1: +hi[0].toFixed(1), dia: +(rad * 2).toFixed(1) });
   };
   const zeroAtChuck = () => {
     const c = chuck(rack(), hold);
@@ -198,14 +202,12 @@ function AutoLevel({ s, hold }) {
         s.job.known && h('button', {
           title: 'Fill X, Y, W, D from loaded job',
           onClick: () => {
-            const tp = toolpath(programLines(s.job.path));
-            if (!tp || !isFinite(tp.lo[0])) return;
+            const bnd = jobBounds(s.job.path, 'lo', 'hi');
+            if (!bnd) return;
+            const [lo, hi] = bnd;
             setAl(v => ({
-              ...v,
-              x: +tp.lo[0].toFixed(1),
-              y: +tp.lo[1].toFixed(1),
-              w: +Math.max(1, tp.hi[0] - tp.lo[0]).toFixed(1),
-              d: +Math.max(1, tp.hi[1] - tp.lo[1]).toFixed(1),
+              ...v, x: +lo[0].toFixed(1), y: +lo[1].toFixed(1),
+              w: +Math.max(1, hi[0] - lo[0]).toFixed(1), d: +Math.max(1, hi[1] - lo[1]).toFixed(1),
             }), true);
           },
         }, 'From job'))),
@@ -222,17 +224,11 @@ function AutoLevel({ s, hold }) {
         }, 'Clear')),
       h(LevelGrid, { grid })),
     h('div', { class: 'al-grid' },
-      [['X', 'x', 1], ['Y', 'y', 1], ['W', 'w', 1], ['D', 'd', 1]].map(([lab, k, step]) =>
+      [['X', 'x', 1], ['Y', 'y', 1], ['W', 'w', 1], ['D', 'd', 1], ['M', 'margin', 1, 0],
+       ['NX', 'nx', 1, 2, 15], ['NY', 'ny', 1, 2, 15], ['H', 'h', 0.5, 0.5, 50]].map(([lab, k, step, min, max]) =>
         h('label', { class: 'al-f' }, h('span', { class: 'dim' }, lab),
-          h(NumInput, { step, value: al[k],
-                        onChange: n => setAl(v => ({ ...v, [k]: n }), true) }))),
-      h('label', { class: 'al-f' }, h('span', { class: 'dim' }, 'M'),
-        h(NumInput, { step: 1, min: 0, value: al.margin ?? 5,
-                      onChange: m => fromStock(m) })),
-      [['NX', 'nx', 1], ['NY', 'ny', 1], ['H', 'h', 0.5]].map(([lab, k, step]) =>
-        h('label', { class: 'al-f' }, h('span', { class: 'dim' }, lab),
-          h(NumInput, { step, min: k === 'h' ? 0.5 : 2, max: k === 'h' ? 50 : 15,
-                        value: al[k], onChange: n => setAl(v => ({ ...v, [k]: n }), true) }))),
+          h(NumInput, { step, min, max, value: k === 'margin' ? (al.margin ?? 5) : al[k],
+                        onChange: n => (k === 'margin' ? fromStock(n) : setAl(v => ({ ...v, [k]: n }), true)) }))),
       h('button', {
         class: 'al-go tint green', style: 'grid-column:span 4',
         disabled: busy || !(al.w > 0 && al.d > 0 && al.h > 0 && al.nx >= 2 && al.ny >= 2 && al.nx <= 15 && al.ny <= 15),

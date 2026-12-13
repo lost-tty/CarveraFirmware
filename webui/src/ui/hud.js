@@ -12,7 +12,7 @@ import { programLines } from '../programs.js';
 import { slotTool, toolLabel } from '../tools.js';
 import { openWcsRot } from './wcsrot.js';
 
-export function stateClass(state) {
+function stateClass(state) {
   if (/^(Run|Home)/.test(state)) return 'green';
   if (/^Alarm/.test(state)) return 'red';
   if (/^(Hold|Pause)/.test(state)) return 'orange';
@@ -106,12 +106,12 @@ function Dro({ m, w, locked, rotary, wcs, unit }) {
 function OverrideRow({ label, val, unit, mcode, min = 10, max = 200, disabled, lamp, extra }) {
   const cur = val[0] || 0, target = val[1] || 0, pct = val.length > 2 ? Math.round(val[2]) : 100;
   const set = p => send(`${mcode} S${clampPct(p, min, max)}`);
-  return h('div', { class: 'ov-card' },
-    h('div', { class: 'ov-top' },
-      h('span', { class: 'ov-lab' }, lamp, label),
-      h('span', { class: 'ov-val', title: `${cur.toFixed(0)} / ${target.toFixed(0)} ${unit}` },
+  return h('div', null,
+    h('header', null,
+      h('span', null, lamp, label),
+      h('b', { title: `${cur.toFixed(0)} / ${target.toFixed(0)} ${unit}` },
         `${cur.toFixed(0)}`, h('span', { class: 'dim' }, `/${target.toFixed(0)}`))),
-    h('div', { class: 'ov-btns' },
+    h('nav', null,
       h('button', { disabled, onClick: () => set(pct - 10) }, '-'),
       h('button', { disabled, class: pct !== 100 ? 'on' : '', onClick: () => set(100) }, `${pct}%`),
       h('button', { disabled, onClick: () => set(pct + 10) }, '+')),
@@ -126,11 +126,11 @@ function TempSpark({ hist, warnT, maxT, cur }) {
   const y = t => (20 - ((t - lo) / Math.max(1, hi - lo)) * 18).toFixed(1);
   const pts = v.map((t, i) => `${v.length > 1 ? (i * 100 / (v.length - 1)).toFixed(0) : 100},${y(t)}`).join(' ');
   const col = now >= maxT ? 'var(--red)' : now >= warnT ? 'var(--orange)' : 'var(--teal)';
-  return h('div', { class: 'ov-top', title: `Spindle ${now.toFixed(1)} / ${maxT}°C`, style: 'gap:6px;margin-top:3px' },
+  return h('header', { title: `Spindle ${now.toFixed(1)} / ${maxT}°C`, style: 'gap:6px;margin-top:3px' },
     h('svg', { viewBox: '0 0 100 22', preserveAspectRatio: 'none', style: 'flex:1;height:18px' },
       h('line', { x1: 0, y1: y(maxT), x2: 100, y2: y(maxT), stroke: 'var(--red)', 'stroke-opacity': '.4', 'stroke-dasharray': '2 2' }),
       v.length > 1 && h('polyline', { fill: 'none', stroke: col, 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke', points: pts })),
-    h('span', { class: 'ov-val', style: `color:${col}` }, `${now.toFixed(0)}°C`));
+    h('b', { style: `color:${col}` }, `${now.toFixed(0)}°C`));
 }
 
 export function Hud() {
@@ -147,7 +147,6 @@ export function Hud() {
   const rotary = s.setup.mount === 'rotary';
   const info = halt ? haltInfo(halt) : null;
   const g93 = /\bG93\b/.test(s.modal);
-  const feedUnit = inch ? 'in/m' : 'mm/m';
 
   const fv = nums(st.fields.F);
   const fPct = (fv.length > 2 && fv[2] > 0 ? fv[2] : 100) / 100;
@@ -185,12 +184,22 @@ export function Hud() {
   const stopOn = !offline && (active(jr) || feedHeld || suspended || running || j.stack.length > 0);
   const onStart = () => (suspended ? send('resume')
                        : feedHeld ? realtime('~', 'Cycle Start') : send('play'));
-  const pauseText = (() => {
-    const m = (s.msg || '').match(/^((?:Install|Remove) T)(\d+)\b(.*)$/i);
-    if (!m) return s.msg || 'Paused';
-    const tn = +m[2], t = slotTool(s.tools, tn);
-    return t ? `${m[1]}${tn} — ${toolLabel(t)}${m[3]}` : s.msg;
-  })();
+  const pm = (s.msg || '').match(/^((?:Install|Remove) T)(\d+)\b(.*)$/i);
+  const pt = pm && slotTool(s.tools, +pm[2]);
+  const pauseText = pt ? `${pm[1]}${pm[2]} — ${toolLabel(pt)}${pm[3]}` : (s.msg || 'Paused');
+  const activeTool = tParts[0] && slotTool(s.tools, +tParts[0]);
+  const banner = info
+    ? ['', info.text, h('div', { class: 'row' },
+        info.action === 'home' && h('button', { disabled: offline, onClick: () => send('$H') }, 'Home'),
+        h('button', { disabled: offline, title: 'Unlock alarm ($X)', onClick: () => send('$X') }, 'Unlock'))]
+    : paused
+      ? [' warn', pauseText, h('div', { class: 'row' },
+          h('button', { class: 'tint green', disabled: offline, onClick: () => send('resume') }, 'Resume'),
+          h('button', { class: 'tint red', disabled: offline, onClick: () => send('abort') }, 'Stop'))]
+      : s.err
+        ? [' warn', s.err, h('button', { class: 'pill-x', title: 'Dismiss',
+            onClick: () => update(st => { st.err = ''; }) }, '×')]
+        : null;
 
   return h('div', { class: 'hud' + (offline ? ' stale' : '') },
     h('div', { class: 'hud-top' },
@@ -200,14 +209,14 @@ export function Hud() {
       h('div', { class: 'hud-job' + (j.known ? ' on' : ''),
                  title: j.known ? j.path : '',
                  onClick: () => j.known && update(st => { st.ui.tab = 'job'; }, 'ui') },
-        jPct > 0 && h('div', {
-          class: 'hud-jfill' + (jr === RUN.HELD || jr === RUN.SUSPENDED ? ' held' : ''),
+        jPct > 0 && h('i', {
+          class: jr === RUN.HELD || jr === RUN.SUSPENDED ? 'held' : '',
           style: `width:${jPct}%`,
         }),
-        jWord && h('span', { class: 'hud-jstate ' + jWord[1] }, jWord[0]),
-        jName && h('span', { class: 'hud-jname' }, jName),
-        jTime && h('span', { class: 'hud-jtime', title: jTimeTip }, jTime),
-        active(jr) && h('span', { class: 'hud-jpct' }, `${jPct.toFixed(0)}%`),
+        jWord && h('em', { class: jWord[1] }, jWord[0]),
+        jName && h('b', null, jName),
+        jTime && h('small', { title: jTimeTip }, jTime),
+        active(jr) && h('small', null, `${jPct.toFixed(0)}%`),
         canUnload && h('button', {
           class: 'pill-x', disabled: offline, title: 'Unload job (job unload)',
           onClick: e => { e.stopPropagation(); send('job unload'); },
@@ -218,22 +227,7 @@ export function Hud() {
       h('button', { class: 'ctl estop', disabled: offline, title: 'Soft E-Stop (^X)',
                     onClick: () => realtime('\x18', 'E-STOP (^X)') }, 'E-STOP')),
 
-    info && h('div', { class: 'halt' },
-      h('span', null, info.text),
-      h('div', { class: 'row' },
-        info.action === 'home' && h('button', { disabled: offline, onClick: () => send('$H') }, 'Home'),
-        h('button', { disabled: offline, title: 'Unlock alarm ($X)', onClick: () => send('$X') }, 'Unlock'))),
-
-    !info && paused && h('div', { class: 'halt warn' },
-      h('span', null, pauseText),
-      h('div', { class: 'row' },
-        h('button', { class: 'tint green', disabled: offline, onClick: () => send('resume') }, 'Resume'),
-        h('button', { class: 'tint red', disabled: offline, onClick: () => send('abort') }, 'Stop'))),
-
-    !info && !paused && s.err && h('div', { class: 'halt warn' },
-      h('span', null, s.err),
-      h('button', { class: 'pill-x', title: 'Dismiss',
-                    onClick: () => update(st => { st.err = ''; }) }, '×')),
+    banner && h('div', { class: 'halt' + banner[0] }, h('span', null, banner[1]), banner[2]),
 
     (wcs || Math.abs(wcsRot) > 0.001 || st.fields.G52 || pathMode || inch || g93 || tParts[0] || wp || al || held) && h('div', { class: 'hud-chips' },
       wcs && h('span', { class: 'tag g' }, wcs),
@@ -253,8 +247,7 @@ export function Hud() {
       inch && h('span', { class: 'tag g', title: 'Inch mode (G20)' }, 'G20'),
       g93 && h('span', { class: 'tag g', title: 'Inverse-time feed mode (G93)' }, 'G93'),
       tParts[0] && h('span', {
-        class: 'tag t',
-        title: (() => { const td = slotTool(s.tools, +tParts[0]); return td ? toolLabel(td) : ''; })(),
+        class: 'tag t', title: activeTool ? toolLabel(activeTool) : '',
       }, `T${tParts[0]}` + (tParts[1] ? ` TLO ${(+tParts[1]).toFixed(2)}` : '')),
       wp && h('span', { class: 'tag', title: 'Probe battery' }, `Probe ${wp}V`),
       al && h('span', {
@@ -265,8 +258,8 @@ export function Hud() {
 
     h('div', { class: 'hud-grid' },
       h(Dro, { m, w, locked: droLocked, rotary, wcs, unit: inch ? 'in' : 'mm' }),
-      h('div', { class: 'ov-box' },
-        st.fields.F && h(OverrideRow, { label: 'Feed', val: fv, unit: feedUnit, mcode: 'M220',
+      h('div', { class: 'ov' },
+        st.fields.F && h(OverrideRow, { label: 'Feed', val: fv, unit: inch ? 'in/m' : 'mm/m', mcode: 'M220',
                                         min: 10, max: 500, disabled: offline }),
         st.fields.S && h(OverrideRow, {
           label: 'Spindle', val: sv, unit: 'rpm', mcode: 'M223',

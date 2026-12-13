@@ -114,7 +114,7 @@ export function ConfigModal() {
   const onReset = key => apply(() => resetConfig(key), `config reset ${key}`);
 
   return h(Modal, { cls: 'preview', onClose: close },
-    h('div', { class: 'pv-hdr' },
+    h('header', null,
       h('b', null, 'Config'),
       h('input', {
         type: 'search', placeholder: 'Filter keys…', value: filter,
@@ -123,11 +123,11 @@ export function ConfigModal() {
       h('label', null,
         h('input', { type: 'checkbox', checked: onlyMod, onChange: e => setOnlyMod(e.target.checked) }),
         ' Modified'),
-      h('span', { class: 'pv-meta dim' }, `${shown.length}/${items.length}`),
+      h('small', null, `${shown.length}/${items.length}`),
       h('button', { disabled: loading, onClick: reload }, 'Reload'),
       h('button', { class: 'pill-x', title: 'Close', onClick: close }, '×')),
-    err && h('div', { class: 'pv-hdr red' }, err),
-    h('div', { class: 'pv-body list' },
+    err && h('header', { class: 'red' }, err),
+    h('main', { class: 'list' },
       loading && !items.length
         ? h('p', { class: 'dim' }, 'Loading…')
         : shown.length === 0
