@@ -84,6 +84,7 @@ SECTIONS
     } > FLASH
     __exidx_end = .;
 
+    . = ALIGN(4);
     __etext = .;
         
     .AHBSRAM (NOLOAD) :
@@ -101,7 +102,7 @@ SECTIONS
         PROVIDE(__AHB_end = ORIGIN(AHB_SRAM) + LENGTH(AHB_SRAM));
     } > AHB_SRAM
 
-    .data : AT (__etext)
+    .data :
     {
         __data_start__ = .;
         Image$$RW_IRAM1$$Base = .;
@@ -133,7 +134,8 @@ SECTIONS
         /* All data end */
         __data_end__ = .;
 
-    } > RAM
+    } > RAM AT > FLASH
+    ASSERT(LOADADDR(.data) == __etext, "LOADADDR(.data) must equal __etext")
 
     .bss :
     {
