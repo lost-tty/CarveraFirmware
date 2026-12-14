@@ -42,14 +42,14 @@ bool Source::room() const
     return false;
 }
 
-static bool stat_source(const char *path, const char *&data, size_t &size)
+static bool stat_source(const char *path, const char *&data, size_t &size, size_t *packed = nullptr)
 {
     if (strlen(path) >= Source::MAX_PATH)
         return false;
 
     const char *name = blob_name(path);
     if (name != nullptr)
-        return MacroFS::find(name, data, size);
+        return MacroFS::find(name, data, size, packed);
 
     FILINFO info;
     if (f_stat(fat_path(path), &info) != FR_OK || (info.fattrib & AM_DIR))
@@ -57,6 +57,8 @@ static bool stat_source(const char *path, const char *&data, size_t &size)
 
     data = nullptr;
     size = info.fsize;
+    if (packed != nullptr)
+        *packed = 0;
     return true;
 }
 
@@ -78,11 +80,13 @@ int Source::add(const char *path)
         return -1;
 
     Segment &s = segments[slot];
-    size_t size;
-    if (!stat_source(path, s.data, size))
+    size_t size, packed;
+    if (!stat_source(path, s.data, size, &packed))
         return -1;
     s.base = this->size();
     s.size = size;
+    if (s.data != nullptr)
+        s.packed = packed;
     strcpy(s.path, path);
     s.used = true;
     s.open = false;
@@ -211,24 +215,28 @@ const char *Source::chunk(unsigned offset, unsigned &length, unsigned need)
     Segment &s = segments[i];
     unsigned end = s.base + s.size;
     touch(i);
-    if (s.data != nullptr) {
-        length = end - offset;
-        return s.data + (offset - s.base);
-    }
     bool inside = window_segment == i && offset >= window_at && offset < window_at + window_len
                   && (offset + need <= window_at + window_len || window_at + window_len >= end);
     if (!inside) {
-        if (!open(i))
-            return nullptr;
-
-        if (f_tell(&s.fil) != offset - s.base && f_lseek(&s.fil, offset - s.base) != FR_OK)
-            return nullptr;
-
         unsigned want = end - offset < sizeof(window) ? end - offset : sizeof(window);
         UINT got = 0;
-        if (f_read(&s.fil, window, want, &got) != FR_OK || got == 0) {
-            window_segment = -1;
-            return nullptr;
+        if (s.data != nullptr) {
+            got = MacroFS::read(s.data, s.packed, offset - s.base, window, want);
+            if (got == 0) {
+                window_segment = -1;
+                return nullptr;
+            }
+        } else {
+            if (!open(i))
+                return nullptr;
+
+            if (f_tell(&s.fil) != offset - s.base && f_lseek(&s.fil, offset - s.base) != FR_OK)
+                return nullptr;
+
+            if (f_read(&s.fil, window, want, &got) != FR_OK || got == 0) {
+                window_segment = -1;
+                return nullptr;
+            }
         }
         window_segment = i;
         window_at = offset;

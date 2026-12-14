@@ -25,8 +25,11 @@ public:
     struct Segment {
         uint32_t base, size;
         char path[MAX_PATH];
-        const char *data;   // an embedded file, read in place; null: the card, through fil
-        FIL_t fil;
+        const char *data;   // an embedded BPE-compressed file; null: the card, through fil
+        union {
+            FIL_t fil;
+            uint16_t packed; // compressed byte length when data != nullptr
+        };
         bool used;          // the slot
         bool open;
         bool job;           // read as it runs, after the scripts are loaded
